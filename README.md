@@ -5,3 +5,5 @@
 | 应用 | 简介 | 最低系统 |
 | --- | --- | --- |
 | [Retro](apps/retro/) | Codex-WebApp 的原生 UIKit 客户端 | iOS 10.0 |
+
+Retro 的后端安装步骤与 Agent 部署提示词见[部署后端](apps/retro/README.md#部署后端)。

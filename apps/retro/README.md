@@ -6,6 +6,64 @@ IPA 在本机构建，不含登录密码或 API key。
 
 首次安装使用 Codex-WebApp 的默认地址 `http://127.0.0.1:8787`。这是 iPhone 自己的回环地址；如果后端运行在另一台设备上，请在登录页填写对应的局域网地址和端口。升级保留已保存的地址。
 
+## 部署后端
+
+Retro 连接的是自托管的 [bianyh/Codex-WebApp](https://github.com/bianyh/Codex-WebApp)。后端与 Codex CLI 安装在同一台电脑或服务器上，Retro 通过 HTTP 和 WebSocket 连接它。已有可用的 Codex-WebApp 时，直接在 Retro 登录页填写该服务的地址即可。
+
+### 手动部署
+
+1. 在服务器上准备 Git、Node.js 22.13+、npm 10+ 和官方 Codex CLI。用将要运行后端的非 root 用户登录并验证 Codex CLI 可用。API 提供商和密钥配在该用户的 Codex CLI 中；Retro 登录使用的是下一步单独设置的控制台密码。
+2. 获取源码，安装依赖、构建并设置控制台密码（至少 12 个字符，按提示交互输入）：
+
+   ```sh
+   git clone https://github.com/bianyh/Codex-WebApp.git
+   cd Codex-WebApp
+   npm install
+   npm run build
+   npm run start -- password set
+   ```
+
+3. 为手机开放连接。提前确认防火墙只允许可信局域网访问 TCP 8787，上级路由没有把该端口转发到公网。下面的命令在前台运行，请把工作目录替换成真实路径：
+
+   ```sh
+   CODEX_CWD=/path/to/workspace CODEX_CONSOLE_HOST=0.0.0.0 CODEX_CONSOLE_PORT=8787 npm run start
+   ```
+
+   `0.0.0.0` 会监听所有 IPv4 接口；如果只需访问某个局域网接口，也可以将它替换为服务器该接口的 IP。默认监听的 `127.0.0.1` 只允许服务器自身访问，不能填作手机访问远程后端的地址。
+
+4. 在服务器的另一个终端运行 `curl -fsS http://127.0.0.1:8787/api/healthz`，确认返回 `runtimeConnected: true`（若只绑定局域网 IP，检查时也使用该地址）。再用 iPhone Safari 打开服务器地址，例如 `http://192.168.1.20:8787`，确认 WebUI 可达。最后在 Retro 登录页填同一地址，输入控制台密码，确认能读取线程并收到新会话的流式回复。
+
+长期运行请查阅[上游手动部署指南](https://github.com/bianyh/Codex-WebApp/blob/main/README4HUMAN.md)：使用 systemd 的 Linux 可安装 Web 和 runtime 两个用户服务，Windows 使用上游 PowerShell 脚本。Alpine/OpenRC 不使用 systemd 命令，先按上面的前台流程验证，再根据上游运行方式配置当地的服务管理器。已有部署升级前先等会话空闲，并保留原有数据目录。
+
+### 交给 Agent 部署
+
+在能够操作目标服务器的 Agent 里粘贴下面的提示词，先替换工作目录和允许访问的网段。密码、令牌和 API key 不要放进提示词。
+
+```text
+请在目标服务器部署 bianyh/Codex-WebApp，供局域网内的 Retro（iPhone SE 一代）连接。
+上游：https://github.com/bianyh/Codex-WebApp
+工作目录：<服务器上的绝对路径>
+允许访问的网段：<可信局域网 CIDR，例如 192.168.1.0/24>
+端口：8787；若被占用，先报告占用者，不要停掉现有服务。
+
+先阅读上游的 AGENTS.md、README4HUMAN.md、docs/CODEX_SETUP.md 和
+docs/TECHNICAL_DESIGN.md。检查操作系统、服务管理器、Node.js/npm、
+Codex CLI 登录状态、现有 Web/runtime 服务、活动会话和端口占用。
+若后端已正常运行，优先复用。用非 root 账户运行服务，保留既有配置、
+数据、线程和凭据。不要中断活动会话。
+
+如果是新部署，按上游说明安装依赖、构建并运行适用的测试。
+需要密码或登录时让我交互输入；不要在聊天、命令参数、日志、配置提交
+或最终报告中显示密码、令牌、Cookie 或 API key。按该系统的服务管理器
+配置自启；Alpine/OpenRC 不套用 systemd 指令。只允许指定局域网访问，
+不要启用公网转发、UPnP 或公共隧道。
+
+验证 /api/healthz 返回 runtimeConnected: true，并从局域网验证登录页
+可达。有合适客户端和授权时再验证线程列表与 WebSocket 更新；否则注明
+需要我在 Retro 中验证。最后给出 Retro 应填写的 URL、服务状态、
+验证结果及停止或回退方法。
+```
+
 ## 实现范围
 
 - 登录、Cookie 会话、线程抽屉、搜索分页、创建、重命名、归档、恢复和删除确认。
