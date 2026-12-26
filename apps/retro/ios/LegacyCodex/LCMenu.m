@@ -1,0 +1,13 @@
+#import "LCMenu.h"
+#import "LCIcon.h"
+@interface LCMenu ()
+@property(nonatomic,strong) UITableView *table;
+@end
+@implementation LCMenu
+- (void)viewDidLoad {[super viewDidLoad];UIButton *shade=[UIButton buttonWithType:UIButtonTypeCustom];shade.frame=self.view.bounds;shade.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[shade addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:shade];self.table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain];self.table.dataSource=self;self.table.delegate=self;self.table.rowHeight=42;self.table.separatorStyle=UITableViewCellSeparatorStyleNone;self.table.backgroundColor=self.dark?[UIColor colorWithRed:.11 green:.125 blue:.15 alpha:1]:UIColor.whiteColor;self.table.layer.cornerRadius=12;self.table.layer.borderWidth=.5;self.table.layer.borderColor=(self.dark?[UIColor colorWithWhite:.25 alpha:1]:[UIColor colorWithWhite:.82 alpha:1]).CGColor;self.table.layer.shadowOpacity=.15;self.table.layer.shadowRadius=12;[self.view addSubview:self.table];}
+- (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];CGFloat width=MIN(240,self.view.bounds.size.width-24),height=MIN(self.entries.count*42+8,self.view.bounds.size.height-40-self.topLayoutGuide.length),y=MAX(self.topLayoutGuide.length,CGRectGetMaxY(self.anchor)+6);y=MIN(y,self.view.bounds.size.height-height-12);self.table.frame=CGRectMake(self.view.bounds.size.width-width-12,MAX(12,y),width,height);}
+- (void)close {[self willMoveToParentViewController:nil];[self.view removeFromSuperview];[self removeFromParentViewController];}
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section{return self.entries.count;}
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {NSDictionary *entry=self.entries[index.row];UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];cell.backgroundColor=UIColor.clearColor;cell.textLabel.text=entry[@"title"];cell.textLabel.font=[UIFont systemFontOfSize:13];cell.textLabel.textColor=[entry[@"destructive"] boolValue]?[UIColor colorWithRed:.8 green:.25 blue:.25 alpha:1]:self.dark?[UIColor colorWithWhite:.85 alpha:1]:[UIColor colorWithRed:.2 green:.26 blue:.33 alpha:1];if(entry[@"icon"])cell.imageView.image=LCIcon(entry[@"icon"],cell.textLabel.textColor);return cell;}
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {void(^action)(void)=self.entries[index.row][@"action"];[self close];if(action)action();}
+@end

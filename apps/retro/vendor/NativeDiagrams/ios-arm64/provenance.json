@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/Latias94/merman",
+  "commit": "9b0e7dff67a0552e55a1b281bfe1de608b16feb5",
+  "target": "aarch64-apple-ios",
+  "sha256": "6b163f73509c53a5ce886d1e9953b03e0cfbf63eb073289f3d08fa07ae111068",
+  "source": "native-diagrams/lib.rs",
+  "networkRendering": false
+}
