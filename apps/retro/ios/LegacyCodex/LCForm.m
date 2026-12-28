@@ -64,6 +64,7 @@
   self.saveButton.backgroundColor=self.dark?[UIColor colorWithRed:.22 green:.29 blue:.38 alpha:1]:[UIColor colorWithRed:.86 green:.90 blue:.95 alpha:1];
   self.cancelButton.layer.borderWidth=0;
   [self.cancelButton setTitleColor:[self foreground] forState:UIControlStateNormal];[self.cancelButton setTitleColor:self.scopeBadge.textColor forState:UIControlStateDisabled];
+  self.cancelButton.titleLabel.font=[UIFont systemFontOfSize:11];self.saveButton.titleLabel.font=[UIFont systemFontOfSize:11];
   [self updateResetButton];
  }
  [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:) name:UIKeyboardWillChangeFrameNotification object:nil];
@@ -72,22 +73,35 @@
 - (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];if(!self.compact&&!self.floating)[self.navigationController setNavigationBarHidden:NO animated:NO];}
 - (UIStatusBarStyle)preferredStatusBarStyle {return self.dark?UIStatusBarStyleLightContent:UIStatusBarStyleDefault;}
 - (void)viewDidLayoutSubviews {
- [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=MIN(self.view.bounds.size.height-self.bottomLayoutGuide.length,self.keyboardTop),top=self.topLayoutGuide.length,width=MIN(520,w-24),error=self.errorLabel.text.length?32:0;
+ [super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=MIN(self.view.bounds.size.height-self.bottomLayoutGuide.length,self.keyboardTop),top=self.topLayoutGuide.length;
+ if(self.compact){
+  [self layoutCompactWithWidth:w height:h top:top];
+  return;
+ }
+ CGFloat width=MIN(520,w-24),error=self.errorLabel.text.length?32:0;
  CGFloat estimated=0;for(NSDictionary *field in self.fields){NSString *key=field[@"key"];BOOL multiline=[field[@"multiline"] boolValue]||[@[@"objective",@"text",@"content"] containsObject:key];estimated+=28+([field[@"directory"] boolValue]?286:multiline&&!self.readOnly?106:48)+(field[@"detail"]?34:8);}CGFloat height=MIN(MAX(160,h-top-20),MAX(190,estimated+112+error));
- if(self.directoryLoad){width=w<=720?w:MIN(760,w-32);height=MIN(h-top,MAX(190,estimated+112+error));}CGFloat y=w<=720?MAX(top,h-height-(self.directoryLoad?0:10)):MAX(top+12,(h-height)/2);self.card.frame=CGRectMake((w-width)/2,y,width,height);self.headingLabel.frame=CGRectMake(16,12,width-66,30);self.closeButton.frame=CGRectMake(width-48,6,42,42);self.tableView.frame=CGRectMake(16,50,width-32,MAX(0,height-112-error));self.errorLabel.frame=CGRectMake(16,height-62-error,width-32,error);self.saveButton.frame=CGRectMake(width-110,height-52,94,40);self.cancelButton.frame=CGRectMake(width-190,height-52,70,40);if(self.compact){
- width=MIN(342,MAX(MIN(266,w-20),w*.73));
+ if(self.directoryLoad){width=w<=720?w:MIN(760,w-32);height=MIN(h-top,MAX(190,estimated+112+error));}CGFloat y=w<=720?MAX(top,h-height-(self.directoryLoad?0:10)):MAX(top+12,(h-height)/2);self.card.frame=CGRectMake((w-width)/2,y,width,height);self.headingLabel.frame=CGRectMake(16,12,width-66,30);self.closeButton.frame=CGRectMake(width-48,6,42,42);self.tableView.frame=CGRectMake(16,50,width-32,MAX(0,height-112-error));self.errorLabel.frame=CGRectMake(16,height-62-error,width-32,error);self.saveButton.frame=CGRectMake(width-110,height-52,94,40);self.cancelButton.frame=CGRectMake(width-190,height-52,70,40);if(self.embedded){self.view.backgroundColor=UIColor.clearColor;self.card.frame=self.view.bounds;self.card.layer.borderWidth=0;self.card.layer.cornerRadius=0;self.card.backgroundColor=UIColor.clearColor;self.headingLabel.hidden=YES;self.closeButton.hidden=YES;self.saveButton.hidden=YES;self.cancelButton.hidden=YES;self.tableView.frame=CGRectInset(self.card.bounds,14,10);}if(self.directoryLoad){self.headingLabel.frame=CGRectMake(16,10,width-64,50);self.closeButton.frame=CGRectMake(width-48,14,42,42);self.tableView.frame=CGRectMake(13,76,width-26,MAX(0,height-138-error));self.saveButton.frame=CGRectMake(width-97,height-50,84,38);self.useDirectoryButton.frame=CGRectMake(width-201,height-50,96,38);self.cancelButton.frame=CGRectMake(width-259,height-50,50,38);}
+}
+- (void)layoutCompactWithWidth:(CGFloat)w height:(CGFloat)h top:(CGFloat)top {
+ CGFloat width=MIN(342,MAX(MIN(266,w-20),w*.73));
  CGFloat bottom=self.anchorBottom>0?MIN(h-10,self.anchorBottom):h-100;
- CGFloat tableHeight=0;for(NSUInteger i=0;i<self.fields.count;i++)tableHeight+=[self tableView:self.tableView heightForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
- height=MIN(52+tableHeight+43,MAX(156,bottom-top-8));
- self.card.frame=CGRectMake(w-width-11,MAX(top+8,bottom-height),width,height);self.card.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:self.card.bounds cornerRadius:9].CGPath;
+ CGFloat tableWidth=MAX(1,width-24);
+ CGFloat tableHeight=0;
+ for(NSDictionary *field in self.fields)
+  tableHeight+=[self heightForCompactField:field width:tableWidth];
+ CGFloat height=MIN(52+tableHeight+43,MAX(156,bottom-top-8));
+ CGRect cardFrame=CGRectMake(w-width-11,MAX(top+8,bottom-height),width,height);
+ CGSize previousSize=self.card.bounds.size;
+ self.card.frame=cardFrame;
+ if(!CGSizeEqualToSize(previousSize,cardFrame.size))
+  self.card.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:self.card.bounds cornerRadius:9].CGPath;
  self.settingsIcon.frame=CGRectMake(12,0,16,48);self.headingLabel.frame=CGRectMake(34,0,52,48);self.scopeBadge.frame=CGRectMake(88,15,48,18);
  self.closeButton.frame=CGRectMake(width-42,5,36,38);
  CGFloat pixel=1/UIScreen.mainScreen.scale;
  self.headerRule.frame=CGRectMake(0,48,width,pixel);self.footerRule.frame=CGRectMake(0,height-43,width,pixel);
- self.tableView.frame=CGRectMake(12,52,width-24,MAX(0,height-95));
+ CGRect tableFrame=CGRectMake(12,52,tableWidth,MAX(0,height-95));
+ if(!CGRectEqualToRect(self.tableView.frame,tableFrame))self.tableView.frame=tableFrame;
  self.cancelButton.frame=CGRectMake(11,height-39,72,32);self.saveButton.frame=CGRectMake(width-72,height-37,60,29);
- self.cancelButton.titleLabel.font=[UIFont systemFontOfSize:11];self.saveButton.titleLabel.font=[UIFont systemFontOfSize:11];
- }if(self.embedded){self.view.backgroundColor=UIColor.clearColor;self.card.frame=self.view.bounds;self.card.layer.borderWidth=0;self.card.layer.cornerRadius=0;self.card.backgroundColor=UIColor.clearColor;self.headingLabel.hidden=YES;self.closeButton.hidden=YES;self.saveButton.hidden=YES;self.cancelButton.hidden=YES;self.tableView.frame=CGRectInset(self.card.bounds,14,10);}if(self.directoryLoad){self.headingLabel.frame=CGRectMake(16,10,width-64,50);self.closeButton.frame=CGRectMake(width-48,14,42,42);self.tableView.frame=CGRectMake(13,76,width-26,MAX(0,height-138-error));self.saveButton.frame=CGRectMake(width-97,height-50,84,38);self.useDirectoryButton.frame=CGRectMake(width-201,height-50,96,38);self.cancelButton.frame=CGRectMake(width-259,height-50,50,38);}
 }
 - (void)updateResetButton {
  if(!self.compact)return;
@@ -111,11 +125,12 @@
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {if(self.compact)return nil;UIView *view=[UIView new];UILabel *label=[[UILabel alloc]initWithFrame:CGRectMake(0,0,table.bounds.size.width,28)];label.autoresizingMask=UIViewAutoresizingFlexibleWidth;label.text=self.fields[section][@"label"];label.font=[UIFont systemFontOfSize:11];label.textColor=self.dark?[UIColor colorWithWhite:.65 alpha:1]:[UIColor colorWithWhite:.4 alpha:1];[view addSubview:label];return view;}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {return self.fields[section][@"detail"];}
 
-- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index {NSDictionary *field=self.fields[self.compact?index.row:index.section];NSString *key=field[@"key"];if(self.compact){if([field[@"note"] boolValue]){
- CGFloat w=table.bounds.size.width?:MAX(1,self.view.bounds.size.width*.73-24);
- CGRect measured=[field[@"label"] boundingRectWithSize:CGSizeMake(w,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:10]} context:nil];
+- (CGFloat)heightForCompactField:(NSDictionary *)field width:(CGFloat)width {
+ if(![field[@"note"] boolValue])return field[@"action"]?37:44;
+ CGRect measured=[field[@"label"] boundingRectWithSize:CGSizeMake(width,CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:10]} context:nil];
  return MAX(34,ceil(measured.size.height)+12);
- }return field[@"action"]?37:44;}if([field[@"directory"] boolValue])return 286;if(!self.readOnly&&([field[@"multiline"] boolValue]||[@[@"objective",@"text",@"content"] containsObject:key]))return 106;if(self.readOnly){NSString *value=[self.values[key] isKindOfClass:NSString.class]?self.values[key]:@"";CGRect bounds=[value boundingRectWithSize:CGSizeMake(MAX(1,table.bounds.size.width-32),CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13]} context:nil];return MAX(44,ceil(bounds.size.height)+24);}return 44;}
+}
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index {NSDictionary *field=self.fields[self.compact?index.row:index.section];NSString *key=field[@"key"];if(self.compact)return [self heightForCompactField:field width:MAX(1,table.bounds.size.width)];if([field[@"directory"] boolValue])return 286;if(!self.readOnly&&([field[@"multiline"] boolValue]||[@[@"objective",@"text",@"content"] containsObject:key]))return 106;if(self.readOnly){NSString *value=[self.values[key] isKindOfClass:NSString.class]?self.values[key]:@"";CGRect bounds=[value boundingRectWithSize:CGSizeMake(MAX(1,table.bounds.size.width-32),CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingUsesFontLeading attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:13]} context:nil];return MAX(44,ceil(bounds.size.height)+24);}return 44;}
 - (void)textFieldDidBeginEditing:(UITextField *)input {[self reveal:input];}
 - (void)textViewDidBeginEditing:(UITextView *)input {[self reveal:input];}
 - (void)reveal:(UIView *)input {CGRect rect=[input convertRect:input.bounds toView:self.tableView];[self.tableView scrollRectToVisible:CGRectInset(rect,0,-12) animated:YES];}

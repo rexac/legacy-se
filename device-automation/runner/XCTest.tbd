@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '@rpath/XCTest.framework/XCTest'
+exports:
+  - targets: [ arm64-ios ]
+    objc-classes: [ XCTestCase, XCTestConfiguration, XCTestDriver, XCUIApplication, XCAXClient_iOS, XCEventGenerator ]
+...

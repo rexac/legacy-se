@@ -21,6 +21,7 @@
 #endif
 @implementation LCAppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"nativeWallpaperEnabled": @YES}];
     NSString *settingsPath = [NSBundle.mainBundle pathForResource:@"Root" ofType:@"plist" inDirectory:@"Settings.bundle"];
     for (NSDictionary *setting in [NSDictionary dictionaryWithContentsOfFile:settingsPath][@"PreferenceSpecifiers"]) {
         if ([setting[@"Key"] isEqual:@"serverURL"]) {

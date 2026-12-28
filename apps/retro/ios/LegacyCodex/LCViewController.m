@@ -1,3 +1,4 @@
+#import "LCCompatibility.h"
 #import "LCViewController.h"
 #include <stdatomic.h>
 #import "LCIcon.h"
@@ -116,6 +117,81 @@ static void LCWatchStartupMainQueue(void) {
   });
  });
 }
+@interface LCFilePreviewNotice : UIViewController
+@property(nonatomic) BOOL dark;
+@property(nonatomic) BOOL loading;
+@property(nonatomic,copy) NSString *message;
+@property(nonatomic,copy) dispatch_block_t cancelDownload;
+@end
+
+@implementation LCFilePreviewNotice
+- (instancetype)init {
+ if((self=[super initWithNibName:nil bundle:nil])){
+  self.modalPresentationStyle=UIModalPresentationOverFullScreen;
+  self.modalTransitionStyle=UIModalTransitionStyleCrossDissolve;
+ }
+ return self;
+}
+- (void)viewDidLoad {
+ [super viewDidLoad];
+ self.view.backgroundColor=[UIColor colorWithWhite:0 alpha:.44];
+ self.view.accessibilityViewIsModal=YES;
+
+ UIView *panel=[UIView new];
+ panel.translatesAutoresizingMaskIntoConstraints=NO;
+ panel.backgroundColor=self.dark?[UIColor colorWithRed:26/255. green:29/255. blue:35/255. alpha:1]:UIColor.whiteColor;
+ panel.layer.cornerRadius=12;
+ panel.layer.borderWidth=1;
+ panel.layer.borderColor=LCLine(self.dark).CGColor;
+ [self.view addSubview:panel];
+
+ UILabel *title=[UILabel new];
+ title.text=self.loading?@"正在打开文件…":@"文件预览";
+ title.font=[UIFont boldSystemFontOfSize:16];
+ title.textColor=self.dark?UIColor.whiteColor:UIColor.darkTextColor;
+ title.textAlignment=NSTextAlignmentCenter;
+ title.accessibilityTraits|=UIAccessibilityTraitHeader;
+ title.numberOfLines=0;
+
+ UILabel *details=[UILabel new];
+ details.text=self.message;
+ details.font=[UIFont systemFontOfSize:13];
+ details.textColor=LCInk(self.dark);
+ details.textAlignment=NSTextAlignmentCenter;
+ details.numberOfLines=2;
+ details.lineBreakMode=self.loading?NSLineBreakByTruncatingMiddle:NSLineBreakByTruncatingTail;
+
+ UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+ [button setTitle:self.loading?@"取消":@"好" forState:UIControlStateNormal];
+ button.tintColor=self.dark?[UIColor colorWithRed:.56 green:.73 blue:.97 alpha:1]:
+                            [UIColor colorWithRed:.12 green:.33 blue:.61 alpha:1];
+ [button addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+
+ UIStackView *content=[[UIStackView alloc] initWithArrangedSubviews:@[title,details,button]];
+ content.axis=UILayoutConstraintAxisVertical;
+ content.spacing=8;
+ content.translatesAutoresizingMaskIntoConstraints=NO;
+ [panel addSubview:content];
+ NSLayoutConstraint *width=[panel.widthAnchor constraintEqualToConstant:272];
+ width.priority=UILayoutPriorityDefaultHigh;
+ [NSLayoutConstraint activateConstraints:@[
+  width,
+  [panel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+  [panel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+  [panel.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:20],
+  [content.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:16],
+  [content.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-16],
+  [content.topAnchor constraintEqualToAnchor:panel.topAnchor constant:18],
+  [content.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-4],
+  [button.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+ ]];
+}
+- (void)close {
+ if(self.cancelDownload)self.cancelDownload();
+ [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
 // Never replay a password POST to a destination chosen by an HTTP redirect.
 @interface LCLoginTransport : NSObject <NSURLSessionTaskDelegate>
 @end
@@ -207,6 +283,7 @@ static void LCWatchStartupMainQueue(void) {
 @property(nonatomic,strong) UIButton *modelButton;
 @property(nonatomic,strong) UILabel *placeholder;
 @property(nonatomic,strong) NSURL *previewURL;
+@property(nonatomic,strong) NSURLSessionDownloadTask *previewDownload;
 @property(nonatomic,strong) NSMutableArray *attachments;
 @property(nonatomic) NSUInteger uploadsInFlight;
 @property(nonatomic,copy) NSString *uploadProgress;
@@ -268,10 +345,11 @@ static void LCWatchStartupMainQueue(void) {
  self.drawerSwipe.delegate=self;
  [self.view addGestureRecognizer:self.drawerSwipe];
  self.menuButton=[self icon:@"menu" action:@selector(showDrawer) parent:self.header];self.themeButton=[self icon:@"moon" action:@selector(toggleTheme) parent:self.header];self.moreButton=[self icon:@"more" action:@selector(menu) parent:self.header];
- self.attachButton=[self icon:@"attachment" action:@selector(attach) parent:self.composer];self.settingsButton=[self icon:@"settings" action:@selector(executionSettings) parent:self.composer];self.modelButton=[UIButton buttonWithType:UIButtonTypeSystem];self.modelButton.titleLabel.font=[UIFont systemFontOfSize:10];self.modelButton.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;[self.modelButton setTitle:@"模型 ▾" forState:UIControlStateNormal];[self.modelButton addTarget:self action:@selector(selectModel) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.modelButton];
+ self.attachButton=[self icon:@"attachment" action:@selector(attach) parent:self.composer];
+ [self.attachButton setImage:LCIcon(@"attachment",[UIColor colorWithRed:129/255. green:139/255. blue:153/255. alpha:1]) forState:UIControlStateNormal];self.settingsButton=[self icon:@"settings" action:@selector(executionSettings) parent:self.composer];self.modelButton=[UIButton buttonWithType:UIButtonTypeSystem];self.modelButton.titleLabel.font=[UIFont systemFontOfSize:10];self.modelButton.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;[self.modelButton setTitle:@"模型 ▾" forState:UIControlStateNormal];[self.modelButton addTarget:self action:@selector(selectModel) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.modelButton];
  UILabel *settingsLabel=[UILabel new];settingsLabel.tag=201;settingsLabel.text=@"执行设置";settingsLabel.font=[UIFont systemFontOfSize:10];settingsLabel.textColor=[UIColor colorWithRed:.48 green:.53 blue:.60 alpha:1];[self.settingsButton addSubview:settingsLabel];
  self.placeholder=[UILabel new];self.placeholder.text=@"描述你想让 Codex 完成的工作…";self.placeholder.textColor=[UIColor colorWithRed:.48 green:.52 blue:.58 alpha:1];self.placeholder.font=[UIFont systemFontOfSize:13];[self.input addSubview:self.placeholder];self.input.delegate=self;
- [self.sendButton setTitle:@"" forState:UIControlStateNormal];[self.sendButton setImage:LCIcon(@"send",UIColor.whiteColor) forState:UIControlStateNormal];self.stopButton=[self icon:@"stop" action:@selector(stopTurn) parent:self.composer];self.editingChip=[UIButton buttonWithType:UIButtonTypeSystem];self.editingChip.titleLabel.font=[UIFont systemFontOfSize:10];self.editingChip.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[self.editingChip setTitle:@"正在编辑最近消息 · 取消 ×" forState:UIControlStateNormal];[self.editingChip addTarget:self action:@selector(cancelEdit) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.editingChip];self.attachmentChip=[UIButton buttonWithType:UIButtonTypeSystem];self.attachmentChip.titleLabel.font=[UIFont systemFontOfSize:10];self.attachmentChip.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[self.attachmentChip addTarget:self action:@selector(attachmentMenu) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.attachmentChip];self.sendButton.backgroundColor=[UIColor colorWithRed:.21 green:.35 blue:.51 alpha:1];self.sendButton.layer.cornerRadius=6;self.sendButton.tintColor=UIColor.whiteColor;
+ [self.sendButton setTitle:@"" forState:UIControlStateNormal];[self.sendButton setImage:LCIcon(@"send",UIColor.whiteColor) forState:UIControlStateNormal];self.stopButton=[self icon:@"stop" action:@selector(stopTurn) parent:self.composer];self.editingChip=[UIButton buttonWithType:UIButtonTypeSystem];self.editingChip.titleLabel.font=[UIFont systemFontOfSize:10];self.editingChip.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[self.editingChip setTitle:@"正在编辑最近消息 · 取消 ×" forState:UIControlStateNormal];[self.editingChip addTarget:self action:@selector(cancelEdit) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.editingChip];self.attachmentChip=[UIButton buttonWithType:UIButtonTypeSystem];self.attachmentChip.titleLabel.font=[UIFont systemFontOfSize:10];self.attachmentChip.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeft;[self.attachmentChip addTarget:self action:@selector(attachmentMenu) forControlEvents:UIControlEventTouchUpInside];[self.composer addSubview:self.attachmentChip];self.sendButton.layer.cornerRadius=5;self.stopButton.layer.cornerRadius=5;
  self.jumpPanel=[UIView new];self.jumpPanel.backgroundColor=[UIColor colorWithRed:.13 green:.15 blue:.18 alpha:.94];self.jumpPanel.layer.cornerRadius=8;[self.view addSubview:self.jumpPanel];self.jumpUpButton=[self icon:@"up" action:@selector(jumpUp) parent:self.jumpPanel];self.jumpDownButton=[self icon:@"down" action:@selector(jumpDown) parent:self.jumpPanel];self.jumpCount=[UILabel new];self.jumpCount.textAlignment=NSTextAlignmentCenter;self.jumpCount.font=[UIFont systemFontOfSize:10];self.jumpCount.textColor=UIColor.lightGrayColor;[self.jumpPanel addSubview:self.jumpCount];
  self.latestButton=[self icon:@"down" action:@selector(returnToLatest) parent:self.view];
  self.latestButton.backgroundColor=self.jumpPanel.backgroundColor;
@@ -286,7 +364,7 @@ static void LCWatchStartupMainQueue(void) {
 - (UIButton *)icon:(NSString *)name action:(SEL)action parent:(UIView *)parent {UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setImage:LCIcon(name,[UIColor colorWithRed:.48 green:.53 blue:.60 alpha:1]) forState:UIControlStateNormal];[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];b.tintColor=[UIColor colorWithRed:.48 green:.53 blue:.60 alpha:1];b.accessibilityLabel=name;[parent addSubview:b];return b;}
 - (void)toggleTheme {self.dark=!self.dark;[NSUserDefaults.standardUserDefaults setBool:self.dark forKey:@"nativeDarkTheme"];[self theme];}
 - (void)textViewDidChange:(UITextView *)textView {if(self.sendAfterSync)self.status.text=@"正在同步…";self.sendAfterSync=nil;self.placeholder.hidden=textView.text.length>0;[self saveDraft];[self.view setNeedsLayout];}
-- (void)dealloc{[NSObject cancelPreviousPerformRequestsWithTarget:self];[self.timer invalidate];[self.socket close];[NSNotificationCenter.defaultCenter removeObserver:self];}
+- (void)dealloc{[NSObject cancelPreviousPerformRequestsWithTarget:self];[self.timer invalidate];[self.previewDownload cancel];[self.socket close];[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (NSURL *)url:(NSString *)path {NSString *base=[[NSUserDefaults.standardUserDefaults stringForKey:@"serverURL"] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];return [NSURL URLWithString:[base stringByAppendingString:path]];}
 - (void)request:(NSString *)verb path:(NSString *)path body:(id)body done:(void(^)(id,NSError *))done {
  [self request:verb path:path URL:[self url:path] body:body authentication:NO done:done];
@@ -1023,8 +1101,84 @@ static NSData *LCConversationCacheData(NSString *server,NSMutableArray *entries,
  self.mode=@"files";self.directory=path;self.title=path;self.generation++;NSInteger generation=self.generation;[self.view endEditing:YES];[self.view setNeedsLayout];[self request:@"GET" path:[@"/api/fs/list?path=" stringByAppendingString:E(path)] body:nil done:^(id d,NSError *e){if(generation!=self.generation)return;if(e){[self alert:e.localizedDescription];return;}NSMutableArray *entries=[NSMutableArray array];if(![path isEqual:@"/"])[entries addObject:@{@"name":@".. 上级文件夹",@"path":path.stringByDeletingLastPathComponent,@"type":@"directory"}];[entries addObjectsFromArray:d[@"entries"]?:@[]];self.rows=entries;[self.table reloadData];}];
 }
 - (void)download:(NSDictionary *)file {
- NSString *extension=[S(file[@"path"]) pathExtension].lowercaseString;NSString *route=[@[@"doc",@"docx",@"odt",@"rtf"] containsObject:extension]?@"/api/fs/word-preview?path=":[@[@"ppt",@"pptx",@"odp"] containsObject:extension]?@"/api/fs/presentation-preview?path=":@"/api/fs/raw?path=";BOOL converted=![route hasPrefix:@"/api/fs/raw"];NSURL *url=[self url:[route stringByAppendingString:E(file[@"path"])]];if(![self.mode isEqual:@"chat"])self.status.text=@"正在下载文件…";
- [[self.session downloadTaskWithURL:url completionHandler:^(NSURL *location,NSURLResponse *response,NSError *error){if(error||[(NSHTTPURLResponse *)response statusCode]!=200){dispatch_async(dispatch_get_main_queue(),^{[self alert:@"下载失败，请重试或重新登录"];});return;}NSURL *folder=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];NSURL *dest=[folder URLByAppendingPathComponent:converted?[[S(file[@"name"]) stringByDeletingPathExtension] stringByAppendingPathExtension:@"pdf"]:[S(file[@"name"]) lastPathComponent]];[NSFileManager.defaultManager moveItemAtURL:location toURL:dest error:nil];dispatch_async(dispatch_get_main_queue(),^{if(self.previewURL)[NSFileManager.defaultManager removeItemAtURL:self.previewURL.URLByDeletingLastPathComponent error:nil];self.previewURL=dest;LCPreview *preview=[LCPreview new];preview.fileURL=dest;preview.remotePath=S(file[@"path"]);preview.initialPage=[file[@"page"] unsignedIntegerValue];preview.initialLine=[file[@"line"] unsignedIntegerValue];__weak LCPreview *weakPreview=preview;__weak typeof(self) weakSelf=self;preview.openLink=^(NSURL *url){[weakPreview dismissViewControllerAnimated:YES completion:^{[weakSelf textView:nil shouldInteractWithURL:url inRange:NSMakeRange(0,0) interaction:UITextItemInteractionInvokeDefaultAction];}];};preview.loadImage=^(NSString *path,void(^done)(UIImage *)){LCViewController *owner=weakSelf;if(!owner){done(nil);return;}NSURL *parsed=[NSURL URLWithString:path];BOOL remote=[@[@"http",@"https"] containsObject:parsed.scheme.lowercaseString];if(parsed.scheme.length&&!remote&&![@[@"sandbox",@"file"] containsObject:parsed.scheme.lowercaseString]){done(nil);return;}NSURL *url=remote?parsed:[owner url:[@"/api/fs/raw?path=" stringByAppendingString:E(parsed.path.length?parsed.path:path)]];NSURLSession *session=owner.session;if(remote){NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.timeoutIntervalForRequest=12;session=[NSURLSession sessionWithConfiguration:config];}[[session dataTaskWithURL:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){UIImage *image=!error&&bytes.length<32*1024*1024&&[(NSHTTPURLResponse *)response statusCode]==200?[UIImage imageWithData:bytes]:nil;dispatch_async(dispatch_get_main_queue(),^{done(image);});}] resume];if(remote)[session finishTasksAndInvalidate];};preview.displayName=S(file[@"name"]);UIViewController *presenter=self;while(presenter.presentedViewController)presenter=presenter.presentedViewController;[presenter presentViewController:preview animated:YES completion:nil];if(![self.mode isEqual:@"chat"])self.status.text=@"文件已下载";});}]resume];
+ if(self.previewDownload)return;
+ UIViewController *presenter=self;
+ while(presenter.presentedViewController)presenter=presenter.presentedViewController;
+ if(!presenter.view.window||presenter.isBeingDismissed||
+    [presenter isKindOfClass:UIAlertController.class]||[presenter isKindOfClass:LCFilePreviewNotice.class]||
+    [presenter isKindOfClass:LCPreview.class])return;
+ NSString *path=S(file[@"path"]);
+ NSString *name=S(file[@"name"]).lastPathComponent;
+ if(!name.length)name=path.lastPathComponent;
+ if(!path.length||!name.length)return;
+ NSString *extension=path.pathExtension.lowercaseString;
+ NSString *route=[@[@"doc",@"docx",@"odt",@"rtf"] containsObject:extension]?@"/api/fs/word-preview?path=":
+                 [@[@"ppt",@"pptx",@"odp"] containsObject:extension]?@"/api/fs/presentation-preview?path=":@"/api/fs/raw?path=";
+ BOOL converted=![route hasPrefix:@"/api/fs/raw"];
+ NSURL *url=[self url:[route stringByAppendingString:E(path)]];
+ if(!url)return;
+
+ LCFilePreviewNotice *loading=[LCFilePreviewNotice new];
+ loading.dark=self.dark;
+ loading.loading=YES;
+ loading.message=name;
+ __weak typeof(self) weakSelf=self;
+ __weak LCFilePreviewNotice *weakLoading=loading;
+ loading.cancelDownload=^{
+  [weakSelf.previewDownload cancel];
+  weakSelf.previewDownload=nil;
+ };
+ __block __weak NSURLSessionDownloadTask *download;
+ self.previewDownload=[self.session downloadTaskWithURL:url completionHandler:^(NSURL *location,NSURLResponse *response,NSError *error){
+  NSInteger status=[(NSHTTPURLResponse *)response statusCode];
+  NSURL *dest=nil;
+  if(!error&&status==200&&location){
+   NSURL *folder=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+   NSString *filename=converted?[[name stringByDeletingPathExtension] stringByAppendingPathExtension:@"pdf"]:name;
+   NSFileManager *manager=NSFileManager.defaultManager;
+   NSURL *target=[folder URLByAppendingPathComponent:filename];
+   if([manager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]&&
+      [manager moveItemAtURL:location toURL:target error:nil])dest=target;
+   else [manager removeItemAtURL:folder error:nil];
+  }
+  dispatch_async(dispatch_get_main_queue(),^{
+   LCViewController *owner=weakSelf;
+   LCFilePreviewNotice *loading=weakLoading;
+   // UIKit may forward alert presentation to the navigation controller.
+   UIViewController *presentationHost=loading.presentingViewController;
+   if(!presentationHost||owner.previewDownload!=download||loading.isBeingDismissed){
+    if(owner.previewDownload==download)owner.previewDownload=nil;
+    if(dest)[NSFileManager.defaultManager removeItemAtURL:dest.URLByDeletingLastPathComponent error:nil];
+    return;
+   }
+   [loading dismissViewControllerAnimated:NO completion:^{
+    owner.previewDownload=nil;
+    if(!dest){
+     NSString *message=status==401?@"登录已过期，请重新登录后打开文件。":
+                       error.code==NSURLErrorTimedOut?@"等待文件超时，请重试。":@"无法打开文件，请重试。";
+     LCFilePreviewNotice *notice=[LCFilePreviewNotice new];
+     notice.dark=owner.dark;
+     notice.message=message;
+     [presentationHost presentViewController:notice animated:YES completion:nil];
+     return;
+    }
+    if(owner.previewURL)[NSFileManager.defaultManager removeItemAtURL:owner.previewURL.URLByDeletingLastPathComponent error:nil];
+    owner.previewURL=dest;
+    LCPreview *preview=[LCPreview new];
+    preview.fileURL=dest;
+    preview.remotePath=path;
+    preview.displayName=name;
+    preview.initialPage=[file[@"page"] unsignedIntegerValue];
+    preview.initialLine=[file[@"line"] unsignedIntegerValue];
+    __weak LCPreview *weakPreview=preview;
+    preview.openLink=^(NSURL *url){[weakPreview dismissViewControllerAnimated:YES completion:^{[weakSelf handleTextLink:url];}];};
+    preview.loadImage=^(NSString *path,void(^done)(UIImage *)){LCViewController *owner=weakSelf;if(!owner){done(nil);return;}NSURL *parsed=[NSURL URLWithString:path];BOOL remote=[@[@"http",@"https"] containsObject:parsed.scheme.lowercaseString];if(parsed.scheme.length&&!remote&&![@[@"sandbox",@"file"] containsObject:parsed.scheme.lowercaseString]){done(nil);return;}NSURL *url=remote?parsed:[owner url:[@"/api/fs/raw?path=" stringByAppendingString:E(parsed.path.length?parsed.path:path)]];NSURLSession *session=owner.session;if(remote){NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;config.HTTPCookieStorage=nil;config.URLCredentialStorage=nil;config.timeoutIntervalForRequest=12;session=[NSURLSession sessionWithConfiguration:config];}[[session dataTaskWithURL:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){UIImage *image=!error&&bytes.length<32*1024*1024&&[(NSHTTPURLResponse *)response statusCode]==200?[UIImage imageWithData:bytes]:nil;dispatch_async(dispatch_get_main_queue(),^{done(image);});}] resume];if(remote)[session finishTasksAndInvalidate];};
+    [presentationHost presentViewController:preview animated:YES completion:nil];
+   }];
+  });
+ }];
+ download=self.previewDownload;
+ [presenter presentViewController:loading animated:YES completion:^{[download resume];}];
 }
 - (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];self.navigationController.navigationBarHidden=YES;}
 - (NSInteger)numberOfPreviewItemsInPreviewController:(QLPreviewController *)controller{return self.previewURL?1:0;}
@@ -1050,7 +1204,7 @@ static NSData *LCConversationCacheData(NSString *server,NSMutableArray *entries,
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
  if(self.attachments.count+self.uploadsInFlight>=8){[self alert:@"每条消息最多添加 8 个附件"];return;}NSString *threadID=S(self.thread[@"id"]),*server=[[self url:@"/"] absoluteString];if(!threadID.length)return;CFStringRef type=UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension,(__bridge CFStringRef)url.pathExtension,NULL);NSString *mime=type?CFBridgingRelease(UTTypeCopyPreferredTagWithClass(type,kUTTagClassMIMEType)):@"application/octet-stream";if(type)CFRelease(type);NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[self url:[NSString stringWithFormat:@"/api/uploads?name=%@&mime=%@",E(url.lastPathComponent),E(mime?:@"application/octet-stream")]]];request.HTTPMethod=@"POST";request.timeoutInterval=300;[request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];self.uploadsInFlight++;self.uploadProgress=@"正在上传附件…";[self.view setNeedsLayout];
  __block NSTimer *progressTimer;__weak typeof(self) weak=self;NSURLSessionUploadTask *task=[self.session uploadTaskWithRequest:request fromFile:url completionHandler:^(NSData *bytes,NSURLResponse *response,NSError *error){id value=bytes?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]:nil;NSDictionary *json=[value isKindOfClass:NSDictionary.class]?value:nil;if([url.path hasPrefix:[NSTemporaryDirectory() stringByAppendingPathComponent:@"native-upload/"]])[NSFileManager.defaultManager removeItemAtURL:url error:nil];dispatch_async(dispatch_get_main_queue(),^{[progressTimer invalidate];progressTimer=nil;LCViewController *strong=weak;if(!strong)return;strong.uploadsInFlight=strong.uploadsInFlight?strong.uploadsInFlight-1:0;strong.uploadProgress=strong.uploadsInFlight?@"正在上传附件…":nil;[strong.view setNeedsLayout];if(![server isEqual:[[strong url:@"/"] absoluteString]])return;if(error||([(NSHTTPURLResponse *)response statusCode]<200||[(NSHTTPURLResponse *)response statusCode]>=300)||![json[@"data"] isKindOfClass:NSDictionary.class]){[strong alert:@"附件上传失败，未发送消息"];return;}if([threadID isEqual:strong.thread[@"id"]]){[strong.attachments addObject:json[@"data"]];[strong saveDraft];}else{NSMutableArray *files=[strong.draftAttachments[threadID] mutableCopy]?:[NSMutableArray array];[files addObject:json[@"data"]];strong.draftAttachments[threadID]=files;[strong persistDrafts];}[strong.view setNeedsLayout];});}];
- __weak NSURLSessionUploadTask *weakTask=task;progressTimer=[NSTimer scheduledTimerWithTimeInterval:.25 repeats:YES block:^(NSTimer *timer){LCViewController *strong=weak;NSURLSessionUploadTask *current=weakTask;if(!strong||!current){[timer invalidate];return;}if([threadID isEqual:strong.thread[@"id"]]){strong.uploadProgress=current.countOfBytesExpectedToSend>0?[NSString stringWithFormat:@"上传中 %.0f%%",100.0*current.countOfBytesSent/current.countOfBytesExpectedToSend]:@"正在上传附件…";[strong.view setNeedsLayout];}}];[task resume];
+ __weak NSURLSessionUploadTask *weakTask=task;progressTimer=LCScheduleRepeatingTimer(.25, ^(NSTimer *timer){LCViewController *strong=weak;NSURLSessionUploadTask *current=weakTask;if(!strong||!current){[timer invalidate];return;}if([threadID isEqual:strong.thread[@"id"]]){strong.uploadProgress=current.countOfBytesExpectedToSend>0?[NSString stringWithFormat:@"上传中 %.0f%%",100.0*current.countOfBytesSent/current.countOfBytesExpectedToSend]:@"正在上传附件…";[strong.view setNeedsLayout];}});[task resume];
 }
 
 static NSString *LCCachedBody(NSDictionary *row){
@@ -1101,7 +1255,9 @@ static NSString *LCCachedBody(NSDictionary *row){
  UIButton *edit=[UIButton buttonWithType:UIButtonTypeSystem];edit.tag=108;edit.translatesAutoresizingMaskIntoConstraints=NO;edit.accessibilityLabel=@"编辑最近消息";[edit addTarget:self action:@selector(editMessageButton:) forControlEvents:UIControlEventTouchUpInside];[cell.contentView addSubview:edit];
  [NSLayoutConstraint activateConstraints:@[[edit.trailingAnchor constraintEqualToAnchor:rowAction.leadingAnchor constant:-4],[edit.topAnchor constraintEqualToAnchor:rowAction.topAnchor],[edit.widthAnchor constraintEqualToConstant:28],[edit.heightAnchor constraintEqualToConstant:28]]];
  UILabel *role=[UILabel new];role.tag=101;role.font=[UIFont systemFontOfSize:11];role.textColor=[UIColor colorWithRed:.40 green:.46 blue:.53 alpha:1];role.translatesAutoresizingMaskIntoConstraints=NO;[cell.contentView addSubview:role];
- UITextView *body=[UITextView new];body.tag=102;body.editable=NO;body.scrollEnabled=NO;body.selectable=YES;body.delegate=self;body.textContainerInset=UIEdgeInsetsZero;body.textContainer.lineFragmentPadding=0;body.backgroundColor=UIColor.clearColor;body.translatesAutoresizingMaskIntoConstraints=NO;[cell.contentView addSubview:body];
+ LCFileLinkTextView *body=[[LCFileLinkTextView alloc] initWithFrame:CGRectZero textContainer:nil];body.tag=102;
+ __weak typeof(self) linkOwner=self;
+ body.openFileLink=^(NSURL *url){[linkOwner handleTextLink:url];};body.editable=NO;body.scrollEnabled=NO;body.selectable=YES;body.delegate=self;body.textContainerInset=UIEdgeInsetsZero;body.textContainer.lineFragmentPadding=0;body.backgroundColor=UIColor.clearColor;body.translatesAutoresizingMaskIntoConstraints=NO;[cell.contentView addSubview:body];
  [NSLayoutConstraint activateConstraints:@[[role.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:nested?9:14],[role.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:nested?100:47],[role.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:nested?-24:-76],[body.topAnchor constraintEqualToAnchor:role.bottomAnchor constant:nested?6:10],[body.leadingAnchor constraintEqualToAnchor:role.leadingAnchor],[body.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:nested?-24:-13],[body.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:nested?-13:-12]]];
  if(nested){UIView *rail=[UIView new];rail.tag=307;rail.translatesAutoresizingMaskIntoConstraints=NO;[cell.contentView addSubview:rail];[NSLayoutConstraint activateConstraints:@[
   [rail.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:57],
@@ -1236,7 +1392,9 @@ static NSString *LCCachedBody(NSDictionary *row){
   UIStackView *detail=[UIStackView new];detail.tag=303;detail.axis=UILayoutConstraintAxisVertical;
   detail.layoutMarginsRelativeArrangement=YES;detail.layoutMargins=UIEdgeInsetsMake(0,11,9,11);
   [card addArrangedSubview:detail];
-  UITextView *body=[UITextView new];body.tag=304;body.editable=NO;body.scrollEnabled=NO;body.selectable=YES;body.delegate=self;
+  LCFileLinkTextView *body=[[LCFileLinkTextView alloc] initWithFrame:CGRectZero textContainer:nil];body.tag=304;
+ __weak typeof(self) linkOwner=self;
+ body.openFileLink=^(NSURL *url){[linkOwner handleTextLink:url];};body.editable=NO;body.scrollEnabled=NO;body.selectable=YES;body.delegate=self;
   body.backgroundColor=UIColor.clearColor;body.textContainerInset=UIEdgeInsetsZero;body.textContainer.lineFragmentPadding=0;[detail addArrangedSubview:body];
   [NSLayoutConstraint activateConstraints:@[
    [card.leadingAnchor constraintEqualToAnchor:slice.leadingAnchor constant:10],
@@ -1311,10 +1469,18 @@ static NSString *LCCachedBody(NSDictionary *row){
  return result;
 }
 - (void)rowAction:(UIButton *)button {CGPoint point=[button convertPoint:CGPointMake(1,1) toView:self.table];NSIndexPath *index=[self.table indexPathForRowAtPoint:point];if(index&&index.row<self.rows.count)[self branchAt:self.rows[index.row]];}
-- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)URL inRange:(NSRange)range interaction:(UITextItemInteraction)interaction {
+- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)URL inRange:(NSRange)range {
+ return [self handleTextLink:URL];
+}
+
+- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)URL inRange:(NSRange)range interaction:(UITextItemInteraction)interaction API_AVAILABLE(ios(10.0)) {
+ return [self handleTextLink:URL];
+}
+
+- (BOOL)handleTextLink:(NSURL *)URL {
  if([@[@"native-show-code",@"native-diagram"] containsObject:URL.scheme]){NSURLComponents *parts=[NSURLComponents componentsWithURL:URL resolvingAgainstBaseURL:NO];NSString *source;for(NSURLQueryItem *query in parts.queryItems)if([query.name isEqual:@"source"])source=[[NSString alloc]initWithData:[[NSData alloc]initWithBase64EncodedString:query.value options:0] encoding:NSUTF8StringEncoding];if(source){LCPreview *preview=[LCPreview new];preview.displayName=@"Mermaid";if([URL.scheme isEqual:@"native-diagram"])preview.image=LCDiagramImage(source,self.dark,nil);else preview.sourceText=source;[self presentViewController:preview animated:YES completion:nil];}return NO;}
  if([URL.scheme isEqual:@"native-thread"]){NSURLComponents *parts=[NSURLComponents componentsWithURL:URL resolvingAgainstBaseURL:NO];for(NSURLQueryItem *query in parts.queryItems)if([query.name isEqual:@"id"]&&query.value.length){[self open:@{@"id":query.value}];[self action:@{@"type":@"subscribe_thread",@"threadId":query.value}];}return NO;}
- if([URL.scheme isEqual:@"native-copy-code"]){NSURLComponents *components=[NSURLComponents componentsWithURL:URL resolvingAgainstBaseURL:NO];for(NSURLQueryItem *query in components.queryItems)if([query.name isEqual:@"source"]){NSData *bytes=[[NSData alloc]initWithBase64EncodedString:query.value options:0];NSString *code=[[NSString alloc]initWithData:bytes encoding:NSUTF8StringEncoding];if(code)UIPasteboard.generalPasteboard.string=code;}return NO;}if([URL.scheme isEqual:@"data"]){if(URL.absoluteString.length<16*1024*1024){NSRange comma=[URL.absoluteString rangeOfString:@","];if(comma.location!=NSNotFound){NSData *bytes=[[NSData alloc]initWithBase64EncodedString:[URL.absoluteString substringFromIndex:comma.location+1] options:NSDataBase64DecodingIgnoreUnknownCharacters];UIImage *image=[UIImage imageWithData:bytes];if(image){LCPreview *preview=[LCPreview new];preview.image=image;preview.displayName=@"图片";[self presentViewController:preview animated:YES completion:nil];}}}return NO;}if(URL.scheme.length&&![@[@"http",@"https",@"file",@"sandbox"] containsObject:URL.scheme.lowercaseString])return NO;if(URL.host.length&&![@[@"http",@"https"] containsObject:URL.scheme.lowercaseString])return NO;if([URL.absoluteString hasPrefix:@"#"])return NO;NSString *path=URL.path;if([URL.scheme isEqual:@"http"]||[URL.scheme isEqual:@"https"]){[UIApplication.sharedApplication openURL:URL options:[NSDictionary dictionary] completionHandler:nil];return NO;}
+ if([URL.scheme isEqual:@"native-copy-code"]){NSURLComponents *components=[NSURLComponents componentsWithURL:URL resolvingAgainstBaseURL:NO];for(NSURLQueryItem *query in components.queryItems)if([query.name isEqual:@"source"]){NSData *bytes=[[NSData alloc]initWithBase64EncodedString:query.value options:0];NSString *code=[[NSString alloc]initWithData:bytes encoding:NSUTF8StringEncoding];if(code)UIPasteboard.generalPasteboard.string=code;}return NO;}if([URL.scheme isEqual:@"data"]){if(URL.absoluteString.length<16*1024*1024){NSRange comma=[URL.absoluteString rangeOfString:@","];if(comma.location!=NSNotFound){NSData *bytes=[[NSData alloc]initWithBase64EncodedString:[URL.absoluteString substringFromIndex:comma.location+1] options:NSDataBase64DecodingIgnoreUnknownCharacters];UIImage *image=[UIImage imageWithData:bytes];if(image){LCPreview *preview=[LCPreview new];preview.image=image;preview.displayName=@"图片";[self presentViewController:preview animated:YES completion:nil];}}}return NO;}if(URL.scheme.length&&![@[@"http",@"https",@"file",@"sandbox"] containsObject:URL.scheme.lowercaseString])return NO;if(URL.host.length&&![@[@"http",@"https"] containsObject:URL.scheme.lowercaseString])return NO;if([URL.absoluteString hasPrefix:@"#"])return NO;NSString *path=URL.path;if([URL.scheme isEqual:@"http"]||[URL.scheme isEqual:@"https"]){LCOpenURL(URL);return NO;}
  if(![path hasPrefix:@"/"])path=[S(self.thread[@"cwd"]) stringByAppendingPathComponent:path];if(path.length){NSMutableDictionary *file=[@{@"path":path,@"name":path.lastPathComponent} mutableCopy];NSString *fragment=URL.fragment?:@"";NSTextCheckingResult *suffix=[[NSRegularExpression regularExpressionWithPattern:@":([0-9]+)(?::[0-9]+)?$" options:0 error:nil] firstMatchInString:path options:0 range:NSMakeRange(0,path.length)];if(suffix){file[@"line"]=@([[path substringWithRange:[suffix rangeAtIndex:1]] integerValue]);file[@"path"]=[path substringToIndex:suffix.range.location];file[@"name"]=[file[@"path"] lastPathComponent];}if([fragment hasPrefix:@"page="])file[@"page"]=@([[fragment substringFromIndex:5] integerValue]);else if([fragment hasPrefix:@"L"])file[@"line"]=@([[fragment substringFromIndex:1] integerValue]);[self download:file];}return NO;
 }
 
@@ -1384,7 +1550,7 @@ static NSString *LCCachedBody(NSDictionary *row){
 - (void)changesPanel {NSMutableArray *sections=[NSMutableArray array];NSMutableArray *plan=[NSMutableArray array];for(NSDictionary *step in self.lastSnapshot[@"plan"])[plan addObject:[NSString stringWithFormat:@"%@ %@",[step[@"completed"] boolValue]?@"✓":@"○",S(step[@"text"])]];[sections addObject:@{@"key":@"plan",@"label":@"当前计划",@"value":plan.count?[plan componentsJoinedByString:@"\n"]:@"暂无计划"}];for(NSDictionary *file in self.lastSnapshot[@"changedFiles"]){NSString *path=S(file[@"path"]);__weak typeof(self) weak=self;[sections addObject:@{@"key":path,@"label":@"变更文件",@"value":[NSString stringWithFormat:@"%@  +%@ −%@",path,file[@"additions"]?:@0,file[@"deletions"]?:@0],@"action":^(LCForm *form){[form dismissViewControllerAnimated:YES completion:^{NSString *absolute=[path hasPrefix:@"/"]?path:[S(weak.thread[@"cwd"]) stringByAppendingPathComponent:path];[weak download:@{@"path":absolute,@"name":absolute.lastPathComponent}];}];}}];}if(S(self.lastSnapshot[@"diff"]).length)[sections addObject:@{@"key":@"diff",@"label":@"Diff",@"value":self.lastSnapshot[@"diff"]}];[self readOnlyPanel:@"计划与变更" sections:sections];}
 - (void)usagePanel {NSMutableArray *sections=[NSMutableArray array];NSDictionary *usage=self.lastSnapshot[@"tokenUsage"];for(NSArray *entry in @[@[@"total",@"累计总量"],@[@"input",@"输入"],@[@"output",@"输出"],@[@"cachedInput",@"缓存输入"],@[@"reasoningOutput",@"推理输出"],@[@"modelContextWindow",@"模型容量"]]){id number=usage[entry[0]];[sections addObject:@{@"key":entry[0],@"label":entry[1],@"value":[number respondsToSelector:@selector(stringValue)]?[number stringValue]:@"未提供"}];}NSDictionary *runtime=self.thread[@"runtimeSettings"];for(NSArray *entry in @[@[@"model",@"当前模型"],@[@"modelProvider",@"提供商"],@[@"effort",@"推理强度"],@[@"serviceTier",@"速度"],@[@"mode",@"执行模式"],@[@"sandbox",@"沙箱"],@[@"approvalPolicy",@"审批策略"]])[sections addObject:@{@"key":[@"runtime-" stringByAppendingString:entry[0]],@"label":entry[1],@"value":S(runtime[entry[0]]).length?runtime[entry[0]]:@"未提供"}];__weak typeof(self) weak=self;[sections addObject:@{@"key":@"compact",@"label":@"压缩上下文",@"value":@"压缩上下文…",@"action":^(LCForm *form){[form dismissViewControllerAnimated:YES completion:^{[weak confirm:@"压缩上下文？" message:@"整理模型上下文，不撤销文件修改。" accept:@"压缩" done:^{[weak request:@"POST" path:[weak threadPath:@"compact"] body:[NSDictionary dictionary] done:^(id d,NSError *e){if(e)[weak alert:e.localizedDescription];else[weak open:weak.thread];}];}];}];}}];[self readOnlyPanel:@"上下文用量" sections:sections];}
 - (void)runtimePanel {[self request:@"GET" path:[@"/api/runtime/status?threadId=" stringByAppendingString:E(S(self.thread[@"id"]))] body:nil done:^(id data,NSError *error){if(error){[self alert:error.localizedDescription];return;}NSMutableArray *sections=[NSMutableArray array];for(NSArray *entry in @[@[@"mcp",@"MCP 服务器"],@[@"skills",@"Skills"],@[@"plugins",@"已安装插件"],@[@"hooks",@"Hooks"]]){NSDictionary *section=data[entry[0]];NSMutableArray *lines=[NSMutableArray array];for(NSDictionary *item in section[@"entries"])[lines addObject:[NSString stringWithFormat:@"%@  %@\n%@",S(item[@"name"]),S(item[@"status"]),S(item[@"description"])]];[sections addObject:@{@"key":entry[0],@"label":entry[1],@"value":lines.count?[lines componentsJoinedByString:@"\n\n"]:S(section[@"error"]).length?section[@"error"]:@"当前没有条目"}];}for(NSDictionary *quota in data[@"quotas"][@"entries"]){NSMutableArray *lines=[NSMutableArray array];for(NSString *key in @[@"primary",@"secondary"]){NSDictionary *window=quota[key];if([window isKindOfClass:NSDictionary.class])[lines addObject:[NSString stringWithFormat:@"剩余 %.0f%% · 已用 %.0f%%",MAX(0,100-[window[@"usedPercent"] doubleValue]),[window[@"usedPercent"] doubleValue]]];}[sections addObject:@{@"key":[@"quota-" stringByAppendingString:S(quota[@"id"])],@"label":S(quota[@"name"]),@"value":[lines componentsJoinedByString:@"\n"]}];}[self readOnlyPanel:@"账户与能力状态" sections:sections];}];}
-- (void)officialAccount {[self request:@"GET" path:@"/api/profiles" body:nil done:^(id data,NSError *error){if(error){[self alert:error.localizedDescription];return;}NSDictionary *official=data[@"official"];__weak typeof(self) weak=self;[self readOnlyPanel:@"官方账号" sections:@[@{@"key":@"status",@"label":@"登录状态",@"value":[official[@"signedIn"] boolValue]?@"已登录":@"未登录"},@{@"key":@"login",@"label":@"官方设备登录",@"value":@"在 Safari 登录…",@"action":^(LCForm *form){[form dismissViewControllerAnimated:YES completion:^{[weak request:@"POST" path:@"/api/profiles/official/login/start" body:[NSDictionary dictionary] done:^(id result,NSError *e){if(e){[weak alert:e.localizedDescription];return;}NSURL *url=[NSURL URLWithString:S(result[@"verificationUrl"])];if(![url.scheme isEqual:@"https"]||![url.host isEqual:@"auth.openai.com"]){[weak alert:@"服务器未返回有效的官方登录地址"];return;}[weak confirm:@"官方设备登录" message:[NSString stringWithFormat:@"验证码：%@",S(result[@"userCode"])] accept:@"打开 Safari" done:^{[UIApplication.sharedApplication openURL:url options:[NSDictionary dictionary] completionHandler:nil];}];}];}];}}]];}];}
+- (void)officialAccount {[self request:@"GET" path:@"/api/profiles" body:nil done:^(id data,NSError *error){if(error){[self alert:error.localizedDescription];return;}NSDictionary *official=data[@"official"];__weak typeof(self) weak=self;[self readOnlyPanel:@"官方账号" sections:@[@{@"key":@"status",@"label":@"登录状态",@"value":[official[@"signedIn"] boolValue]?@"已登录":@"未登录"},@{@"key":@"login",@"label":@"官方设备登录",@"value":@"在 Safari 登录…",@"action":^(LCForm *form){[form dismissViewControllerAnimated:YES completion:^{[weak request:@"POST" path:@"/api/profiles/official/login/start" body:[NSDictionary dictionary] done:^(id result,NSError *e){if(e){[weak alert:e.localizedDescription];return;}NSURL *url=[NSURL URLWithString:S(result[@"verificationUrl"])];if(![url.scheme isEqual:@"https"]||![url.host isEqual:@"auth.openai.com"]){[weak alert:@"服务器未返回有效的官方登录地址"];return;}[weak confirm:@"官方设备登录" message:[NSString stringWithFormat:@"验证码：%@",S(result[@"userCode"])] accept:@"打开 Safari" done:^{LCOpenURL(url);}];}];}];}}]];}];}
 - (void)addCustomModel {
  [self form:@"添加自定义模型" fields:@[@{@"key":@"model",@"label":@"模型 ID"},@{@"key":@"displayName",@"label":@"显示名称"}] values:[NSDictionary dictionary] save:^(NSDictionary *v){[self request:@"POST" path:@"/api/models/custom" body:v done:^(id data,NSError *error){if(error)[self alert:error.localizedDescription];else{self.model=S(data[@"model"]);[self.view setNeedsLayout];}}];}];
 }
@@ -1396,7 +1562,7 @@ static NSString *LCCachedBody(NSDictionary *row){
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {return self.dark?UIStatusBarStyleLightContent:UIStatusBarStyleDefault;}
-- (void)theme {BOOL themeChanged=!self.themeApplied||self.appliedDark!=self.dark;self.themeApplied=YES;self.appliedDark=self.dark;[self.themeButton setImage:LCIcon(self.dark?@"sun":@"moon",[UIColor colorWithRed:.48 green:.53 blue:.60 alpha:1]) forState:UIControlStateNormal];self.status.textColor=self.dark?[UIColor colorWithRed:.57 green:.60 blue:.65 alpha:1]:[UIColor colorWithRed:.41 green:.45 blue:.51 alpha:1];self.sendButton.backgroundColor=self.dark?[UIColor colorWithRed:.91 green:.93 blue:.96 alpha:1]:[UIColor colorWithRed:.145 green:.165 blue:.196 alpha:1];[self.sendButton setImage:LCIcon(@"send",self.dark?[UIColor colorWithWhite:.08 alpha:1]:UIColor.whiteColor) forState:UIControlStateNormal];[self setNeedsStatusBarAppearanceUpdate];[self.view setNeedsLayout];self.view.backgroundColor=self.dark?[UIColor colorWithRed:16/255. green:17/255. blue:20/255. alpha:1]:[UIColor colorWithRed:238/255. green:241/255. blue:244/255. alpha:1];self.table.backgroundColor=self.wallpaper.image&&!self.wallpaper.hidden?UIColor.clearColor:self.view.backgroundColor;self.input.backgroundColor=self.dark?[UIColor colorWithRed:26/255. green:29/255. blue:35/255. alpha:1]:UIColor.whiteColor;self.input.textColor=self.dark?UIColor.whiteColor:UIColor.darkTextColor;self.navigationController.navigationBar.barStyle=self.dark?UIBarStyleBlack:UIBarStyleDefault;if(themeChanged&&self.table){
+- (void)theme {BOOL themeChanged=!self.themeApplied||self.appliedDark!=self.dark;self.themeApplied=YES;self.appliedDark=self.dark;[self.themeButton setImage:LCIcon(self.dark?@"sun":@"moon",[UIColor colorWithRed:.48 green:.53 blue:.60 alpha:1]) forState:UIControlStateNormal];self.status.textColor=self.dark?[UIColor colorWithRed:.57 green:.60 blue:.65 alpha:1]:[UIColor colorWithRed:.41 green:.45 blue:.51 alpha:1];[self setNeedsStatusBarAppearanceUpdate];[self.view setNeedsLayout];self.view.backgroundColor=self.dark?[UIColor colorWithRed:16/255. green:17/255. blue:20/255. alpha:1]:[UIColor colorWithRed:238/255. green:241/255. blue:244/255. alpha:1];self.table.backgroundColor=self.wallpaper.image&&!self.wallpaper.hidden?UIColor.clearColor:self.view.backgroundColor;self.input.backgroundColor=self.dark?[UIColor colorWithRed:26/255. green:29/255. blue:35/255. alpha:1]:UIColor.whiteColor;self.input.textColor=self.dark?UIColor.whiteColor:UIColor.darkTextColor;self.navigationController.navigationBar.barStyle=self.dark?UIBarStyleBlack:UIBarStyleDefault;if(themeChanged&&self.table){
   NSArray<NSIndexPath *> *visible=[self.table.indexPathsForVisibleRows filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSIndexPath *path, NSDictionary *unused){return path.row < self.rows.count;}]];
   if(visible.count){
    NSIndexPath *anchor=[visible sortedArrayUsingSelector:@selector(compare:)].firstObject;
@@ -1458,16 +1624,19 @@ static NSString *LCCachedBody(NSDictionary *row){
  self.attachButton.frame=CGRectMake(5,y,26,32);
  self.sendButton.frame=CGRectMake(cw-37,y+2,29,29);
  self.stopButton.frame=CGRectMake(cw-70,y+2,29,29);
- self.stopButton.hidden=!running;self.stopButton.layer.cornerRadius=6;
- self.stopButton.backgroundColor=[UIColor colorWithRed:.28 green:.15 blue:.16 alpha:1];
- [self.stopButton setImage:LCIcon(@"stop-fill",[UIColor colorWithRed:.95 green:.62 blue:.62 alpha:1]) forState:UIControlStateNormal];
+ self.stopButton.hidden=!running;
+ self.stopButton.backgroundColor=[UIColor colorWithRed:74/255. green:41/255. blue:43/255. alpha:1];
+ [self.stopButton setImage:LCIcon(@"stop-fill",[UIColor colorWithRed:239/255. green:157/255. blue:157/255. alpha:1]) forState:UIControlStateNormal];
  self.stopButton.accessibilityLabel=@"停止";
  self.sendButton.accessibilityLabel=self.sendAfterSync?@"取消待发送":@"发送";
- [self.sendButton setImage:LCIcon(self.sendAfterSync?@"close":@"send",UIColor.whiteColor) forState:UIControlStateNormal];
+ self.sendButton.backgroundColor=self.dark?[UIColor colorWithRed:232/255. green:237/255. blue:245/255. alpha:1]:
+                                          [UIColor colorWithRed:37/255. green:42/255. blue:50/255. alpha:1];
+ UIColor *sendInk=self.dark?[UIColor colorWithRed:17/255. green:19/255. blue:24/255. alpha:1]:UIColor.whiteColor;
+ [self.sendButton setImage:LCIcon(self.sendAfterSync?@"close":@"send",sendInk) forState:UIControlStateNormal];
  if(self.sendAfterSync){self.status.text=@"同步后发送";self.status.accessibilityLabel=@"消息将在会话同步后发送，点输入框右侧可取消";}
  else self.status.accessibilityLabel=nil;
  self.sendButton.enabled=self.thread&&!self.cacheAuthBlocked&&!self.awaitingAcknowledgement&&!self.uploadsInFlight&&([self.input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length||self.attachments.count);
- self.sendButton.alpha=self.sendButton.enabled?1:.45;
+ self.sendButton.alpha=self.sendButton.enabled?1:.5;
  NSString *selected=self.model.length?self.model:S(self.thread[@"runtimeSettings"][@"model"]);
  if([selected.lowercaseString isEqual:@"gpt-6.2-sol"])selected=@"GPT-6.2-Sol";
  NSString *modelTitle=[NSString stringWithFormat:@"%@  ⌄",selected.length?selected:@"模型"];

@@ -37,7 +37,17 @@ UIImage *LCIcon(NSString *name,UIColor *color){
  else if([name isEqual:@"more"]){for(int i=0;i<3;i++)[p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(4+i*7,11,2,2)]];}
  else if([name isEqual:@"close"]){line(5,5,19,19);line(5,19,19,5);}
  else if([name isEqual:@"settings"]){line(3,6,21,6);line(3,12,21,12);line(3,18,21,18);line(8,3,8,9);line(16,9,16,15);line(9,15,9,21);}
- else if([name isEqual:@"attachment"]){[p moveToPoint:CGPointMake(8,15)];[p addLineToPoint:CGPointMake(15,8)];[p addCurveToPoint:CGPointMake(18,11) controlPoint1:CGPointMake(19,4) controlPoint2:CGPointMake(22,7)];[p addLineToPoint:CGPointMake(9,20)];[p addCurveToPoint:CGPointMake(3,14) controlPoint1:CGPointMake(3,26) controlPoint2:CGPointMake(-3,20)];[p addLineToPoint:CGPointMake(13,4)];}
+ else if([name isEqual:@"attachment"]){
+  // Paperclip geometry from the WebUI's Lucide icon (24-point view box).
+  line(13.234,20.252,21,12.3);
+  [p moveToPoint:CGPointMake(16,6)];
+  [p addLineToPoint:CGPointMake(7.586,14.586)];
+  [p addArcWithCenter:CGPointMake(9,16) radius:2 startAngle:-3*M_PI/4 endAngle:-7*M_PI/4 clockwise:NO];
+  [p addLineToPoint:CGPointMake(18.828,8.828)];
+  [p addArcWithCenter:CGPointMake(16,6) radius:4 startAngle:M_PI/4 endAngle:-3*M_PI/4 clockwise:NO];
+  [p addLineToPoint:CGPointMake(4.757,11.757)];
+  [p addArcWithCenter:CGPointMake(9,16) radius:6 startAngle:-3*M_PI/4 endAngle:-7*M_PI/4 clockwise:NO];
+ }
  else {line(5,12,19,12);line(12,5,12,19);}
  [color setStroke];[p stroke];UIImage *image=UIGraphicsGetImageFromCurrentImageContext();UIGraphicsEndImageContext();CGFloat size=[@[@"menu",@"moon",@"sun",@"more"] containsObject:name]?20:[name isEqual:@"settings"]?14:16;UIGraphicsBeginImageContextWithOptions(CGSizeMake(size,size),NO,0);[image drawInRect:CGRectMake(0,0,size,size)];UIImage *sized=UIGraphicsGetImageFromCurrentImageContext();UIGraphicsEndImageContext();return [sized imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }

@@ -1,0 +1,40 @@
+name: Clean up Actions runs
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Delete eligible runs instead of previewing them'
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: prune-actions-runs
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Clean up old Actions runs
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          options=()
+          if [[ "$APPLY" == true ]]; then
+            options+=(--apply)
+          fi
+          python3 .github/scripts/prune-action-runs.py "${options[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

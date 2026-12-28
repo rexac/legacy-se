@@ -92,3 +92,74 @@ NSAttributedString *LCRichTextWithWidth(NSString *source,BOOL dark,CGFloat conte
 }
 NSAttributedString *LCRichTextWithInvalidation(NSString *source,BOOL dark,void(^ready)(void)){CGFloat width=UIApplication.sharedApplication.keyWindow.bounds.size.width;if(width<100)width=320;return LCRichTextWithWidth(source,dark,width-58,ready);}
 NSAttributedString *LCRichText(NSString *source,BOOL dark){return LCRichTextWithInvalidation(source,dark,nil);}
+
+@interface LCFileLinkTapDelegate : NSObject <UIGestureRecognizerDelegate>
+@end
+
+@interface LCFileLinkTextView ()
+@property(nonatomic,strong) LCFileLinkTapDelegate *fileLinkTapDelegate;
+- (NSURL *)fileLinkNearPoint:(CGPoint)point;
+@end
+
+@implementation LCFileLinkTapDelegate
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    LCFileLinkTextView *view = (LCFileLinkTextView *)gesture.view;
+    return [view fileLinkNearPoint:[touch locationInView:view]] != nil;
+}
+@end
+
+@implementation LCFileLinkTextView
+
+- (instancetype)initWithFrame:(CGRect)frame textContainer:(NSTextContainer *)container {
+    if ((self = [super initWithFrame:frame textContainer:container])) {
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapFileLink:)];
+        self.fileLinkTapDelegate = [LCFileLinkTapDelegate new];
+        tap.delegate = self.fileLinkTapDelegate;
+        [self addGestureRecognizer:tap];
+    }
+    return self;
+}
+
+- (NSURL *)fileLinkNearPoint:(CGPoint)point {
+    if (!self.openFileLink || !self.textStorage.length) return nil;
+    point.x -= self.textContainerInset.left;
+    point.y -= self.textContainerInset.top;
+    NSLayoutManager *layout = self.layoutManager;
+    CGRect target = CGRectMake(point.x - 10, point.y - 8, 20, 16);
+    NSRange glyphs = [layout glyphRangeForBoundingRect:target inTextContainer:self.textContainer];
+    if (!glyphs.length) return nil;
+    NSRange characters = [layout characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+    __block NSURL *closest = nil;
+    __block CGFloat distance = CGFLOAT_MAX;
+    [self.textStorage enumerateAttribute:NSLinkAttributeName inRange:characters options:0
+                             usingBlock:^(id value, NSRange range, BOOL *stop) {
+        NSURL *url = [value isKindOfClass:NSURL.class] ? value :
+                     [value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil;
+        if (!url) return;
+        [self.textStorage attribute:NSLinkAttributeName atIndex:range.location effectiveRange:&range];
+        NSRange linkGlyphs = [layout glyphRangeForCharacterRange:range actualCharacterRange:NULL];
+        [layout enumerateEnclosingRectsForGlyphRange:linkGlyphs
+                            withinSelectedGlyphRange:NSMakeRange(NSNotFound, 0)
+                                      inTextContainer:self.textContainer
+                                           usingBlock:^(CGRect rect, BOOL *done) {
+            if (!CGRectContainsPoint(CGRectInset(rect, -10, -8), point)) return;
+            CGFloat dx = MAX(0, MAX(CGRectGetMinX(rect) - point.x, point.x - CGRectGetMaxX(rect)));
+            CGFloat dy = MAX(0, MAX(CGRectGetMinY(rect) - point.y, point.y - CGRectGetMaxY(rect)));
+            CGFloat score = dx * dx + dy * dy;
+            if (score < distance) {
+                distance = score;
+                closest = url;
+            }
+        }];
+    }];
+    NSString *scheme = closest.scheme.lowercaseString;
+    if (!closest.path.length || (closest.host.length && ![scheme isEqual:@"file"])) return nil;
+    return (!scheme.length || [@[@"file", @"sandbox"] containsObject:scheme]) ? closest : nil;
+}
+
+- (void)tapFileLink:(UITapGestureRecognizer *)gesture {
+    NSURL *url = [self fileLinkNearPoint:[gesture locationInView:self]];
+    if (url) self.openFileLink(url);
+}
+
+@end
