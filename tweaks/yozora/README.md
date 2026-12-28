@@ -19,7 +19,7 @@
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
 - [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。站点数据目录位于宿主应用容器的 Application Support 内。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。完整命中时仅编译视图并重新链接。依赖构建成功后若 WebCore 失败，下次可从依赖继续。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。缓存按运行库与 ICU、完整依赖、引擎静态库三个阶段保存。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 
@@ -32,3 +32,9 @@
 1. 核对上游发行标签对应的提交、许可、`core/source.json`、`core/deps.json` 和 `core/core/yozora_core.h`，更新锁文件里的完整提交号和版本。
 2. 复核 `prepare.py` 中每项调整。上游已提供相应参数时改用上游参数。脚本对每个替换点检查唯一性。
 3. 在 main 触发一次构建，记录运行编号、动态库和安装包的 SHA-256。用设备自动化检查两个系统的导入符号、导航、页面交互、登录和开关恢复。
+
+## 发布
+
+[设备自动化](../../device-automation/#yozora-测试应用)检查两个系统的候选包。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。正式包版本应与标签的 X.Y.Z 一致。
+
+[发布脚本](scripts/release.sh)核对标签、成功运行的提交和包版本，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。

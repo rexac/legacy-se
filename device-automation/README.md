@@ -32,7 +32,18 @@ python ui.py --ios 9.3.4 session retro /tmp/retro-ios9-interactions
 python ui.py uninstall
 ```
 
-`session` 支持 retro、safari、alook、settings、filza 和 zebra。坐标以窗口左上角为原点，范围为 0 到 1。每次操作后保存一张截图，`check` 重新截图，`done` 退出。iOS 10 使用目标 10.0 和对应的运行器。
+`session` 支持 retro、browser、safari、alook、settings、filza 和 zebra。坐标以窗口左上角为原点，范围为 0 到 1。每次操作后保存一张截图，`check` 重新截图，`done` 退出。iOS 10 使用目标 10.0 和对应的运行器。
+
+## Yozora 测试应用
+
+解压本次构建的 `yozora-arm64` 归档到独立目录。用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号。`--install-browser` 会在检查通过后安装 SE Browser，插件由下方的包管理命令安装。
+
+```sh
+python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
+python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
+```
+
+分别记录开关关闭、开启和卸载重启后的页面标题、脚本结果和输入响应。WK 与 UI 页显示 `Yozora · loaded`、`BigInt available` 且按钮可点击时，记录该容器完成新引擎渲染。Private 页预期显示系统容器。
 
 ## 包管理与诊断
 
