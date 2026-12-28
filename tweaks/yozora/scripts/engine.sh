@@ -62,18 +62,25 @@ if [[ ! -s "$kit/link.rsp" ]]; then
     python3 -B scripts/fetch_core.py
     python3 -B scripts/fetch_darwin_sources.py
     python3 -B scripts/fetch_network_sources.py
-    if [[ ! -f "$kit/deps-ready" ]]; then
+    if [[ ! -f "$kit/runtime-ready" ]]; then
         python3 -B scripts/build_core_tools.py
         bash scripts/build_core_deps.sh
-        python3 -B scripts/build_web_deps.py ios
-        bash scripts/build_text_deps.sh ios
-        touch "$kit/deps-ready"
+        touch "$kit/runtime-ready"
+        echo 'stage=runtime' >> "$GITHUB_OUTPUT"
     else
         python3 -B scripts/fetch_core_deps.py
         python3 -B scripts/apply_core_patches.py build/sources/llvm-project-23.1.1 llvm-ios
     fi
+    if [[ ! -f "$kit/deps-ready" ]]; then
+        python3 -B scripts/build_web_deps.py ios
+        test -s build/core/deps/arm64/web/yozora-inputs.json
+        bash scripts/build_text_deps.sh ios
+        touch "$kit/deps-ready"
+        echo 'stage=deps' >> "$GITHUB_OUTPUT"
+    fi
     bash scripts/build_webcore_ios.sh webcore
     python3 -B scripts/export_link_line.py "$YOZORA_WEBCORE_IOS_BUILD/arm64" "$kit/link.rsp"
+    echo 'stage=full' >> "$GITHUB_OUTPUT"
 fi
 test -s build/core/deps/arm64/icu/lib/libicuuc.a
 grep -q 'libWebCore.a' "$kit/link.rsp"

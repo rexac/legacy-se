@@ -17,25 +17,26 @@ jobs:
         id: cache
         with:
           key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
-          restore-keys: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
+          restore-keys: |
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
           path: &libraries |
             build/kit
             build/yozora/build/core/deps/host/tools
             build/yozora/build/core/deps/sdk
+            build/yozora/build/core/deps/arm64/compiler
             build/yozora/build/core/deps/arm64/runtime
             build/yozora/build/core/deps/arm64/icu
             build/yozora/build/core/deps/arm64/web
             build/yozora/build/core/deps/arm64/text
             build/yozora/build/core/webcore-ios/arm64/**/*.a
       - name: Build Yozora for iOS 9 and 10
+        id: engine
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4
-        if: >-
-          !cancelled() && steps.cache.outputs.cache-hit != 'true' &&
-          (hashFiles('build/kit/link.rsp') != '' ||
-           (steps.cache.outputs.cache-matched-key == '' && hashFiles('build/kit/deps-ready') != ''))
+        if: ${{ !cancelled() && steps.engine.outputs.stage != '' }}
         with:
-          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-${{ hashFiles('build/kit/link.rsp') && 'full' || 'deps' }}
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-${{ steps.engine.outputs.stage }}
           path: *libraries
       - uses: actions/upload-artifact@v4
         with:
