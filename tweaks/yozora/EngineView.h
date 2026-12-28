@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import <UIKit/UIKit.h>
+
+@interface LSEngineView : UIView
+@property(nonatomic, readonly) NSURL *URL;
+@property(nonatomic, readonly) NSString *title;
+@property(nonatomic, readonly) BOOL canGoBack;
+@property(nonatomic, readonly) BOOL canGoForward;
+@property(nonatomic, readonly) BOOL loading;
+@property(nonatomic, readonly) double progress;
+@property(nonatomic, copy) void (^navigationFinished)(BOOL success);
+- (BOOL)loadURL:(NSURL *)URL;
+- (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
+- (BOOL)goBack;
+- (BOOL)goForward;
+- (BOOL)reload;
+- (void)stopLoading;
+@end

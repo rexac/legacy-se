@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+: "${GITHUB_WORKSPACE:?Run the Yozora workflow}"
+adapter="$GITHUB_WORKSPACE/tweaks/yozora"
+source "$adapter/upstream.lock"
+base="$GITHUB_WORKSPACE/build"
+kit="$base/kit"
+mkdir -p "$kit" "$base/objects"
+export YOZORA_TC="$kit/linux/iphone/bin"
+export YOZORA_SDK_V64="$kit/iPhoneOS16.5.sdk"
+export YOZORA_SDK_V7="$YOZORA_SDK_V64"
+export YOZORA_CORE_JOBS=4 YOZORA_SLICES=arm64 YOZORA_BUILD_APP=0 YOZORA_WEB_DEPS_ARCHES=arm64
+export YOZORA_CORE_CC=clang-23 YOZORA_CORE_CXX=clang++-23
+export YOZORA_CORE_AR=llvm-ar-23 YOZORA_CORE_RANLIB=llvm-ranlib-23
+export YOZORA_WEBCORE_IOS_BUILD="$base/yozora/build/core/webcore-ios"
+
+checkout() {
+    local repo=$1 rev=$2 directory=$3
+    git init -q "$directory"
+    git -C "$directory" remote add origin "https://github.com/$repo.git"
+    if [[ -n "${4:-}" ]]; then
+        git -C "$directory" sparse-checkout set "$4"
+    fi
+    git -C "$directory" fetch -q --filter=blob:none --depth=1 origin "$rev"
+    git -C "$directory" checkout -q --detach FETCH_HEAD
+    test "$(git -C "$directory" rev-parse HEAD)" = "$rev"
+}
+
+checkout sqmrak/yozora "$YOZORA_REV" "$base/yozora"
+cd "$base/yozora"
+python3 -B "$adapter/prepare.py"
+if [[ ! -f "$kit/ready" ]]; then
+    curl --retry 3 -fsSL "$TOOLCHAIN_URL" -o "$base/toolchain.tar.xz"
+    echo "$TOOLCHAIN_SHA256  $base/toolchain.tar.xz" | sha256sum -c -
+    tar -xJf "$base/toolchain.tar.xz" -C "$kit"
+    checkout theos/sdks "$SDK_REV" "$base/sdk" iPhoneOS16.5.sdk
+    mv "$base/sdk/iPhoneOS16.5.sdk" "$kit/"
+    "$YOZORA_TC/clang" --version
+    test -x "$YOZORA_TC/ldid"
+    touch "$kit/ready"
+fi
+cc=("$YOZORA_TC/clang" -target arm64-apple-ios9.0 -mcpu=apple-a7 -B "$YOZORA_TC"
+    -isysroot "$YOZORA_SDK_V64" -mlinker-version=253 -Icore -Icore/core -Iapp -O2 -DNDEBUG)
+"${cc[@]}" -fobjc-arc -c "$adapter/EngineView.m" -o "$base/objects/EngineView.o"
+for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
+    "${cc[@]}" -fno-objc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
+done
+
+if [[ ! -s "$kit/link.rsp" ]]; then
+    curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
+    gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+    sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
+    echo 'deb [signed-by=/usr/share/keyrings/yozora-llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' |
+        sudo tee /etc/apt/sources.list.d/yozora-llvm.list
+    sudo apt-get -qq update
+    sudo apt-get -qq install --no-install-recommends clang-23 llvm-23 bison flex ninja-build ruby libsqlite3-dev
+    python3 -m venv "$base/tools"
+    "$base/tools/bin/pip" install -q cmake==3.31.6
+    export PATH="$base/tools/bin:$PATH"
+    python3 -B "$adapter/inputs.py"
+    python3 -B scripts/fetch_core.py
+    python3 -B scripts/fetch_darwin_sources.py
+    python3 -B scripts/fetch_network_sources.py
+    if [[ ! -f "$kit/deps-ready" ]]; then
+        python3 -B scripts/build_core_tools.py
+        bash scripts/build_core_deps.sh
+        python3 -B scripts/build_web_deps.py ios
+        bash scripts/build_text_deps.sh ios
+        touch "$kit/deps-ready"
+    else
+        python3 -B scripts/fetch_core_deps.py
+        python3 -B scripts/apply_core_patches.py build/sources/llvm-project-23.1.1 llvm-ios
+    fi
+    bash scripts/build_webcore_ios.sh webcore
+    python3 -B scripts/export_link_line.py "$YOZORA_WEBCORE_IOS_BUILD/arm64" "$kit/link.rsp"
+fi
+test -s build/core/deps/arm64/icu/lib/libicuuc.a
+grep -q 'libWebCore.a' "$kit/link.rsp"
+grep -q 'libJavaScriptCore.a' "$kit/link.rsp"
+out="$GITHUB_WORKSPACE/dist/Yozora"
+mkdir -p "$out"
+dylib="$out/LegacyEngine.dylib"
+"${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
+    -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
+    "$base"/objects/*.o -framework UIKit -framework QuartzCore -framework AVFoundation \
+    -framework CoreLocation -framework SystemConfiguration -framework Security \
+    @"$kit/link.rsp" -o "$dylib"
+"$YOZORA_TC/strip" -x "$dylib"
+"$YOZORA_TC/ldid" -S "$dylib"
+"$YOZORA_TC/lipo" "$dylib" -verify_arch arm64
+"$YOZORA_TC/otool" -L "$dylib"
+cp -R app/fonts app/ca-bundle.crt app/LICENSE-*.txt app/NOTICE-*.txt LICENSE "$out/"
+cp "$adapter/upstream.lock" "$out/"
+cd "$out"
+sha256sum LegacyEngine.dylib > SHA256SUMS

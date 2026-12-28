@@ -1,0 +1,6 @@
+# sqmrak/yozora v2.6.0-stable
+YOZORA_REV=bfb3aacdfb6fdc6f2bdb66870955779846451308
+# sqmrak/meow b45e821a9e807abef6941fddb94f40f351390caa, sdk/{setup,manifest}.toml
+SDK_REV=0222fd5413cf4b9af096f37b4621afa2688572f7
+TOOLCHAIN_URL=https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz
+TOOLCHAIN_SHA256=a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e

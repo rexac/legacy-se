@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import "EngineView.h"
+#import "YZPageView.h"
+#import <QuartzCore/QuartzCore.h>
+#include "webgl/yozora_gl.h"
+
+static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
+
+static BOOL StartEngine(void) {
+    static dispatch_once_t once;
+    static BOOL ready;
+    dispatch_once(&once, ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory
+                                      inDomains:NSUserDomainMask].firstObject;
+        NSURL *profile = [support URLByAppendingPathComponent:@"com.rexac.legacy-se.yozora" isDirectory:YES];
+        if (!profile || ![files createDirectoryAtURL:profile withIntermediateDirectories:YES
+                                          attributes:@{NSFilePosixPermissions:@0700} error:nil]) return;
+        [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        char error[256];
+        yozora_set_jit_requested(0);
+        yozora_initialize_javascript();
+        if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) return;
+        yozora_options options = {
+            .javascript = 1, .text_zoom_percent = 100, .block_third_party_cookies = 1,
+            .web_fonts = 1, .webgl = 1, .reduce_motion = UIAccessibilityIsReduceMotionEnabled()
+        };
+        yozora_set_options(&options);
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
+                        usingBlock:^(NSNotification *note) {
+            yozora_set_background(1);
+            yozora_gl_set_allowed(0);
+        }];
+        [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil
+                        usingBlock:^(NSNotification *note) {
+            yozora_gl_set_allowed(1);
+            yozora_set_background(0);
+        }];
+        [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil
+                        usingBlock:^(NSNotification *note) { yozora_release_memory_async(); }];
+        ready = YES;
+    });
+    return ready;
+}
+
+@interface LSEngineView () <YZPageViewDelegate>
+- (void)drawFrame:(CADisplayLink *)link;
+@end
+
+@interface LSFrameTarget : NSObject
+@property(nonatomic, weak) LSEngineView *view;
+@end
+@implementation LSFrameTarget
+- (void)tick:(CADisplayLink *)link { [self.view drawFrame:link]; }
+@end
+
+@implementation LSEngineView {
+    yozora_core *_core;
+    YZPageView *_page;
+    CADisplayLink *_link;
+    BOOL _pending;
+    CGSize _viewport;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self || !StartEngine()) return nil;
+    char error[256];
+    _core = yozora_core_create([Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation,
+                               [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation,
+                               error, sizeof(error));
+    if (!_core) return nil;
+    self.clipsToBounds = YES;
+    self.backgroundColor = UIColor.whiteColor;
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _page = [[YZPageView alloc] initWithFrame:self.bounds];
+    _page.core = _core;
+    _page.delegate = self;
+    [self addSubview:_page];
+    LSFrameTarget *target = [LSFrameTarget new];
+    target.view = self;
+    _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    _link.paused = YES;
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self layoutIfNeeded];
+    return self;
+}
+
+- (void)dealloc {
+    [_link invalidate];
+    _page.delegate = nil;
+    _page.core = NULL;
+    if (_core) yozora_core_destroy_async(_core);
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    _link.paused = !self.window;
+    if (_core) yozora_core_set_suspended(_core, !self.window);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _page.frame = self.bounds;
+    if (!CGSizeEqualToSize(self.bounds.size, _viewport)) [self pageViewDidChangeRasterFactor:_page];
+}
+
+- (void)pageViewDidChangeRasterFactor:(YZPageView *)view {
+    CGSize size = self.bounds.size;
+    if (!_core || size.width < 1 || size.height < 1) return;
+    CGFloat scale = UIScreen.mainScreen.scale;
+    if (yozora_core_resize_display(_core, size.width, size.height, scale, scale * view.rasterFactor))
+        _viewport = size;
+}
+
+- (void)pageView:(YZPageView *)view tappedAtPoint:(CGPoint)point {
+    yozora_core_tap(_core, point.x, point.y);
+}
+
+- (void)pageViewDidScroll:(YZPageView *)view { [view syncScrollOffset]; }
+
+- (void)pageView:(YZPageView *)view shareText:(NSString *)text fromRect:(CGRect)rect {
+    UIResponder *parent = self;
+    while (parent && ![parent isKindOfClass:UIViewController.class]) parent = parent.nextResponder;
+    if (!parent || !text.length) return;
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[text]
+                                                                        applicationActivities:nil];
+    sheet.popoverPresentationController.sourceView = view;
+    sheet.popoverPresentationController.sourceRect = rect;
+    [(UIViewController *)parent presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)drawFrame:(CADisplayLink *)link {
+    [_page advanceFlingAtTime:link.timestamp];
+    yozora_scene *scene = yozora_core_take_scene(_core);
+    if (scene) {
+        [_page showScene:scene];
+        yozora_scene_release(scene);
+    }
+    [_page updateSelection];
+    [_page updateInput];
+    yozora_load_state state = yozora_core_state(_core);
+    if (state == YOZORA_LOAD_LOADING) _pending = YES;
+    if (_pending && (state == YOZORA_LOAD_COMPLETE || state == YOZORA_LOAD_FAILED)) {
+        _pending = NO;
+        if (self.navigationFinished) self.navigationFinished(state == YOZORA_LOAD_COMPLETE);
+    }
+}
+
+- (BOOL)loadURL:(NSURL *)URL {
+    char error[256];
+    [_page resetZoom];
+    _pending = yozora_core_load(_core, URL.absoluteString.UTF8String, error, sizeof(error));
+    return _pending;
+}
+
+- (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL {
+    NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
+    [_page resetZoom];
+    _pending = data && yozora_core_load_html(_core, data.bytes, data.length, URL.absoluteString.UTF8String);
+    return _pending;
+}
+
+- (NSURL *)URL {
+    const char *value = yozora_core_url(_core);
+    return value && *value ? [NSURL URLWithString:[NSString stringWithUTF8String:value]] : nil;
+}
+- (NSString *)title {
+    const char *value = yozora_core_title(_core);
+    return value ? [NSString stringWithUTF8String:value] : nil;
+}
+- (BOOL)canGoBack { return yozora_core_can_go_back(_core); }
+- (BOOL)canGoForward { return yozora_core_can_go_forward(_core); }
+- (BOOL)loading { return _pending || yozora_core_state(_core) == YOZORA_LOAD_LOADING; }
+- (double)progress { return yozora_core_progress(_core); }
+- (BOOL)goBack { return yozora_core_back(_core); }
+- (BOOL)goForward { return yozora_core_forward(_core); }
+- (BOOL)reload { return yozora_core_reload(_core); }
+- (void)stopLoading {
+    _pending = NO;
+    yozora_core_stop(_core);
+}
+@end
