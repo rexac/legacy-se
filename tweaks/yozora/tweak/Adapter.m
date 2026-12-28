@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import "EngineView.h"
+#import <WebKit/WebKit.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
+
+static CFStringRef const Domain = CFSTR("com.rexac.legacy-se.yozora");
+static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
+static NSHashTable<UIView *> *hosts;
+static BOOL enabled;
+static char engineKey;
+static char restoreKey;
+
+static LSEngineView *Engine(UIView *host) {
+    return objc_getAssociatedObject(host, &engineKey);
+}
+
+static void Detach(UIView *host) {
+    LSEngineView *page = Engine(host);
+    if (!page) return;
+    page.navigationFinished = nil;
+    [page stopLoading];
+    [page removeFromSuperview];
+    objc_setAssociatedObject(host, &engineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(host, &restoreKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [hosts removeObject:host];
+}
+
+static void Refresh(void) {
+    CFPreferencesAppSynchronize(Domain);
+    enabled = CFPreferencesGetAppBooleanValue(CFSTR("Enabled"), Domain, NULL) &&
+              [NSFileManager.defaultManager isReadableFileAtPath:Library];
+    if (!enabled) {
+        for (UIView *host in hosts.allObjects) {
+            void (^restore)(void) = objc_getAssociatedObject(host, &restoreKey);
+            Detach(host);
+            if (restore) restore();
+        }
+    }
+}
+
+static void Changed(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                    const void *object, CFDictionaryRef info) {
+    dispatch_async(dispatch_get_main_queue(), ^{ Refresh(); });
+}
+
+static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request) {
+    if (!enabled || !NSThread.isMainThread) return NO;
+    NSString *scheme = url.scheme.lowercaseString;
+    if ((![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) ||
+        !url.host.length || url.user || url.password) return NO;
+    if (request && (![request.HTTPMethod isEqualToString:@"GET"] ||
+        request.allHTTPHeaderFields.count || request.HTTPBody || request.HTTPBodyStream ||
+        !request.HTTPShouldHandleCookies || request.cachePolicy != NSURLRequestUseProtocolCachePolicy))
+        return NO;
+    if ([host isKindOfClass:WKWebView.class]) {
+        WKWebViewConfiguration *config = ((WKWebView *)host).configuration;
+        id<WKNavigationDelegate> delegate = ((WKWebView *)host).navigationDelegate;
+        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)] ||
+            [delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)])
+            return NO;
+        if (!config.websiteDataStore.persistent || !config.preferences.javaScriptEnabled ||
+            config.userContentController.userScripts.count) return NO;
+    } else if ([((UIWebView *)host).delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) {
+        return NO;
+    }
+    return YES;
+}
+
+static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
+    if (!Eligible(host, url, request)) {
+        if (enabled) NSLog(@"LegacySE: using system navigation for request or configuration");
+        Detach(host);
+        return nil;
+    }
+    LSEngineView *page = Engine(host);
+    if (!page) {
+        static Class viewClass;
+        if (!viewClass && dlopen(Library.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL))
+            viewClass = NSClassFromString(@"LSEngineView");
+        page = [[viewClass alloc] initWithFrame:host.bounds];
+    }
+    BOOL started = html ? [page loadHTML:html baseURL:url] : [page loadURL:url];
+    if (!started) {
+        NSLog(@"LegacySE: engine unavailable, using system navigation");
+        Detach(host);
+        return nil;
+    }
+    if (!Engine(host)) {
+        [(id)host stopLoading];
+        objc_setAssociatedObject(host, &engineKey, page, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [hosts addObject:host];
+        [host addSubview:page];
+    }
+    __weak UIView *weakHost = host;
+    void (^restore)(void) = ^{
+        UIView *view = weakHost;
+        if ([view isKindOfClass:WKWebView.class]) {
+            if (html) [(WKWebView *)view loadHTMLString:html baseURL:url];
+            else [(WKWebView *)view loadRequest:request];
+        } else {
+            if (html) [(UIWebView *)view loadHTMLString:html baseURL:url];
+            else [(UIWebView *)view loadRequest:request];
+        }
+    };
+    objc_setAssociatedObject(host, &restoreKey, restore, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [host bringSubviewToFront:page];
+    return page;
+}
+
+static NSError *LoadError(void) {
+    return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotLoadFromNetwork userInfo:nil];
+}
+
+static WKNavigation *StartWK(WKWebView *host, LSEngineView *page) {
+    // Keep the same opaque identity for the caller and all delegate callbacks.
+    WKNavigation *navigation = [[NSClassFromString(@"WKNavigation") alloc] init];
+    __weak WKWebView *weakHost = host;
+    page.navigationFinished = ^(BOOL success) {
+        WKWebView *view = weakHost;
+        id<WKNavigationDelegate> delegate = view.navigationDelegate;
+        if (success && [delegate respondsToSelector:@selector(webView:didFinishNavigation:)])
+            [delegate webView:view didFinishNavigation:navigation];
+        if (!success && [delegate respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)])
+            [delegate webView:view didFailProvisionalNavigation:navigation withError:LoadError()];
+    };
+    id<WKNavigationDelegate> delegate = host.navigationDelegate;
+    if ([delegate respondsToSelector:@selector(webView:didStartProvisionalNavigation:)])
+        [delegate webView:host didStartProvisionalNavigation:navigation];
+    return navigation;
+}
+
+static void StartUI(UIWebView *host, LSEngineView *page) {
+    __weak UIWebView *weakHost = host;
+    page.navigationFinished = ^(BOOL success) {
+        UIWebView *view = weakHost;
+        id<UIWebViewDelegate> delegate = view.delegate;
+        if (success && [delegate respondsToSelector:@selector(webViewDidFinishLoad:)])
+            [delegate webViewDidFinishLoad:view];
+        if (!success && [delegate respondsToSelector:@selector(webView:didFailLoadWithError:)])
+            [delegate webView:view didFailLoadWithError:LoadError()];
+    };
+    if ([host.delegate respondsToSelector:@selector(webViewDidStartLoad:)])
+        [host.delegate webViewDidStartLoad:host];
+}
+
+static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return;
+    IMP original = method_getImplementation(method);
+    id block;
+    if (wk && html) {
+        block = ^WKNavigation *(WKWebView *host, NSString *source, NSURL *url) {
+            LSEngineView *page = Open(host, url, nil, source);
+            if (page) return StartWK(host, page);
+            return ((id (*)(id, SEL, id, id))original)(host, selector, source, url);
+        };
+    } else if (wk) {
+        block = ^WKNavigation *(WKWebView *host, NSURLRequest *request) {
+            LSEngineView *page = Open(host, request.URL, request, nil);
+            if (page) return StartWK(host, page);
+            return ((id (*)(id, SEL, id))original)(host, selector, request);
+        };
+    } else if (html) {
+        block = ^(UIWebView *host, NSString *source, NSURL *url) {
+            LSEngineView *page = Open(host, url, nil, source);
+            if (page) StartUI(host, page);
+            else ((void (*)(id, SEL, id, id))original)(host, selector, source, url);
+        };
+    } else {
+        block = ^(UIWebView *host, NSURLRequest *request) {
+            LSEngineView *page = Open(host, request.URL, request, nil);
+            if (page) StartUI(host, page);
+            else ((void (*)(id, SEL, id))original)(host, selector, request);
+        };
+    }
+    method_setImplementation(method, imp_implementationWithBlock(block));
+}
+
+static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return;
+    IMP original = method_getImplementation(method);
+    BOOL (^perform)(LSEngineView *) = ^BOOL(LSEngineView *page) {
+        if (selector == @selector(goBack)) return [page goBack];
+        if (selector == @selector(goForward)) return [page goForward];
+        if (selector == @selector(reload)) return [page reload];
+        [page stopLoading];
+        return NO;
+    };
+    if (returnsNavigation) {
+        method_setImplementation(method, imp_implementationWithBlock(^WKNavigation *(WKWebView *host) {
+            LSEngineView *page = Engine(host);
+            if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            return perform(page) ? StartWK(host, page) : nil;
+        }));
+    } else {
+        method_setImplementation(method, imp_implementationWithBlock(^(UIView *host) {
+            LSEngineView *page = Engine(host);
+            if (!page) ((void (*)(id, SEL))original)(host, selector);
+            else if (perform(page)) StartUI((UIWebView *)host, page);
+        }));
+    }
+}
+
+static void HookState(Class cls, SEL selector) {
+    Method method = class_getInstanceMethod(cls, selector);
+    if (!method) return;
+    IMP original = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(UIView *host) {
+        LSEngineView *page = Engine(host);
+        if (!page) return ((BOOL (*)(id, SEL))original)(host, selector);
+        if (selector == @selector(canGoBack)) return page.canGoBack;
+        if (selector == @selector(canGoForward)) return page.canGoForward;
+        return page.loading;
+    }));
+}
+
+static void HookWKProperties(void) {
+    for (NSString *name in @[@"URL", @"title"]) {
+        SEL selector = NSSelectorFromString(name);
+        Method method = class_getInstanceMethod(WKWebView.class, selector);
+        IMP original = method_getImplementation(method);
+        method_setImplementation(method, imp_implementationWithBlock(^id(WKWebView *host) {
+            LSEngineView *page = Engine(host);
+            if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            if (selector == @selector(URL)) return page.URL;
+            return page.title;
+        }));
+    }
+    SEL selector = @selector(estimatedProgress);
+    Method method = class_getInstanceMethod(WKWebView.class, selector);
+    IMP original = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^double(WKWebView *host) {
+        LSEngineView *page = Engine(host);
+        return page ? page.progress : ((double (*)(id, SEL))original)(host, selector);
+    }));
+}
+
+__attribute__((constructor)) static void Install(void) {
+    @autoreleasepool {
+        hosts = [NSHashTable weakObjectsHashTable];
+        Refresh();
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &engineKey,
+            Changed, CFSTR("com.rexac.legacy-se.yozora/changed"), NULL,
+            CFNotificationSuspensionBehaviorDeliverImmediately);
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification
+            object:nil queue:nil usingBlock:^(NSNotification *note) { Refresh(); }];
+        for (Class cls in @[WKWebView.class, UIWebView.class]) {
+            BOOL wk = cls == WKWebView.class;
+            HookLoad(cls, @selector(loadRequest:), wk, NO);
+            HookLoad(cls, @selector(loadHTMLString:baseURL:), wk, YES);
+            HookAction(cls, @selector(goBack), wk);
+            HookAction(cls, @selector(goForward), wk);
+            HookAction(cls, @selector(reload), wk);
+            HookAction(cls, @selector(stopLoading), NO);
+            HookState(cls, @selector(canGoBack));
+            HookState(cls, @selector(canGoForward));
+            HookState(cls, @selector(isLoading));
+        }
+        HookWKProperties();
+    }
+}

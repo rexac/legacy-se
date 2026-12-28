@@ -2,15 +2,30 @@
 
 本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/bfb3aacdfb6fdc6f2bdb66870955779846451308) v2.6.0-stable 的 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
 
+## 目录
+
+| 目录 | 内容 |
+| --- | --- |
+| [engine](engine/) | Yozora 引擎生命周期、页面呈现和输入 |
+| [tweak](tweak/) | 网页容器适配、应用范围和设置开关 |
+| [tests](tests/) | 使用系统 API 的独立测试应用 |
+| [scripts](scripts/) | 上游同步预检、交叉编译与打包 |
+
 ## 引擎构建
 
 在 Actions 选择 **Yozora ARM64 → Run workflow → main**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。
 
-- [engine.sh](engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
-- [prepare.py](prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
-- [EngineView.m](EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。站点数据目录位于宿主应用容器的 Application Support 内。
+- [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
+- [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
+- [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。站点数据目录位于宿主应用容器的 Application Support 内。
 
 缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。完整命中时仅编译视图并重新链接。依赖构建成功后若 WebCore 失败，下次可从依赖继续。
+
+## 当前测试范围
+
+构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser 和 Alook。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
+
+测试应用的 WK 和 UI 页加载同一份 HTML，观察加载回调、BigInt 脚本、点击和键盘。Private 页使用系统的临时数据存储，HTTPS 页发起网络请求，Safari 页打开系统 Safari 服务。当前适配入口为普通 GET 请求及带 HTTP(S) 基址的 HTML。消息桥、登录回跳和 Safari 服务接管仍在开发中。
 
 ## 同步上游
 

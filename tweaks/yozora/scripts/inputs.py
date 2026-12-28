@@ -17,8 +17,11 @@ def fetch(pair):
         verify_archive(path, source)
         return
     partial = path.with_suffix(".partial")
+    url = source["url"]
+    if url == "https://zlib.net/zlib-1.3.2.tar.xz":
+        url = "https://github.com/madler/zlib/releases/download/v1.3.2/" + path.name
     subprocess.run(["curl", "--proto", "=https", "-fsSL", "--retry", "3",
-                    "--max-time", "240", "-o", partial, source["url"]], check=True)
+                    "--max-time", "240", "-o", partial, url], check=True)
     verify_archive(partial, source)
     partial.replace(path)
     print("Verified", path.name, flush=True)

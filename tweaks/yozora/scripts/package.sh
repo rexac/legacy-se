@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Sourced by engine.sh. Compile and sign the small adapter first.
+package="$base/package"
+library="$package/Library"
+plugins="$library/MobileSubstrate/DynamicLibraries"
+preferences="$library/PreferenceLoader/Preferences"
+out="$library/Application Support/LegacySE/Yozora"
+mkdir -p "$out" "$plugins" "$preferences" "$package/DEBIAN" "$GITHUB_WORKSPACE/dist"
+cp "$adapter/tweak/Settings.plist" "$preferences/LegacyYozora.plist"
+cp "$adapter/tweak/Filter.plist" "$plugins/LegacyYozora.plist"
+cat > "$package/DEBIAN/control" <<EOF
+Package: com.rexac.legacy-se.yozora
+Name: Legacy SE Yozora
+Version: 0.1~test$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT
+Architecture: iphoneos-arm
+Maintainer: rexac
+Section: Tweaks
+Depends: firmware (>= 9.0), firmware (<< 11.0), mobilesubstrate, preferenceloader
+Description: Yozora for the Legacy SE browser test app and Alook on ARM64.
+EOF
+"${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
+    -install_name /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \
+    "$adapter/tweak/Adapter.m" -framework UIKit -framework Foundation -framework WebKit -framework CoreFoundation \
+    -o "$plugins/LegacyYozora.dylib"
+"$YOZORA_TC/ldid" -S "$plugins/LegacyYozora.dylib"
+
+app="$base/Payload/Browser.app"
+mkdir -p "$app"
+cp "$adapter/tests/Browser.plist" "$app/Info.plist"
+"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/Browser.m" -framework UIKit -framework Foundation \
+    -framework WebKit -framework SafariServices -o "$app/Browser"
+"$YOZORA_TC/ldid" -S "$app/Browser"
+(
+    cd "$base"
+    zip -qr "$GITHUB_WORKSPACE/dist/Browser.ipa" Payload
+)
+finish_package() {
+    local dist="$GITHUB_WORKSPACE/dist"
+    dpkg-deb --root-owner-group -Zgzip -z6 --build "$package" "$dist/yozora.deb"
+    cd "$dist"
+    test "$(dpkg-deb --field yozora.deb Package)" = com.rexac.legacy-se.yozora
+    dpkg-deb --contents yozora.deb
+    sha256sum Browser.ipa > Browser.ipa.sha256
+    sha256sum yozora.deb > yozora.deb.sha256
+}

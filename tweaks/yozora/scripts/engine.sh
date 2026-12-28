@@ -28,7 +28,7 @@ checkout() {
 
 checkout sqmrak/yozora "$YOZORA_REV" "$base/yozora"
 cd "$base/yozora"
-python3 -B "$adapter/prepare.py"
+python3 -B "$adapter/scripts/prepare.py"
 if [[ ! -f "$kit/ready" ]]; then
     curl --retry 3 -fsSL "$TOOLCHAIN_URL" -o "$base/toolchain.tar.xz"
     echo "$TOOLCHAIN_SHA256  $base/toolchain.tar.xz" | sha256sum -c -
@@ -40,8 +40,9 @@ if [[ ! -f "$kit/ready" ]]; then
     touch "$kit/ready"
 fi
 cc=("$YOZORA_TC/clang" -target arm64-apple-ios9.0 -mcpu=apple-a7 -B "$YOZORA_TC"
-    -isysroot "$YOZORA_SDK_V64" -mlinker-version=253 -Icore -Icore/core -Iapp -O2 -DNDEBUG)
-"${cc[@]}" -fobjc-arc -c "$adapter/EngineView.m" -o "$base/objects/EngineView.o"
+    -isysroot "$YOZORA_SDK_V64" -mlinker-version=253 -Icore -Icore/core -Iapp -I"$adapter/engine" -O2 -DNDEBUG)
+source "$adapter/scripts/package.sh"
+"${cc[@]}" -fobjc-arc -c "$adapter/engine/EngineView.m" -o "$base/objects/EngineView.o"
 for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
     "${cc[@]}" -fno-objc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
 done
@@ -57,7 +58,7 @@ if [[ ! -s "$kit/link.rsp" ]]; then
     python3 -m venv "$base/tools"
     "$base/tools/bin/pip" install -q cmake==3.31.6
     export PATH="$base/tools/bin:$PATH"
-    python3 -B "$adapter/inputs.py"
+    python3 -B "$adapter/scripts/inputs.py"
     python3 -B scripts/fetch_core.py
     python3 -B scripts/fetch_darwin_sources.py
     python3 -B scripts/fetch_network_sources.py
@@ -77,8 +78,6 @@ fi
 test -s build/core/deps/arm64/icu/lib/libicuuc.a
 grep -q 'libWebCore.a' "$kit/link.rsp"
 grep -q 'libJavaScriptCore.a' "$kit/link.rsp"
-out="$GITHUB_WORKSPACE/dist/Yozora"
-mkdir -p "$out"
 dylib="$out/LegacyEngine.dylib"
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
@@ -93,3 +92,4 @@ cp -R app/fonts app/ca-bundle.crt app/LICENSE-*.txt app/NOTICE-*.txt LICENSE "$o
 cp "$adapter/upstream.lock" "$out/"
 cd "$out"
 sha256sum LegacyEngine.dylib > SHA256SUMS
+finish_package
