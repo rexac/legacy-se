@@ -25,7 +25,7 @@ objects=[]
 vendor=ROOT/'vendor/SocketRocket/SocketRocket'
 math=ROOT/'vendor/iosMath/iosMath'
 headers=sorted({str(p.parent) for p in vendor.rglob('*.h')}|{str(vendor.parent)}|{str(p.parent) for p in math.rglob('*.h')})
-for name in ['main.m','LCAppDelegate.m','LCViewController.m','LCIcon.m','LCRichText.m','LCForm.m','LCFolderPicker.m','LCThreadDrawer.m','LCMenu.m','LCState.m','LCTerminal.m','LCPreview.m','LCLogin.m','LCTextEditor.m','LCDiagram.m','LCGoalPanel.m','LCDirectoryView.m','LCContextPanel.m','LCSettingsPanel.m','LCWallpaper.m','LCApprovalBanner.m','LCBranchSheet.m']+[str(p) for p in vendor.rglob('*.m')]+[str(p) for p in math.rglob('*.m')]:
+for name in ['main.m','LCAppDelegate.m','LCViewController.m','LCIcon.m','LCRichText.m','LCForm.m','LCFolderPicker.m','LCThreadDrawer.m','LCMenu.m','LCState.m','LCTerminal.m','LCPreview.m','LCLogin.m','LCTextEditor.m','LCDiagram.m','LCGoalPanel.m','LCDirectoryView.m','LCDocumentImport.m','LCContextPanel.m','LCSettingsPanel.m','LCWallpaper.m','LCApprovalBanner.m','LCBranchSheet.m']+[str(p) for p in vendor.rglob('*.m')]+[str(p) for p in math.rglob('*.m')]:
  target=build/(Path(name).stem+'.o')
  command=[cc,'-target','arm64-apple-ios10.0','-isysroot',sdk,'-I',source,'-include','UIKit/UIKit.h','-fmodules','-fmodules-cache-path='+str(build/'ModuleCache'),'-Werror=unguarded-availability-new','-Wall','-Wextra','-Wno-unused-parameter','-Os','-c',source/name,'-o',target]+[flag for h in headers for flag in ['-I',h]]
  if name.endswith('.m'):command+=['-fobjc-arc']

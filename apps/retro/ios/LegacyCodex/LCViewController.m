@@ -14,6 +14,7 @@
 #import "LCDiagram.h"
 #import "LCGoalPanel.h"
 #import "LCContextPanel.h"
+#import "LCDocumentImport.h"
 #import "LCSettingsPanel.h"
 #import "LCWallpaper.h"
 #import "LCApprovalBanner.h"
@@ -1029,7 +1030,20 @@ static NSData *LCConversationCacheData(NSString *server,NSMutableArray *entries,
 - (NSInteger)numberOfPreviewItemsInPreviewController:(QLPreviewController *)controller{return self.previewURL?1:0;}
 - (id<QLPreviewItem>)previewController:(QLPreviewController *)controller previewItemAtIndex:(NSInteger)index{return self.previewURL;}
 - (void)cancelEdit {self.editingItemID=nil;self.input.text=@"";[self saveDraft];[self.view setNeedsLayout];}
-- (void)attach {if(self.editingItemID){[self alert:@"编辑最近消息时暂不支持添加附件"];return;}if(self.attachments.count+self.uploadsInFlight>=8){[self alert:@"每条消息最多添加 8 个附件"];return;}UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"添加附件" message:nil preferredStyle:UIAlertControllerStyleActionSheet];[menu addAction:[UIAlertAction actionWithTitle:@"选择文件" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initWithDocumentTypes:@[(NSString *)kUTTypeItem] inMode:UIDocumentPickerModeImport];picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}]];if([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary])[menu addAction:[UIAlertAction actionWithTitle:@"从照片选择" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIImagePickerController *picker=[UIImagePickerController new];picker.sourceType=UIImagePickerControllerSourceTypePhotoLibrary;picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}]];[menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];menu.popoverPresentationController.sourceView=self.attachButton;menu.popoverPresentationController.sourceRect=self.attachButton.bounds;[self presentViewController:menu animated:YES completion:nil];}
+- (void)attach {if(self.editingItemID){[self alert:@"编辑最近消息时暂不支持添加附件"];return;}if(self.attachments.count+self.uploadsInFlight>=8){[self alert:@"每条消息最多添加 8 个附件"];return;}UIAlertController *menu=[UIAlertController alertControllerWithTitle:@"添加附件" message:nil preferredStyle:UIAlertControllerStyleActionSheet];__weak UIAlertController *fileMenu = menu;
+ [menu addAction:[UIAlertAction actionWithTitle:@"选择文件" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+     void (^showFiles)(void) = ^{
+         __weak typeof(self) weak = self;
+         LCPresentDocumentImport(self, ^(NSURL *file) {
+             [weak documentPicker:nil didPickDocumentAtURL:file];
+         });
+     };
+     UIAlertController *presentedMenu = fileMenu;
+     if (presentedMenu && self.presentedViewController == presentedMenu)
+         [presentedMenu dismissViewControllerAnimated:NO completion:showFiles];
+     else
+         showFiles();
+ }]];if([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypePhotoLibrary])[menu addAction:[UIAlertAction actionWithTitle:@"从照片选择" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){UIImagePickerController *picker=[UIImagePickerController new];picker.sourceType=UIImagePickerControllerSourceTypePhotoLibrary;picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}]];[menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];menu.popoverPresentationController.sourceView=self.attachButton;menu.popoverPresentationController.sourceRect=self.attachButton.bounds;[self presentViewController:menu animated:YES completion:nil];}
 - (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {[picker dismissViewControllerAnimated:YES completion:nil];}
 - (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary *)info {UIImage *image=info[UIImagePickerControllerOriginalImage];[picker dismissViewControllerAnimated:YES completion:^{NSData *bytes=image?UIImagePNGRepresentation(image):nil;if(!bytes){[self alert:@"无法读取所选照片"];return;}NSURL *folder=[[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"native-upload" isDirectory:YES];[NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];NSURL *url=[folder URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"png"]];if(![bytes writeToURL:url atomically:YES]){[self alert:@"无法准备照片附件"];return;}[self documentPicker:nil didPickDocumentAtURL:url];}];}
 

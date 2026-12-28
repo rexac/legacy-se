@@ -3,6 +3,7 @@
 #import "LCIcon.h"
 #import "LCGoalPanel.h"
 #import "LCDirectoryView.h"
+#import "LCDocumentImport.h"
 #import "LCTerminal.h"
 static NSString *str(id value){return [value isKindOfClass:NSString.class]?value:@"";}
 static NSString *encoded(NSString *value){return [value stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];}
@@ -18,7 +19,12 @@ static NSString *encoded(NSString *value){return [value stringByAddingPercentEnc
 - (void)viewDidLoad {[super viewDidLoad];self.view.tintColor=[UIColor colorWithRed:.45 green:.64 blue:.9 alpha:1];self.mkdirButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.mkdirButton setTitle:@"新建文件夹" forState:UIControlStateNormal];[self.mkdirButton addTarget:self action:@selector(mkdir) forControlEvents:UIControlEventTouchUpInside];self.uploadButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.uploadButton setTitle:@"上传文件" forState:UIControlStateNormal];[self.uploadButton addTarget:self action:@selector(upload) forControlEvents:UIControlEventTouchUpInside];for(UIButton *button in @[self.mkdirButton,self.uploadButton]){button.titleLabel.font=[UIFont systemFontOfSize:11];[self.view addSubview:button];}self.status=[UILabel new];self.status.font=[UIFont systemFontOfSize:10];self.status.textColor=UIColor.grayColor;self.status.numberOfLines=2;[self.view addSubview:self.status];[self.view addSubview:self.directory];}
 - (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;self.mkdirButton.frame=CGRectMake(12,0,88,36);self.uploadButton.frame=CGRectMake(102,0,76,36);self.status.frame=CGRectMake(184,0,MAX(0,w-196),36);self.directory.frame=CGRectMake(12,40,w-24,MAX(0,h-52));}
 - (void)mkdir {LCForm *form=[[LCForm alloc]initWithStyle:UITableViewStyleGrouped];form.heading=@"新建文件夹";form.fields=@[@{@"key":@"name",@"label":@"文件夹名称"}];form.values=[@{@"name":@""} mutableCopy];form.validate=^NSString *(NSDictionary *values){NSString *name=str(values[@"name"]);return !name.length||[name containsString:@"/"]||[name isEqual:@"."]||[name isEqual:@".."]?@"请输入有效的文件夹名称":nil;};__weak typeof(self) weak=self;form.commit=^(NSDictionary *values,void(^done)(NSError *)){weak.request(@"POST",@"/api/fs/directories",@{@"parent":weak.directory.path,@"name":values[@"name"]},^(id data,NSError *error){done(error);});};form.save=^(NSDictionary *values){[weak.directory refresh];};UINavigationController *nav=[[UINavigationController alloc]initWithRootViewController:form];nav.modalPresentationStyle=UIModalPresentationOverFullScreen;[self presentViewController:nav animated:YES completion:nil];}
-- (void)upload {UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initWithDocumentTypes:@[@"public.item"] inMode:UIDocumentPickerModeImport];picker.delegate=self;[self presentViewController:picker animated:YES completion:nil];}
+- (void)upload {
+    __weak typeof(self) weak = self;
+    LCPresentDocumentImport(self, ^(NSURL *file) {
+        [weak documentPicker:nil didPickDocumentAtURL:file];
+    });
+}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {if(!self.uploadFile)return;self.uploadButton.enabled=NO;self.mkdirButton.enabled=NO;self.status.text=@"正在上传…";NSString *path=self.directory.path;__weak typeof(self) weak=self;self.uploadFile(url,path,^(NSError *error){weak.uploadButton.enabled=YES;weak.mkdirButton.enabled=YES;weak.status.text=error?error.localizedDescription:@"上传完成";if(!error)[weak.directory refresh];});}
 @end
 @interface LCQueueList : UIScrollView
