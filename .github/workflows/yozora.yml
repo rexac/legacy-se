@@ -19,9 +19,10 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cache
         with:
-          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-${{ hashFiles('tweaks/yozora/engine/CPURaster.cpp') }}-script-${{ hashFiles('tweaks/yozora/engine/PageScript.*') }}
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/engine/PageScript.*') }}
           restore-keys: |
-            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-${{ hashFiles('tweaks/yozora/engine/CPURaster.cpp') }}
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
@@ -38,8 +39,7 @@ jobs:
       - name: Build Yozora for iOS 9 and 10
         id: engine
         env:
-          RASTER_REV: ${{ hashFiles('tweaks/yozora/engine/CPURaster.cpp') }}
-          SCRIPT_REV: ${{ hashFiles('tweaks/yozora/engine/PageScript.*') }}
+          EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/engine/PageScript.*') }}
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.engine.outputs.stage != '' }}
