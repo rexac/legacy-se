@@ -8,6 +8,7 @@
 #import "EditingCheck.h"
 #import "DocumentCheck.h"
 #import "CheckResult.h"
+#import "RestoreCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
@@ -29,11 +30,8 @@
     BOOL _safariLoaded;
     NSInteger _previousMode;
     BOOL _editingCheck;
-    UILabel *_firstEngine;
-    UILabel *_secondEngine;
     UILabel *_launchLabel;
-    NSString *_firstRuntime;
-    NSString *_secondRuntime;
+    NSTimeInterval _launchTime;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -44,6 +42,11 @@
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = self;
     [self.window makeKeyAndVisible];
+    if (_launchLabel) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self startWhenActive];
+        });
+    }
     return YES;
 }
 
@@ -58,7 +61,19 @@
         _safari = nil;
         return YES;
     }
-    return [_page isKindOfClass:LoginCheck.class] && [(LoginCheck *)_page receiveURL:url];
+    if (![_page isKindOfClass:LoginCheck.class] || ![(LoginCheck *)_page receiveURL:url]) return NO;
+    if (NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
+        if (_api.selectedSegmentIndex == 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self->_api.selectedSegmentIndex = 1;
+                SEReport(@"ui-login", @"running");
+                [self showLogin:NO];
+            });
+        } else {
+            SEReport(@"login", @"passed");
+        }
+    }
+    return YES;
 }
 
 - (void)safariViewController:(SFSafariViewController *)controller didCompleteInitialLoad:(BOOL)success {
@@ -73,29 +88,11 @@
     _safari = nil;
 }
 
-// Keep both views mounted across removal. Only a host load callback updates
-// the native label. The page independently reports which JS runtime ran it.
-- (void)showRestoreCheck {
-    CGFloat width = self.view.bounds.size.width;
-    CGFloat height = (self.view.bounds.size.height - 28) / 2;
-    _firstEngine = [[UILabel alloc] initWithFrame:CGRectMake(12, 28, width - 24, 40)];
-    _secondEngine = [[UILabel alloc] initWithFrame:CGRectMake(12, 28 + height, width - 24, 40)];
-    WKWebView *wk = [[WKWebView alloc] initWithFrame:CGRectMake(0, 68, width, height - 40)
-                                      configuration:[WKWebViewConfiguration new]];
-    UIWebView *ui = [[UIWebView alloc] initWithFrame:CGRectMake(0, 68 + height, width, height - 40)];
-    wk.navigationDelegate = self;
-    ui.delegate = self;
-    for (UIView *view in @[_firstEngine, _secondEngine, wk, ui]) [self.view addSubview:view];
-    NSString *source = @"<meta name=viewport content='width=device-width'><h2 id=r></h2>"
-        "<script>document.getElementById('r').textContent='%@ '+(typeof BigInt==='function'?'modern':'legacy')</script>";
-    [wk loadHTMLString:[NSString stringWithFormat:source, @"First"] baseURL:nil];
-    [ui loadHTMLString:[NSString stringWithFormat:source, @"Second"] baseURL:nil];
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.whiteColor;
     if (NSProcessInfo.processInfo.environment[@"SE_REPORT"]) {
+        _launchTime = NSDate.timeIntervalSinceReferenceDate;
         _launchLabel = [[UILabel alloc] initWithFrame:self.view.bounds];
         _launchLabel.textAlignment = NSTextAlignmentCenter;
         _launchLabel.text = @"SE Browser · UIKit";
@@ -107,11 +104,35 @@
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
+    [self startWhenActive];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self startWhenActive];
+}
+
+- (void)startWhenActive {
     if (!_launchLabel) return;
-    UILabel *label = _launchLabel;
-    _launchLabel = nil;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.view.window.isKeyWindow || application.applicationState != UIApplicationStateActive) {
+        if (!self->_launchLabel) return;
+        if (NSDate.timeIntervalSinceReferenceDate - self->_launchTime > 20) {
+            self->_launchLabel = nil;
+            SEReport(@"inactive", @"failed");
+            return;
+        }
+        UIApplicationState state = UIApplication.sharedApplication.applicationState;
+        if (state != UIApplicationStateActive) {
+            SEReport(state == UIApplicationStateBackground ? @"background" : @"inactive", @"running");
+            return;
+        }
+        if (!self.view.window.isKeyWindow) {
+            SEReport(@"no-key-window", @"running");
+            return;
+        }
+        UILabel *label = self->_launchLabel;
+        self->_launchLabel = nil;
+        if (!CGSizeEqualToSize(self.view.bounds.size, CGSizeMake(320, 568))) {
             SEReport(@"window", @"failed");
             return;
         }
@@ -127,8 +148,10 @@
 
 - (void)startPage {
     NSDictionary *environment = NSProcessInfo.processInfo.environment;
-    if ([environment[@"SE_RESTORE"] isEqual:@"1"]) {
-        [self showRestoreCheck];
+    if ([environment[@"SE_RESTORE"] isEqual:@"1"] || [environment[@"SE_RESTORE"] isEqual:@"cycle"]) {
+        RestoreCheck *check = [[RestoreCheck alloc] initWithFrame:self.view.bounds];
+        [self.view addSubview:check];
+        [check startWithSwitch:[environment[@"SE_RESTORE"] isEqual:@"cycle"]];
         return;
     }
     NSString *documents = environment[@"SE_DOCUMENTS"];
@@ -157,7 +180,13 @@
     _test.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [_test addTarget:self action:@selector(runTest) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_test];
-    if ([environment[@"SE_STORES"] isEqual:@"WK"]) {
+    if ([environment[@"SE_LOGIN"] isEqual:@"WK"]) {
+        SEReport(@"bridge", @"running");
+        WKWebView *wk = [[WKWebView alloc] initWithFrame:[self pageFrame] configuration:[WKWebViewConfiguration new]];
+        _page = wk;
+        [self.view addSubview:wk];
+        [self loadBridge:wk];
+    } else if ([environment[@"SE_STORES"] isEqual:@"WK"]) {
         _api.selectedSegmentIndex = 2;
         _previousMode = 2;
         [_test setTitle:@"Stores" forState:UIControlStateNormal];
@@ -289,6 +318,16 @@
     else _wrongOrigin = YES;
     if (_wrongOrigin) _status.text = @"Wrong frame or origin";
     else if (_mainReceived && _frameReceived) _status.text = @"Frame origins OK";
+    if (!NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) return;
+    if (_wrongOrigin) {
+        SEReport(@"bridge", @"failed");
+    } else if (_mainReceived && _frameReceived) {
+        [self removeBridge];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SEReport(@"wk-login", @"running");
+            [self showLogin:NO];
+        });
+    }
 }
 
 - (void)showLogin:(BOOL)submit {
@@ -359,30 +398,10 @@
 }
 
 - (void)finished:(UIView *)host {
-    if (!_firstEngine && (host != _page || _messages)) return;
+    if (host != _page || _messages) return;
     NSString *engine = @"System";
     for (UIView *child in host.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
-    }
-    if (_firstEngine) {
-        BOOL first = [host isKindOfClass:WKWebView.class];
-        if (first) _firstEngine.text = [@"First " stringByAppendingString:engine];
-        else _secondEngine.text = [@"Second " stringByAppendingString:engine];
-        if (!NSProcessInfo.processInfo.environment[@"SE_REPORT"]) return;
-        SEReadPage(host, @"document.getElementById('r').textContent", ^(NSString *value) {
-            BOOL modern = [engine isEqual:@"Yozora"];
-            NSString *expected = [NSString stringWithFormat:@"%@ %@", first ? @"First" : @"Second",
-                                  modern ? @"modern" : @"legacy"];
-            if (![value isEqual:expected]) {
-                SEReport(@"runtime", @"failed");
-                return;
-            }
-            if (first) self->_firstRuntime = engine;
-            else self->_secondRuntime = engine;
-            if ([self->_firstRuntime isEqual:self->_secondRuntime])
-                SEReport(modern ? @"before" : @"after", @"passed");
-        });
-        return;
     }
     NSString *loaded = [engine stringByAppendingString:@" · loaded"];
     _status.text = loaded;

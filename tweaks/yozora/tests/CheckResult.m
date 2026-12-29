@@ -2,6 +2,16 @@
 #import "CheckResult.h"
 #import <WebKit/WebKit.h>
 
+UIView *SEInputView(UIView *view) {
+    if ([view conformsToProtocol:@protocol(UITextInput)] && [view respondsToSelector:@selector(longPress:)])
+        return view;
+    for (UIView *child in view.subviews) {
+        UIView *match = SEInputView(child);
+        if (match) return match;
+    }
+    return nil;
+}
+
 // Only fixed diagnostic labels leave the test. Never serialize page text or the clipboard.
 void SEReport(NSString *stage, NSString *status) {
     NSString *run = NSProcessInfo.processInfo.environment[@"SE_REPORT"];

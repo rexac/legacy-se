@@ -82,11 +82,14 @@ python browser.py /tmp/se-page-on --page --report
 python browser.py /tmp/se-window --native --report
 python browser.py /tmp/se-page --page --report
 python browser.py /tmp/se-edit --editing --report
+python browser.py /tmp/se-login --login --report
 ```
 
 `--native` 只显示 UIKit 窗口。`--page` 分别核对 WK 和 UI 的容器、脚本运算及 BigInt 结果，关闭插件后加 `--system`。这两项使用 `--report`。编辑、POST、存储、文档及前台卸载也支持 `--report`。每次选一项，首次失败即停止。
 
-报告模式检查背光和显示控制器供电。SE Browser 在窗口激活后运行检查，经 USB 文件共享回传本次运行编号、进程号、前台状态、步骤和结果。Mac 核对运行编号、进程和预期步骤，保存 plist。界面布局和物理按键响应需单独检查。
+报告模式检查背光和显示控制器供电。SE Browser 在窗口激活后核对 320 × 568 点的视图大小，经 USB 文件共享回传本次运行编号、进程号、前台状态、步骤和结果。Mac 核对运行编号、进程和预期步骤，保存 plist。启动超过 20 秒才激活的窗口结束本次检查。
+
+- `--login --report` 在同一进程中先核对 WK 主框架和沙盒 iframe 消息，再让 WK 和 UI 依次完成回环登录。页面的轻点处理方法把点击交给 WebCore，应用收到本轮 scheme 和 state 后确认回跳。
 
 - `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
 - `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。
@@ -100,6 +103,8 @@ python browser.py /tmp/se-edit --editing --report
 ```sh
 python browser.py /tmp/yozora-removal --uninstall --ssh-usb
 ```
+
+一次检查开关与卸载时，先开启 Yozora，再用 `python browser.py /tmp/yozora-cycle --uninstall --cycle --report --ssh-usb`。保留原来的 WK 和 UI 视图，依次检查开启、关闭后自动恢复、重新开启后加载第二份文档、卸载后自动恢复。每个阶段都核对脚本结果、引擎视图和进程号。电脑写入偏好后，测试应用发出设置面板使用的通知。重新接管通过后才开始卸载。四份报告依次为 before、disabled、enabled 和 after。
 
 应用上半屏为 WK，下半屏为 UI。启动后用 `before.png` 检查两个加载回调显示 Yozora，页面脚本显示 modern。通过后运行卸载命令，核对包状态与文件，再用 `after.png` 检查同一进程内两个回调显示 System，页面脚本显示 legacy。随后用 `--system` 检查新启动的宿主。
 

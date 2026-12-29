@@ -52,6 +52,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 - WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项在 Yozora 中以 `about:blank` 加载，iOS 9.3.4 系统 UIWebView 显示 `applewebdata://`。最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
 - WK 的 Bridge 检查文档开始和结束时的脚本顺序、主页面与沙盒 iframe 的脚本范围、来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器和脚本并重新加载。
 - [DocumentCheck.m](tests/DocumentCheck.m) 由设备脚本的 `--documents` 启动。用同一基址依次加载 UTF-16LE HTML 和 Windows-1252 纯文本，核对刷新、后退、前进以及后退后新建页面的行为。
+- [RestoreCheck.m](tests/RestoreCheck.m) 让 WK 和 UI 两个视图同时加载带代次标记的文档。关闭开关后检查系统自动恢复第一份内容，重新开启后加载第二份文档。卸载后核对第二份内容与系统脚本结果。操作见[设备自动化](../../device-automation/#前台卸载恢复)。
 - Login 页检查 WK、UI 的导航许可。WK 还会先取消一次请求和一次响应，检查回环服务器收到的请求和页面提交记录。通过后显示 Policy OK。登录地址返回 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
 - 在 Login 页选择 POST。回环服务检查 X-SE-Check、Content-Type 和含零字节的二进制正文。仅收到一次提交且 302 后以 GET 携带 Cookie 返回时，页面显示 POST OK。
 - Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage、sessionStorage 和同名 IndexedDB。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie、localStorage 和数据库记录，sessionStorage 初始为空。最后逐一回读并清理。

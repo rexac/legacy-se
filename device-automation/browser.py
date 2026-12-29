@@ -18,6 +18,7 @@ from device import (
     display_power, launch_app, manage_deb, private_file, usb_device,
 )
 from ui import check_display, interact
+from yozora_preference import set_preference
 
 
 def check_window(data):
@@ -115,7 +116,7 @@ async def check_result(device, path, check, stage):
         raise RuntimeError(f"Review {path}.")
 
 
-async def read_report(device, processes, directory, name, run_id, pid, expected):
+async def read_report(device, processes, directory, name, run_id, pid, expected, previous=None):
     bundle = APPS["browser"]
     path = "/Documents/SE-Result.plist"
     stage = "launch"
@@ -133,7 +134,9 @@ async def read_report(device, processes, directory, name, run_id, pid, expected)
                         stage = record.get("stage")
                         status = record.get("status")
                         if record.get("pid") != pid or not isinstance(stage, str) or not re.fullmatch(
-                            r"window|active|native|System|Yozora|runtime|before|after|loaded|input|copy|username|"
+                            r"window|inactive|background|no-key-window|active|native|System|Yozora|"
+                            r"runtime|before|after|disabled|enabled|"
+                            r"bridge|login|(?:wk|ui)-(?:login|return)|loaded|input|copy|username|"
                             r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
                         ):
                             raise RuntimeError("Unexpected SE Browser report.")
@@ -148,7 +151,7 @@ async def read_report(device, processes, directory, name, run_id, pid, expected)
                                 fields = ("run", "pid", "active", "stage", "status")
                                 plistlib.dump({key: record[key] for key in fields}, output)
                             return
-                        if status == "passed" and not (expected == "after" and stage == "before"):
+                        if status == "passed" and stage != previous:
                             raise RuntimeError(f"Expected {expected}, got {stage}.")
                 await asyncio.sleep(0.5)
     except TimeoutError:
@@ -157,14 +160,20 @@ async def read_report(device, processes, directory, name, run_id, pid, expected)
 
 async def check_removal(device, processes, directory, transport, report=False):
     bundle = APPS["browser"]
-    environment = {"SE_RESTORE": "1"}
+    cycle = getattr(transport, "cycle", False)
+    if cycle and not report:
+        raise ValueError("Live switch checks require application reports.")
+    environment = {"SE_RESTORE": "cycle" if cycle else "1"}
     if report:
         environment["SE_REPORT"] = str(uuid4())
     async with asyncio.timeout(12):
         pid = await processes.launch(bundle, environment=environment, kill_existing=True)
+    previous = None
     for stage in ("before", "after"):
         if report:
-            await read_report(device, processes, directory, stage, environment["SE_REPORT"], pid, stage)
+            run_id = environment["SE_REPORT"]
+            await read_report(device, processes, directory, stage, run_id, pid, stage, previous)
+            previous = stage
         else:
             await asyncio.sleep(5)
             async with asyncio.timeout(5):
@@ -172,6 +181,15 @@ async def check_removal(device, processes, directory, transport, report=False):
                     raise RuntimeError("SE Browser exited during the uninstall check.")
             await check_result(device, directory / f"{stage}.png", "uninstall", stage)
         if stage == "before":
+            if cycle:
+                try:
+                    await set_preference(device, transport, False)
+                    await read_report(device, processes, directory, "disabled", run_id, pid, "disabled", "before")
+                finally:
+                    await set_preference(device, transport, True)
+                await read_report(device, processes, directory, "enabled", run_id, pid, "enabled", "disabled")
+                previous = "enabled"
+                print("WK and UI switched off and back on in the same process.", flush=True)
             await manage_deb(device, transport, "purge")
     print("WK and UI restored in the same SE Browser process.")
 
@@ -192,7 +210,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
             await check_removal(device, processes, directory, transport, report)
             return
         apis = ("UIKit",) if check == "native" else ("WK", "UI")
-        if check == "stores":
+        if check in {"stores", "login"}:
             apis = ("WK",)
         for index, api in enumerate(apis):
             if index:
@@ -202,7 +220,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
                 environment["SE_REPORT"] = str(uuid4())
             async with asyncio.timeout(12):
                 pid = await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
-            name = check if check in {"native", "stores"} else f"{api.lower()}-{check}"
+            name = check if check in {"native", "stores", "login"} else f"{api.lower()}-{check}"
             if report:
                 expected = check
                 if check == "page":
@@ -211,7 +229,8 @@ async def check_in_app(device, directory, check, transport, report=False, system
             else:
                 await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
                 await check_result(device, directory / f"{name}.png", check, api.lower())
-            print(f"{api} {check} OK", flush=True)
+            label = "Frame bridge, WK and UI login return" if check == "login" else f"{api} {check}"
+            print(f"{label} OK", flush=True)
 
 
 async def run(directory, system, safari_only=False, in_app=None, transport=None, report=False):
@@ -232,11 +251,13 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="New directory for screenshots")
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
     parser.add_argument("--report", action="store_true", help="Collect application results over USB file sharing")
+    parser.add_argument("--cycle", action="store_true", help="Check live switch off and on before uninstalling")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
     for name, description in (("native", "UIKit window only"), ("page", "Engine attachment and JavaScript"),
                               ("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
                               ("stores", "Private WK store isolation"),
+                              ("login", "Check frame origins and return from WK and UI sign-in"),
                               ("documents", "Document encodings, reload and back/forward history"),
                               ("uninstall", "Remove Yozora and check both active views in SE Browser")):
         modes.add_argument(f"--{name}", dest="in_app", action="store_const", const=name, help=description)
@@ -246,8 +267,10 @@ if __name__ == "__main__":
         parser.error("Use --uninstall together with one SSH transport.")
     if options.report and not options.in_app:
         parser.error("Select an application check with --report.")
-    if options.in_app in {"native", "page"} and not options.report:
-        parser.error("Use --report for native and page checks.")
+    if options.in_app in {"native", "page", "login"} and not options.report:
+        parser.error(f"Use --report for --{options.in_app}.")
+    if options.cycle and (not options.report or options.in_app != "uninstall"):
+        parser.error("Use --cycle with --uninstall --report.")
     if options.in_app and options.in_app != "page" and options.system:
         parser.error(f"Run --{options.in_app} on its own.")
     logging.disable(logging.CRITICAL)

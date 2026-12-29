@@ -6,6 +6,13 @@
 
 static char URLObservation;
 
+// Exercise the return link through the page's normal WebCore tap path.
+@interface SEReturnTap : UITapGestureRecognizer
+@end
+@implementation SEReturnTap
+- (CGPoint)locationInView:(UIView *)view { return CGPointMake(52, 32); }
+@end
+
 @interface LoginCheck () <WKNavigationDelegate, UIWebViewDelegate>
 @end
 
@@ -156,6 +163,21 @@ static char URLObservation;
         BOOL valid = _ready && [engine isEqual:@"Yozora"];
         SEReadPage(_host, @"typeof BigInt", ^(NSString *value) {
             SEReport(@"post", valid && [value isEqual:@"function"] ? @"passed" : @"failed");
+        });
+    } else if (!post && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
+        NSString *stage = wk ? @"wk-return" : @"ui-return";
+        if (!_ready || !_fixture.cookieReturned || ![engine isEqual:@"Yozora"]) {
+            SEReport(stage, @"failed");
+            return;
+        }
+        SEReport(stage, @"running");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            UIView *input = SEInputView(self->_host);
+            UIApplication *app = UIApplication.sharedApplication;
+            if (!input.window.isKeyWindow || app.applicationState != UIApplicationStateActive ||
+                ![input respondsToSelector:@selector(tap:)] ||
+                ![app sendAction:@selector(tap:) to:input from:[SEReturnTap new] forEvent:nil])
+                SEReport(stage, @"failed");
         });
     }
 }

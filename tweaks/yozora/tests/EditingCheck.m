@@ -23,16 +23,6 @@ NSString *SEEditingHTML(void) {
 - (CGPoint)locationInView:(UIView *)view { return _point; }
 @end
 
-static UIView *InputView(UIView *view) {
-    if ([view conformsToProtocol:@protocol(UITextInput)] && [view respondsToSelector:@selector(longPress:)])
-        return view;
-    for (UIView *child in view.subviews) {
-        UIView *match = InputView(child);
-        if (match) return match;
-    }
-    return nil;
-}
-
 static void CheckField(UIView *host, UIView *view, UILabel *result, NSUInteger index, NSArray *saved) {
     NSString *stage = @[@"copy", @"username", @"password"][index];
     SEReport(stage, @"running");
@@ -79,7 +69,7 @@ static void CheckField(UIView *host, UIView *view, UILabel *result, NSUInteger i
 }
 
 void SECheckEditing(UIView *host, UILabel *result) {
-    UIView *input = InputView(host);
+    UIView *input = SEInputView(host);
     if (!input) {
         result.text = @"Page input unavailable";
         SEReport(@"input", @"failed");

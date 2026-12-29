@@ -3,3 +3,4 @@
 
 void SEReport(NSString *stage, NSString *status);
 void SEReadPage(UIView *host, NSString *script, void (^completion)(NSString *));
+UIView *SEInputView(UIView *view);
