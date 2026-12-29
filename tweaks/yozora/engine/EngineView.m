@@ -43,12 +43,18 @@ static BOOL StartEngine(void) {
     static BOOL ready;
     dispatch_once(&once, ^{
         NSURL *profile = AppDirectory(NSApplicationSupportDirectory, nil);
-        if (!profile) return;
+        if (!profile) {
+            NSLog(@"LegacySE: profile directory unavailable");
+            return;
+        }
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
         yozora_set_jit_requested(0);
         yozora_initialize_javascript();
-        if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) return;
+        if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) {
+            NSLog(@"LegacySE: site storage unavailable");
+            return;
+        }
         NSURL *http = AppDirectory(NSCachesDirectory, @"HTTP");
         NSURL *scripts = AppDirectory(NSCachesDirectory, @"Bytecode");
         const size_t budget = 64 * 1024 * 1024;
@@ -119,7 +125,10 @@ static BOOL StartEngine(void) {
         _core = yozora_core_create([Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation,
                                    [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation,
                                    error, sizeof(error));
-        if (!_core) return nil;
+        if (!_core) {
+            NSLog(@"LegacySE: core creation failed");
+            return nil;
+        }
     }
     self.clipsToBounds = YES;
     self.backgroundColor = UIColor.whiteColor;

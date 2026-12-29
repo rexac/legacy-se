@@ -4,7 +4,7 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 
-static CFStringRef const Domain = CFSTR("com.rexac.legacy-se.yozora");
+static NSString *const Settings = @"/var/mobile/Library/Preferences/com.rexac.legacy-se.yozora.plist";
 static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
 static NSHashTable<UIView *> *hosts;
 static BOOL enabled;
@@ -27,9 +27,15 @@ static void Detach(UIView *host) {
 }
 
 static void Refresh(void) {
-    CFPreferencesAppSynchronize(Domain);
-    enabled = CFPreferencesGetAppBooleanValue(CFSTR("Enabled"), Domain, NULL) &&
-              [NSFileManager.defaultManager isReadableFileAtPath:Library];
+    // PreferenceLoader writes the mobile user's plist outside the host app's defaults container.
+    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:Settings];
+    NSNumber *value = settings[@"Enabled"];
+    BOOL requested = [value isKindOfClass:NSNumber.class] && value.boolValue;
+    enabled = requested && [NSFileManager.defaultManager fileExistsAtPath:Library];
+    if (!settings) NSLog(@"LegacySE: preferences unavailable");
+    else if (!requested) NSLog(@"LegacySE: switch off");
+    else if (!enabled) NSLog(@"LegacySE: engine file unavailable");
+    else NSLog(@"LegacySE: switch on");
     if (!enabled) {
         for (UIView *host in hosts.allObjects) {
             void (^restore)(void) = objc_getAssociatedObject(host, &restoreKey);
@@ -76,8 +82,17 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     LSEngineView *page = Engine(host);
     if (!page) {
         static Class viewClass;
-        if (!viewClass && dlopen(Library.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL))
+        if (!viewClass) {
+            if (!dlopen(Library.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL)) {
+                NSLog(@"LegacySE: engine load failed");
+                return nil;
+            }
             viewClass = NSClassFromString(@"LSEngineView");
+            if (!viewClass) {
+                NSLog(@"LegacySE: engine class unavailable");
+                return nil;
+            }
+        }
         page = [[viewClass alloc] initWithFrame:host.bounds];
     }
     BOOL started = html ? [page loadHTML:html baseURL:url] : [page loadURL:url];
@@ -105,6 +120,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     };
     objc_setAssociatedObject(host, &restoreKey, restore, OBJC_ASSOCIATION_COPY_NONATOMIC);
     [host bringSubviewToFront:page];
+    NSLog(@"LegacySE: page attached");
     return page;
 }
 

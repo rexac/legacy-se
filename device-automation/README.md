@@ -49,13 +49,18 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 ## 包管理与诊断
 
+手机安装 OpenSSH、MobileSubstrate 和 PreferenceLoader 后，可用 Mac 自带的 OpenSSH 直连配对设备。首次连接按设备记录主机密钥。交互终端可在 SSH 提示时输入设备密码，也可以在本机 SSH 配置中为 `legacy-se-usb` 指定身份。
+
 ```sh
 python device.py stage-deb yozora.deb <sha256>
-python device.py install-deb yozora.deb <sha256> --ssh-host <alias>
-python device.py uninstall-deb --ssh-host <alias>
+python device.py install-deb yozora.deb <sha256> --ssh-usb
+python device.py logs --seconds 30
+python device.py uninstall-deb --ssh-usb
 python device.py crash-reports retro /tmp/retro-crashes
 python device.py fetch-arm64-cache /tmp/dyld_shared_cache_arm64
 python audit_system_imports.py /tmp/dyld_shared_cache_arm64 <Mach-O>
 ```
 
-安装和卸载读取本机 SSH 别名，用 USB 标记核对同一台设备，并检查包标识和 dpkg 状态。系统导入检查读取独立的 Mach-O 和对应版本的 ARM64 缓存。
+安装命令自动传输文件，核对手机上的 SHA-256、包标识、依赖和 dpkg 状态。已有连接可将 `--ssh-usb` 换为 `--ssh-control <socket>` 或 `--ssh-host <alias>`。安装和卸载均用临时 USB 标记核对目标设备。
+
+在 iOS 9.3.4 上，挂载开发者镜像后如果设置和测试应用都返回 `FBSOpenApplicationErrorDomain 3`，通过设备 SSH 执行 `launchctl stop com.apple.instruments.deviceservice`。再次运行 `python device.py launch browser` 会启动新的 Instruments 服务。

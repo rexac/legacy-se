@@ -28,6 +28,8 @@ from pymobiledevice3.services.installation_proxy import InstallationProxyService
 from pymobiledevice3.services.screenshot import ScreenshotService
 from pymobiledevice3.services.syslog import SyslogService
 
+from usb_ssh import usb_options
+
 
 APPS = {
     "retro": "cc.rexe.Retro",
@@ -55,18 +57,25 @@ marker=$2
 nonce=$3
 package=$4
 [ "$(cat "$marker")" = "$nonce" ] || fail 'SSH and USB are connected to different devices.'
-[ "$(id -u)" = 0 ] || fail 'The SSH account needs package-management access.'
+[ "${EUID:-$(id -u)}" = 0 ] || fail 'The SSH account needs package-management access.'
 command -v dpkg >/dev/null && command -v dpkg-query >/dev/null || fail 'The device needs dpkg.'
 
 package_status() {
-    inventory=$(dpkg-query -W -f='${Package}\\t${Status}\\n') || return
-    printf '%s\\n' "$inventory" | awk -F '\\t' -v package="$package" '$1 == package { print $2 }'
+    inventory=$(dpkg-query -W -f='${Package}|${Status}\\n') || return
+    printf '%s\\n' "$inventory" | while IFS='|' read -r name state; do
+        if [ "$name" = "$package" ]; then printf '%s\\n' "$state"; fi
+    done
 }
 
 if [ "$mode" = install ]; then
     artifact=$5
     digest=$6
     command -v dpkg-deb >/dev/null || fail 'The device needs dpkg-deb.'
+    inventory=$(dpkg-query -W -f='${Status}|${Package},${Provides}\\n')
+    for dep in mobilesubstrate preferenceloader; do
+        printf '%s\\n' "$inventory" | grep -E " ok installed[|](.*, *)?$dep( |,|$)" >/dev/null \\
+            || fail "Install $dep before installing Yozora."
+    done
     umask 077
     scratch=$(mktemp -d /var/root/legacy-se-package.XXXXXX)
     trap 'rm -rf "$scratch"' EXIT
@@ -76,8 +85,11 @@ if [ "$mode" = install ]; then
         actual=$(sha256sum < "$staged")
     elif command -v shasum >/dev/null; then
         actual=$(shasum -a 256 < "$staged")
+    elif command -v openssl >/dev/null; then
+        actual=$(openssl dgst -sha256 < "$staged")
+        actual=${actual##* }
     else
-        fail 'The device needs sha256sum or shasum.'
+        fail 'The device needs sha256sum, shasum or openssl.'
     fi
     [ "${actual%% *}" = "$digest" ] || fail 'The device package SHA-256 differs from the build.'
     [ "$(dpkg-deb -f "$staged" Package)" = "$package" ] || fail 'Unexpected package identifier.'
@@ -148,9 +160,17 @@ async def stage_deb(device, path, expected_digest):
     return f"{DEVICE_MEDIA}{destination}"
 
 
-async def manage_deb(device, ssh_host, mode, *artifact_args):
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", ssh_host):
+async def manage_deb(device, args, mode, *artifact_args):
+    if args.ssh_control:
+        destination = ["-F", "/dev/null", "-S", str(args.ssh_control), "-o", "ProxyCommand=false",
+                       "root@legacy-se-usb"]
+    elif args.ssh_usb:
+        destination = usb_options(device.udid)
+    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.ssh_host):
+        destination = ["-o", "StrictHostKeyChecking=yes", args.ssh_host]
+    else:
         raise ValueError("Use an SSH host alias from your OpenSSH configuration.")
+    batch_mode = "no" if args.ssh_usb and sys.stdin.isatty() else "yes"
     nonce = uuid4().hex
     marker = f"/.legacy-se-{uuid4().hex}.device"
     async with AfcService(device) as afc:
@@ -159,8 +179,9 @@ async def manage_deb(device, ssh_host, mode, *artifact_args):
             remote = shlex.join(["/bin/sh", "-s", "--", mode, f"{DEVICE_MEDIA}{marker}", nonce,
                                  PACKAGE_ID, *artifact_args])
             process = await asyncio.create_subprocess_exec(
-                "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
-                ssh_host, remote, stdin=asyncio.subprocess.PIPE,
+                "ssh", "-T", "-o", f"BatchMode={batch_mode}", "-o", "NumberOfPasswordPrompts=1",
+                "-o", "ConnectTimeout=10",
+                *destination, remote, stdin=asyncio.subprocess.PIPE,
             )
             try:
                 async with asyncio.timeout(180):
@@ -187,8 +208,11 @@ async def watch_log(device, duration):
                     print(entry.strip(), flush=True)
                 elif "LegacySE: " in entry:
                     reason = entry.partition("LegacySE: ")[2].strip()
-                    if reason in {"using system navigation for request or configuration",
-                                  "engine unavailable, using system navigation"}:
+                    if reason in {"preferences unavailable", "switch off", "switch on",
+                                  "engine file unavailable", "engine load failed", "engine class unavailable",
+                                  "profile directory unavailable", "site storage unavailable", "core creation failed",
+                                  "using system navigation for request or configuration",
+                                  "engine unavailable, using system navigation", "page attached"}:
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
         pass
@@ -317,9 +341,9 @@ async def run(args):
             print(await stage_deb(device, args.deb, args.sha256))
         elif args.command == "install-deb":
             staged = await stage_deb(device, args.deb, args.sha256)
-            await manage_deb(device, args.ssh_host, "install", staged, args.sha256)
+            await manage_deb(device, args, "install", staged, args.sha256)
         elif args.command == "uninstall-deb":
-            await manage_deb(device, args.ssh_host, "purge")
+            await manage_deb(device, args, "purge")
         elif args.command == "logs":
             await watch_log(device, args.seconds)
         elif args.command == "crash-reports":
@@ -345,9 +369,12 @@ def main():
     install = commands.add_parser("install-deb")
     install.add_argument("deb", type=Path)
     install.add_argument("sha256")
-    install.add_argument("--ssh-host", required=True)
     uninstall = commands.add_parser("uninstall-deb")
-    uninstall.add_argument("--ssh-host", required=True)
+    for command in (install, uninstall):
+        transport = command.add_mutually_exclusive_group(required=True)
+        transport.add_argument("--ssh-control", type=Path, help="OpenSSH control socket for this phone")
+        transport.add_argument("--ssh-host", help="Configured OpenSSH host alias")
+        transport.add_argument("--ssh-usb", action="store_true", help="Use the paired phone's USB port 22")
     logs = commands.add_parser("logs")
     logs.add_argument("--seconds", type=int, default=30, choices=range(1, 301), metavar="1–300")
     crashes = commands.add_parser("crash-reports")
