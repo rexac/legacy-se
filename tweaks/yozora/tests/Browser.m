@@ -72,9 +72,11 @@
     _api = [[UISegmentedControl alloc] initWithItems:@[@"WK", @"UI", @"Private", @"HTTPS", @"Safari"]];
     _api.frame = CGRectMake(6, 28, self.view.bounds.size.width - 12, 32);
     _api.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    NSString *editing = NSProcessInfo.processInfo.environment[@"SE_EDITING"];
+    NSDictionary *environment = NSProcessInfo.processInfo.environment;
+    NSString *editing = environment[@"SE_EDITING"];
+    NSString *post = environment[@"SE_POST"];
     _editingCheck = [editing isEqual:@"WK"] || [editing isEqual:@"UI"];
-    _api.selectedSegmentIndex = [editing isEqual:@"UI"] ? 1 : 0;
+    _api.selectedSegmentIndex = [editing isEqual:@"UI"] || [post isEqual:@"UI"] ? 1 : 0;
     [_api addTarget:self action:@selector(loadPage) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_api];
     _status = [[UILabel alloc] initWithFrame:CGRectMake(10, 64, self.view.bounds.size.width - 86, 32)];
@@ -86,7 +88,21 @@
     _test.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [_test addTarget:self action:@selector(runTest) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_test];
-    [self loadPage];
+    if ([environment[@"SE_STORES"] isEqual:@"WK"]) {
+        _api.selectedSegmentIndex = 2;
+        _previousMode = 2;
+        [_test setTitle:@"Stores" forState:UIControlStateNormal];
+        [self runTest];
+    } else if ([post isEqual:@"WK"] || [post isEqual:@"UI"]) {
+        _previousMode = _api.selectedSegmentIndex;
+        [self showLogin:YES];
+    } else {
+        [self loadPage];
+    }
+}
+
+- (CGRect)pageFrame {
+    return UIEdgeInsetsInsetRect(self.view.bounds, UIEdgeInsetsMake(100, 0, 0, 0));
 }
 
 - (void)loadPage {
@@ -113,7 +129,7 @@
     _test.hidden = mode >= 3;
     [_test setTitle:mode == 2 ? @"Stores" : @"HTML" forState:UIControlStateNormal];
     _status.text = @"Loading";
-    CGRect frame = UIEdgeInsetsInsetRect(self.view.bounds, UIEdgeInsetsMake(100, 0, 0, 0));
+    CGRect frame = [self pageFrame];
     NSString *html = @"<meta name='viewport' content='width=device-width'>"
         "<h2 id='result'>JavaScript off</h2><button onclick='this.textContent=\"Tapped\"'>Tap</button>"
         "<p><input placeholder='Keyboard'></p>"
@@ -208,7 +224,7 @@
 
 - (void)showLogin:(BOOL)submit {
     BOOL wk = _api.selectedSegmentIndex == 0;
-    LoginCheck *login = [[LoginCheck alloc] initWithFrame:_page.frame];
+    LoginCheck *login = [[LoginCheck alloc] initWithFrame:[self pageFrame]];
     [_page removeFromSuperview];
     _page = login;
     [self.view addSubview:login];
@@ -224,7 +240,7 @@
         return;
     }
     if (_api.selectedSegmentIndex == 2) {
-        SessionCheck *check = [[SessionCheck alloc] initWithFrame:_page.frame];
+        SessionCheck *check = [[SessionCheck alloc] initWithFrame:[self pageFrame]];
         [_page removeFromSuperview];
         _page = check;
         [self.view addSubview:check];

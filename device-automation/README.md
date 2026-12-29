@@ -45,6 +45,8 @@ python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browse
 python yozora-switch.py on
 python browser.py /tmp/yozora-on
 python browser.py /tmp/yozora-editing --editing
+python browser.py /tmp/yozora-post --post
+python browser.py /tmp/yozora-stores --stores
 python browser.py /tmp/safari-on --safari
 osascript -l JavaScript browser-results.js /tmp/yozora-on
 python yozora-switch.py off
@@ -62,11 +64,15 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 `browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
 
-`--editing` 直接启动 SE Browser 的 WK 和 UI 表单。应用调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
+以下三项通过 USB 开发服务直接启动 SE Browser，由应用执行操作，Mac 截图并检查结果。每次选一项，首次失败即停止。
+
+- `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
+- `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。
+- `--stores` 在四个 WK 页面间检查数据读写和清理。截图应显示 Stores isolated。
 
 核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
 
-Private 页创建临时容器。stores.png 展示普通页、两个私密容器及复用第一个私密容器的 Peer A。各行依次为 Cookie、localStorage、sessionStorage。Peer A 应读到 Private A 的前两项，第三项应为空。`shared` 表示出现意外共享，`quota` 表示存储配额受限，`absent` 表示回读时缺少测试值。HTTP failed 表示回环重定向或 HttpOnly 检查失败。
+Private 页创建临时容器。stores.png 展示普通页、两个私密容器及复用第一个私密容器的 Peer A。各行依次为 Cookie、localStorage、sessionStorage、IndexedDB。Peer A 应读到 Private A 的 Cookie、localStorage 和数据库记录，sessionStorage 初始为空。`shared` 表示出现意外共享，`quota` 表示存储配额受限，`absent` 或 `missing` 表示回读时缺少测试值。HTTP failed 表示回环重定向或 HttpOnly 检查失败。
 
 `JS OK` 表示宿主能读到网页脚本创建的变量。WK 还检查数组、数字、布尔值、空值、主线程回调和脚本异常，UI 检查同步返回的字符串。
 

@@ -53,7 +53,7 @@ done
 
 objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
 sources=(YozoraRaster PageScript yozora_core YozoraPageClient PrivateSession
-         YozoraCookies YozoraStorage YozoraCacheStorage YozoraLoaderStrategy YozoraWebSocketChannel YozoraMedia)
+         YozoraCookies YozoraStorage YozoraCacheStorage YozoraIDB YozoraLoaderStrategy YozoraWebSocketChannel YozoraMedia)
 embedded=("$objects/cookies.o")
 for source in "${sources[@]}"; do
     embedded+=("$objects/$source.cpp.o")

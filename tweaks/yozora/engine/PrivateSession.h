@@ -19,6 +19,7 @@ void LSReleaseStore(LSStoreHandle *);
 
 namespace WebCore {
 class CacheStorageProvider;
+class DatabaseProvider;
 class NetworkStorageSession;
 class Page;
 class StorageNamespace;
@@ -37,6 +38,7 @@ struct LSPrivateSession {
     std::unique_ptr<WebCore::NetworkStorageSession> cookies;
     RefPtr<WebCore::StorageNamespace> local;
     RefPtr<WebCore::CacheStorageProvider> caches;
+    RefPtr<WebCore::DatabaseProvider> databases;
 
 private:
     LSPrivateSession();

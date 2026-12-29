@@ -3,12 +3,14 @@
 #include "PrivateSession.h"
 #include "CacheStorageProvider.h"
 #include "CookieJarDB.h"
+#include "DatabaseProvider.h"
 #include "NetworkStorageSession.h"
 #include "Page.h"
 #include "StorageNamespace.h"
 #include "YozoraBytecodeCache.h"
 #include "YozoraCacheStorage.h"
 #include "YozoraCoreThread.h"
+#include "YozoraIDB.h"
 #include <unordered_map>
 
 using namespace WebCore;
@@ -23,6 +25,7 @@ LSPrivateSession::LSPrivateSession()
     : id(PAL::SessionID::generateEphemeralSessionID())
     , cookies(new NetworkStorageSession(id))
     , caches(YozoraCacheStorage::privateProvider())
+    , databases(YozoraIDB::privateProvider(id))
 {
     cookies->setCookieAcceptPolicy(CookieAcceptPolicy::OnlyFromMainDocumentDomain);
     // The upstream bytecode cache has a single process-wide directory.

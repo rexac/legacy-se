@@ -90,36 +90,39 @@ async def browser_actions(device, directory, system, safari_only=False):
     yield [0.5, 0.077]
     await capture("private", 2)
     yield test_button
-    await capture("stores", 6)
+    await capture("stores", 10)
     yield [0.68, 0.077]
     await capture("https", 5)
 
 
-async def check_editing(device, directory):
+async def check_in_app(device, directory, check):
+    apis = ("WK",) if check == "stores" else ("WK", "UI")
+    script = Path(__file__).with_name("browser-results.js")
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
-        for api in ("WK", "UI"):
+        for api in apis:
             await check_display(device)
             async with asyncio.timeout(12):
-                await processes.launch(APPS["browser"], environment={"SE_EDITING": api}, kill_existing=True)
-            await asyncio.sleep(7)
-            path = directory / f"{api.lower()}-editing.png"
+                await processes.launch(APPS["browser"], environment={f"SE_{check.upper()}": api}, kill_existing=True)
+            await asyncio.sleep(10 if check == "stores" else 7)
+            name = "stores" if check == "stores" else f"{api.lower()}-{check}"
+            path = directory / f"{name}.png"
             async with ScreenshotService(device) as screen:
                 data = await screen.take_screenshot()
             check_window(data)
             with private_file(path) as output:
                 output.write(data)
-            script = Path(__file__).with_name("browser-results.js")
-            process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, "--editing")
+            process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script,
+                                                           path, f"--{check}", api.lower())
             if await process.wait():
-                raise RuntimeError(f"Review the {api} edit menu check.")
-            print(f"{api} editing OK", flush=True)
+                raise RuntimeError(f"Review {path}.")
+            print(f"{api} {check} OK", flush=True)
 
 
-async def run(directory, system, safari_only=False, editing=False):
+async def run(directory, system, safari_only=False, in_app=None):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
-        if editing:
-            await check_editing(device, directory)
+        if in_app:
+            await check_in_app(device, directory, in_app)
             return
         await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
@@ -131,14 +134,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="New directory for screenshots")
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
-    parser.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
-    parser.add_argument("--editing", action="store_true", help="Exercise text and password edit menus inside SE Browser")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
+    for name, description in (("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
+                              ("stores", "Private WK store isolation")):
+        modes.add_argument(f"--{name}", dest="in_app", action="store_const", const=name, help=description)
     options = parser.parse_args()
-    if options.editing and (options.safari or options.system):
-        parser.error("Run --editing on its own.")
+    if options.in_app and options.system:
+        parser.error(f"Run --{options.in_app} on its own.")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(options.directory, options.system, options.safari, options.editing))
+        asyncio.run(run(options.directory, options.system, options.safari, options.in_app))
     except TimeoutError:
         sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:

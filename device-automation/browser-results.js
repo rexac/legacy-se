@@ -31,12 +31,29 @@ function checkSafari(path, stage, system) {
     return "Safari " + stage + " OK";
 }
 
+function loginLabels(tab, system, post) {
+    const labels = [system ? "system" : "yozora", post ? "post ok" : "cookie ok",
+        "policy ok", "start", "finish", system ? "legacy js" : "bigint"];
+    if (tab === "wk") labels.push("302", "commit");
+    return labels;
+}
+
+function storeLabels(engine) {
+    return ["stores isolated", "indexeddb", "regular " + engine,
+        "private a " + engine, "private b " + engine, "peer a " + engine];
+}
+
 function run(args) {
-    if (args[1] === "--editing") {
+    if (["--editing", "--post", "--stores"].includes(args[1])) {
         const text = readScreen(args[0]);
-        if (!text.includes("edit menus ok") || !text.includes("both fields ok"))
-            throw Error("Review the menu and field results");
-        return "Edit menus and fields OK";
+        const expected = {
+            "--editing": ["edit menus ok", "both fields ok"],
+            "--post": loginLabels(args[2], false, true),
+            "--stores": storeLabels("yozora")
+        }[args[1]];
+        const missing = expected.filter(label => !text.includes(label));
+        if (missing.length) throw Error(args[1] + " missing " + missing.join(", "));
+        return args[1] + " OK";
     }
     if (args[1] === "--safari") return checkSafari(args[0], args[2], args[3] === "--system");
     const system = args[1] === "--system";
@@ -61,21 +78,18 @@ function run(args) {
         for (const format of ["html", "data"])
             inspect(tab + "-" + format, [engine, "js ok", base, script]);
         inspect(tab + "-file", ["system", "loaded", "browser"]);
-        const login = [engine, "cookie ok", "policy ok", "start", "finish", script];
-        if (tab === "wk") login.push("302", "commit");
+        const login = loginLabels(tab, system, false);
         inspect(tab + "-login", login);
         if (!system) {
             inspect(tab + "-return", login.concat("app return ok"));
-            const post = login.map(label => label === "cookie ok" ? "post ok" : label);
-            inspect(tab + "-post", post);
+            inspect(tab + "-post", loginLabels(tab, system, true));
         }
     }
     inspect("bridge", ["frame origins ok", script]);
     inspect("after-bridge", [engine, "js ok", "about blank", script]);
     inspect("private", [engine, "loaded", "js ok", script, "stores"]);
     inspect("https", [engine, "loaded", "documentation"]);
-    const stores = inspect("stores", ["stores isolated", "regular " + engine,
-        "private a " + engine, "private b " + engine, "peer a " + engine]);
+    const stores = inspect("stores", storeLabels(engine));
     if (stores.includes("quota")) console.log("stores reported a storage quota restriction");
     if (failed.length) throw Error("Review screenshots: " + failed.join("; "));
     return "All expected page labels found.";

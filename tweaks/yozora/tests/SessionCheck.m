@@ -35,7 +35,7 @@
     _report.numberOfLines = 0;
     _report.backgroundColor = UIColor.whiteColor;
     _report.font = [UIFont systemFontOfSize:15];
-    _report.text = @"Cookie / localStorage / sessionStorage\n";
+    _report.text = @"Cookie / local / session / IndexedDB\n";
     [self addSubview:_report];
     __weak SessionCheck *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -67,7 +67,7 @@
     if (_step < 4) {
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         if (_step == 3) {
-            // A second top-level page uses A's cookies and localStorage, with fresh sessionStorage.
+            // A second page shares A's cookies, localStorage and IndexedDB, with fresh sessionStorage.
             config = _stores[1].configuration;
         } else if (_step) {
             config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
@@ -85,13 +85,25 @@
 
 - (void)checkStore:(NSUInteger)index {
     WKWebView *view = _stores[index];
-    NSString *name = @[@"Regular", @"Private A", @"Private B", @"Peer A"][index];
     NSString *marker = @[@"regular", @"privateA", @"privateB", @"privateA"][index];
     BOOL write = _step < 3;
     NSString *mode = index == 3 ? @"'peer'" : (write ? @"true" : @"false");
+    NSString *script = [NSString stringWithFormat:@"%@('%@','%@',%@)", _probe, _key, marker, mode];
+    __weak SessionCheck *weakSelf = self;
+    [view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
+        if (error) [weakSelf finish:NO];
+        else [weakSelf readStore:index];
+    }];
+}
+
+- (void)readStore:(NSUInteger)index {
+    if (!_completion) return;
+    WKWebView *view = _stores[index];
     NSString *script = [NSString stringWithFormat:
-        @"[%@('%@','%@',%@),document.title==='Cookie OK' && document.cookie.indexOf('se_%@=')===-1]",
-        _probe, _key, marker, mode, _fixture.state];
+        @"[window['%@'],document.title==='Cookie OK' && document.cookie.indexOf('se_%@=')===-1]",
+        _key, _fixture.state];
+    NSString *name = @[@"Regular", @"Private A", @"Private B", @"Peer A"][index];
+    BOOL write = _step < 3;
     NSString *engine = @"System";
     for (UIView *child in view.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
@@ -101,10 +113,16 @@
         SessionCheck *check = weakSelf;
         if (!check || !check->_completion) return;
         BOOL valid = !error && [result isKindOfClass:NSArray.class] && [result count] == 2;
+        if (valid && result[0] == NSNull.null) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                [weakSelf readStore:index];
+            });
+            return;
+        }
         NSArray *values = valid && [result[0] isKindOfClass:NSArray.class] ? result[0] : nil;
         NSString *outcome = values ? [values componentsJoinedByString:@" / "] : @"script failed";
         BOOL network = valid && [result[1] isEqual:@YES] && [view.URL isEqual:check->_fixture.destination];
-        if (!network || ![values isEqual:@[@"ok", @"ok", @"ok"]]) check->_passed = NO;
+        if (!network || ![values isEqual:@[@"ok", @"ok", @"ok", @"ok"]]) check->_passed = NO;
         check->_report.text = [check->_report.text stringByAppendingFormat:@"\n%@ · %@ · %@\n%@", name, engine,
                                network ? (write ? @"write" : @"read") : @"HTTP failed", outcome];
         // Keep probing other stores and remove the test entries even after a failed write.

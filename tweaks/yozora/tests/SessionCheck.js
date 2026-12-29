@@ -44,5 +44,49 @@
     var result = probe(cookie,
         function () { document.cookie = key + '=' + marker + ';path=/;max-age=60'; },
         function () { document.cookie = key + '=;path=/;max-age=0'; });
-    return [result, storage('localStorage'), storage('sessionStorage')];
+    var values = [result, storage('localStorage'), storage('sessionStorage')];
+    // All pages use the same origin and database name. Wait for commit before
+    // the next page tries to read a peer's marker.
+    window[key] = null;
+    function finish(status) {
+        if (window[key] === null) window[key] = values.concat(status);
+    }
+    try {
+        var open = indexedDB.open(key, 1);
+        open.onupgradeneeded = function () { open.result.createObjectStore('markers'); };
+        open.onerror = function () { finish('open error'); };
+        open.onblocked = function () { finish('blocked'); };
+        open.onsuccess = function () {
+            var db = open.result;
+            var status = 'missing';
+            var tx = db.transaction('markers', write === true ? 'readwrite' : 'readonly');
+            var store = tx.objectStore('markers');
+            var read = store.get('owner');
+            read.onsuccess = function () {
+                if (write === true) {
+                    if (read.result !== undefined) {
+                        status = 'shared';
+                        return;
+                    }
+                    store.add(marker, 'owner');
+                    status = 'ok';
+                } else if (read.result !== undefined) {
+                    status = read.result === marker ? 'ok' : 'changed';
+                }
+            };
+            tx.onabort = function () {
+                db.close();
+                finish('aborted');
+            };
+            tx.oncomplete = function () {
+                db.close();
+                if (write || status !== 'ok') return finish(status);
+                var remove = indexedDB.deleteDatabase(key);
+                remove.onsuccess = function () { finish(status); };
+                remove.onerror = remove.onblocked = function () { finish('retained'); };
+            };
+        };
+    } catch (error) {
+        finish('unavailable');
+    }
 })

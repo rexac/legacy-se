@@ -92,7 +92,7 @@
          core_download_event(m_core, started);
          if (started)
              yozora_core_message(m_core, "Загрузка файла началась");
-@@ -714,21 +722,24 @@
+@@ -714,21 +722,21 @@
      }
  };
 
@@ -115,10 +115,7 @@
 +    configuration.cookieJar = CookieJar::create(adoptRef(*new YozoraStorageSessionProvider(session)));
      configuration.storageNamespaceProvider = YozoraStorage::createProvider();
 -    configuration.databaseProvider = YozoraIDB::provider();
-+    // Upstream IndexedDB has one shared private hub. Keep WebCore's empty
-+    // database provider until the hub can be owned by an individual store.
-+    if (!session)
-+        configuration.databaseProvider = YozoraIDB::provider();
++    configuration.databaseProvider = session ? Ref<DatabaseProvider> { *session->databases } : YozoraIDB::provider();
      configuration.editorClient = makeUniqueRef<YozoraEditorClient>();
      configuration.progressTrackerClient = makeUniqueRef<YozoraProgressClient>(core);
      configuration.mainFrameCreationParameters = PageConfiguration::LocalMainFrameCreationParameters {
@@ -383,3 +380,166 @@
          // a cookie header cut in two would be a different cookie, so one that does not fit is not sent
          if (cookie.length() > 0 && cookie.length() < sizeof(request.cookie))
              std::snprintf(request.cookie, sizeof(request.cookie), "%s", cookie.data());
+--- a/core/core/YozoraIDB.h
++++ b/core/core/YozoraIDB.h
+@@ -1,5 +1,6 @@
+ #pragma once
+
++#include <pal/SessionID.h>
+ #include <wtf/Ref.h>
+ #include <wtf/text/WTFString.h>
+
+@@ -14,6 +15,7 @@
+ void setDirectory(const String&);
+ // the provider a page configuration takes: the profile's, or while the private session runs the one with databases in memory
+ Ref<WebCore::DatabaseProvider> provider();
++Ref<WebCore::DatabaseProvider> privateProvider(PAL::SessionID);
+ // core thread only, open requests and connections may hold locks while a document is suspended
+ bool hasOpenDatabases();
+ // deletes the databases of every site
+--- a/core/core/YozoraIDB.cpp
++++ b/core/core/YozoraIDB.cpp
+@@ -26,6 +26,7 @@
+ #include "UniqueIDBDatabaseConnection.h"
+ #include <pal/SessionID.h>
+ #include <sys/stat.h>
++#include <unordered_set>
+ #include <wtf/CrossThreadCopier.h>
+ #include <wtf/FastMalloc.h>
+ #include <wtf/MainThread.h>
+@@ -136,11 +137,11 @@
+ class Hub final {
+     WTF_DEPRECATED_MAKE_FAST_ALLOCATED(Hub);
+ public:
+-    explicit Hub(bool isPrivate)
++    explicit Hub(bool isPrivate, PAL::SessionID sessionID = PAL::SessionID::defaultSessionID())
+         : m_queue(WorkQueue::create(isPrivate ? "org.yozora.IndexedDB.private"_s : "org.yozora.IndexedDB"_s))
+         , m_clientSide(*this)
+     {
+-        m_client = IDBClient::IDBConnectionToServer::create(m_clientSide, PAL::SessionID::defaultSessionID());
++        m_client = IDBClient::IDBConnectionToServer::create(m_clientSide, sessionID);
+         String directory = isPrivate ? String() : storage_directory();
+         if (!directory.isEmpty())
+             mkdir(directory.utf8().data(), 0700);
+@@ -162,6 +163,27 @@
+         m_queue->dispatch([this, work = WTF::move(work)]() mutable { work(*m_server); });
+     }
+
++    // The client and the server live on separate serial queues. Retire the
++    // client first, then drain outstanding work before dropping the server.
++    static void retire(std::unique_ptr<Hub> owner)
++    {
++        ASSERT(isMainThread());
++        owner->m_active = false;
++        owner->m_client->connectionToServerLost(IDBError::serverConnectionLostError());
++        Ref queue = owner->m_queue.copyRef();
++        queue->dispatch([owner = WTF::move(owner)]() mutable {
++            owner->m_server->unregisterConnection(*owner->m_connectionToClient);
++            owner->m_server = nullptr;
++            owner->m_connectionToClient->clearDelegate();
++            owner->m_connectionToClient = nullptr;
++            // This callback follows all server replies posted to the core
++            // thread. Keep both delegates alive until those replies drain.
++            callOnMainThread([owner = WTF::move(owner)]() mutable { owner.reset(); });
++        });
++    }
++
++    bool active() const { return m_active; }
++
+     bool hasOpenDatabases() const
+     {
+         ASSERT(isMainThread());
+@@ -185,6 +207,7 @@
+
+ private:
+     // touched only on the core thread, before handing requests or replies to WebCore
++    bool m_active { true };
+     HashSet<IDBResourceIdentifier> m_pendingOpens;
+     HashSet<IDBDatabaseConnectionIdentifier> m_openDatabases;
+     Ref<WorkQueue> m_queue;
+@@ -218,7 +241,10 @@
+
+ void ServerSide::toClient(Function<void(IDBClient::IDBConnectionToServer&)>&& work)
+ {
+-    callOnMainThread([this, work = WTF::move(work)]() mutable { work(m_hub.client()); });
++    callOnMainThread([this, work = WTF::move(work)]() mutable {
++        if (m_hub.active())
++            work(m_hub.client());
++    });
+ }
+
+ void ServerSide::result(void (IDBClient::IDBConnectionToServer::*function)(const IDBResultData&), const IDBResultData& data)
+@@ -449,6 +475,45 @@
+     m_hub.onDatabaseThread([identifier, request = request.isolatedCopy(), origin = origin.isolatedCopy()](auto& server) { server.getAllDatabaseNamesAndVersions(identifier, request, origin); });
+ }
+
++// Used only for the process-wide suspension and clear operations. Pages
++// obtain their connection directly from the provider owned by the WK store.
++static auto& privateHubs()
++{
++    static NeverDestroyed<std::unordered_set<Hub*>> hubs;
++    return hubs.get();
++}
++
++class StoreProvider final : public DatabaseProvider {
++public:
++    explicit StoreProvider(PAL::SessionID sessionID)
++        : m_sessionID(sessionID)
++    {
++        ASSERT(sessionID.isEphemeral());
++    }
++
++    ~StoreProvider() final
++    {
++        if (!m_hub)
++            return;
++        privateHubs().erase(m_hub.get());
++        Hub::retire(WTF::move(m_hub));
++    }
++
++    IDBClient::IDBConnectionToServer& idbConnectionToServerForSession(PAL::SessionID sessionID) final
++    {
++        ASSERT(sessionID == m_sessionID);
++        if (!m_hub) {
++            m_hub = makeUnique<Hub>(true, m_sessionID);
++            privateHubs().insert(m_hub.get());
++        }
++        return m_hub->client();
++    }
++
++private:
++    PAL::SessionID m_sessionID;
++    std::unique_ptr<Hub> m_hub;
++};
++
+ class Provider final : public DatabaseProvider {
+ public:
+     static Ref<Provider> create(bool isPrivate) { return adoptRef(*new Provider(isPrivate)); }
+@@ -480,9 +545,18 @@
+     return *instance;
+ }
+
++Ref<WebCore::DatabaseProvider> privateProvider(PAL::SessionID sessionID)
++{
++    return adoptRef(*new StoreProvider(sessionID));
++}
++
+ bool hasOpenDatabases()
+ {
+     ASSERT(isMainThread());
++    for (auto* active : privateHubs()) {
++        if (active->hasOpenDatabases())
++            return true;
++    }
+     for (bool isPrivate : { false, true }) {
+         auto& instance = hubStorage(isPrivate);
+         if (instance && instance->hasOpenDatabases())
+@@ -498,6 +572,8 @@
+
+ void clearPrivate()
+ {
++    for (auto* active : privateHubs())
++        active->clear();
+     auto& instance = hubStorage(true);
+     if (instance)
+         instance->clear();

@@ -32,7 +32,7 @@
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 - [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
-- [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。私密 IndexedDB 暂用 WebCore 空实现，下载交接仅支持普通页面。
+- [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。首次访问 IndexedDB 时为该容器创建内存数据库，容器及其页面释放后在存储队列关闭连接。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。下载交接仅支持普通页面。
 
 缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。嵌入代码变化时，根据 [engine.sh](scripts/engine.sh) 的 sources 列表和 Cookie 数据库目标重编对应对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
@@ -46,7 +46,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 - WK 的 Bridge 检查文档开始和结束时的脚本顺序、主页面与沙盒 iframe 的脚本范围、来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器和脚本并重新加载。
 - Login 页检查 WK、UI 的导航许可。WK 还会先取消一次请求和一次响应，检查回环服务器收到的请求和页面提交记录。通过后显示 Policy OK。登录地址返回 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
 - 在 Login 页选择 POST。回环服务检查 X-SE-Check、Content-Type 和含零字节的二进制正文。仅收到一次提交且 302 后以 GET 携带 Cookie 返回时，页面显示 POST OK。
-- Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage 和 sessionStorage。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie 和 localStorage，sessionStorage 初始为空。最后逐一回读并清理。
+- Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage、sessionStorage 和同名 IndexedDB。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie、localStorage 和数据库记录，sessionStorage 初始为空。最后逐一回读并清理。
 - HTTPS 发起普通 GET 请求。Safari 用 SFSafariViewController 打开本机登录页。点击完成可检查初始加载回调，点击 Return to app 可检查 Safari 服务向 SE Browser 回传的 state 和本轮 HttpOnly Cookie。
 
 ## 同步上游
