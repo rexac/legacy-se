@@ -58,9 +58,9 @@ DropRegistrationOnCSFB = False
 SHA-256：
 
 ```text
-9e3286e44437e4c3f00810c8c1104b0ad03e19c9ccf0782c0246a6f95e4b0150  carrier/ChinaTelecom_USIM_cn_carrier.plist
+fa56f5a65ef0bf40170912886c5bf8912ebe3349e01659943c4205ce93a98708  carrier/ChinaTelecom_USIM_cn_carrier.plist
 e6e3a55ac96e9801361b08fbfb54206d6540a21d4e1c60ff948d5e853cd52c3a  carrier/ChinaTelecom_USIM_cn_overrides_N69.plist
-83ab6fdb9bc50630a4dfffae1c66a68efa1047f9d55cb022839aa62489936066  carrier/device+carrier+46011+N69AP+50.0.plist
+e8a359ef176208238b5ac81c23cf855e82f98ffb6ac9e5b82d7f9428dff611d6  carrier/device+carrier+46011+N69AP+50.0.plist
 03a2271cd67f80942be95959e84252f3a2f7bed7a398d3a7b67b23a4d3cae5d3  carrier/ChinaTelecom_USIM_cn_50.0_base.tar
 ```
 
@@ -113,13 +113,13 @@ SHA-256: c74efd30c39a4ca1c9ea00321828c75476901ccd8a4d5aa8145efbebbed67ba1
 ```sh
 cd ctlte_ims_fix
 ./build_deb.sh
-# 输出：dist/ctlte_ims_fix_1.0.0_iphoneos-arm.deb
+# 输出：dist/ctlte_ims_fix_1.0.1_iphoneos-arm.deb
 ```
 
 设备上安装（Zebra/Filza 安装，或 SSH 执行）：
 
 ```sh
-/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.0_iphoneos-arm.deb
+/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.1_iphoneos-arm.deb
 ```
 
 deb 包含：
@@ -128,7 +128,7 @@ deb 包含：
 - `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（overlay fallback）
 - 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、`killall -9 CommCenter`（不做整机重启）。
 
-deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.0`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
+deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.1`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
 
 ## SSH 部署脚本（备用）
 

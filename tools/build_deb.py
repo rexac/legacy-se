@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 PKG_ID = "com.ctlte.imsfix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"ctlte_ims_fix_{VERSION}_{ARCH}.deb"
