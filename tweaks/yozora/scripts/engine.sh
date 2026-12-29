@@ -116,12 +116,16 @@ if [[ ! -s "$raster" ]]; then
     echo "stage=cpu-$RASTER_REV" >> "$GITHUB_OUTPUT"
 fi
 dylib="$out/LegacyEngine.dylib"
+# The adapter finds one Objective-C class at runtime. Keep C++ symbols private to the engine.
+printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$base/exports"
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
+    -Wl,-exported_symbols_list,"$base/exports" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
     "$base"/objects/*.o "$raster" -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 "$YOZORA_TC/strip" -x "$dylib"
+"$YOZORA_TC/nm" -gUj "$dylib" | LC_ALL=C sort | diff -u "$base/exports" -
 "$YOZORA_TC/ldid" -S "$dylib"
 "$YOZORA_TC/lipo" "$dylib" -verify_arch arm64
 "$YOZORA_TC/otool" -L "$dylib"

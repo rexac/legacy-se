@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import sys
 from uuid import uuid4
 
 from pymobiledevice3 import usbmux
+from pymobiledevice3.dtx.exceptions import DTXProtocolError
 from pymobiledevice3.exceptions import PyMobileDevice3Exception
 from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.afc import AfcService
@@ -179,15 +181,28 @@ async def watch_log(device, duration):
     try:
         async with SyslogService(device) as log, asyncio.timeout(duration):
             async for entry in log.watch():
-                if isinstance(entry, str) and "[LegacySE]" in entry:
+                if not isinstance(entry, str):
+                    continue
+                if "[LegacySE]" in entry:
                     print(entry.strip(), flush=True)
+                elif "LegacySE: " in entry:
+                    reason = entry.partition("LegacySE: ")[2].strip()
+                    if reason in {"using system navigation for request or configuration",
+                                  "engine unavailable, using system navigation"}:
+                        print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
         pass
 
 
 async def launch_app(device, app, restart):
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
-        return await processes.launch(APPS[app], kill_existing=restart)
+        try:
+            return await processes.launch(APPS[app], kill_existing=restart)
+        except DTXProtocolError as error:
+            # iOS 9 can wrap a SpringBoard refusal in an archived NSException.
+            code = re.search(r"FBSOpenApplicationErrorDomain error (\d+)", str(error))
+            reason = f"FBSOpenApplicationErrorDomain {code[1]}" if code else "unexpected DTX reply"
+            raise RuntimeError(f"Could not launch {app} ({reason}).") from None
 
 
 async def stage_retro_fixture(device, path):
@@ -343,6 +358,7 @@ def main():
     cache.add_argument("output", type=Path)
 
     args = parser.parse_args()
+    logging.getLogger("pymobiledevice3.dtx").setLevel(logging.CRITICAL)
     try:
         asyncio.run(run(args))
     except TimeoutError:
