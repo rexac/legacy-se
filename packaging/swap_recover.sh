@@ -16,15 +16,25 @@ OVERLAY_DIR="/private/var/mobile/Library/Carrier Bundles/Overlay"
 OVERLAY_DEST="$OVERLAY_DIR/device+carrier+46011+N69AP+50.0.plist"
 RAW_OVERLAY="$BASE/device+carrier+46011+N69AP+50.0.plist"
 
-target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+# CommCenterMobileHelper rewrites preference symlinks using either
+# /var/mobile/... or /private/var/mobile/... for the same file. Normalize
+# so the spelling change does not look like a SIM swap and retrigger recovery.
+normalize() {
+    case "$1" in
+        /private/var/*) printf '/var/%s\n' "${1#/private/var/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+target=$(normalize "$(/bin/readlink "$LINK" 2>/dev/null || true)")
 [ -n "$target" ] || exit 0
-last=$(cat "$STATE" 2>/dev/null || true)
+last=$(normalize "$(cat "$STATE" 2>/dev/null || true)")
 [ "$target" = "$last" ] && exit 0
 
 # Allow helper/CommCenterMobileHelper to finish updating all links after a
 # SIM swap before deciding which carrier is now active.
 /bin/sleep 2
-target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+target=$(normalize "$(/bin/readlink "$LINK" 2>/dev/null || true)")
 [ -n "$target" ] || exit 0
 [ "$target" = "$last" ] && exit 0
 
@@ -40,7 +50,7 @@ esac
 # Prevent re-entry while this recovery writes watched paths.
 mkdir "$LOCK" 2>/dev/null || exit 0
 
-target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+target=$(normalize "$(/bin/readlink "$LINK" 2>/dev/null || true)")
 case "$target" in
     *46011*) ;;
     *)
@@ -115,9 +125,9 @@ ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
 chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"
 
 /usr/bin/killall -9 CommCenter 2>/dev/null || true
-/usr/bin/killall -9 SpringBoard 2>/dev/null || true
+# Do not kill SpringBoard here: killing it causes a visible logout/respring.
 /bin/sleep 3
-now=$(/bin/readlink "$LINK" 2>/dev/null || true)
+now=$(normalize "$(/bin/readlink "$LINK" 2>/dev/null || true)")
 echo "${now:-$target}" > "$STATE" 2>/dev/null || true
 rmdir "$LOCK" 2>/dev/null || true
 echo "recover_done" >> "$LOG" 2>/dev/null || true

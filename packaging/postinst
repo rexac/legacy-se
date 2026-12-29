@@ -55,8 +55,9 @@ chown mobile:mobile "$OVERLAY_DEST" 2>/dev/null || true
 chmod 644 "$OVERLAY_DEST" 2>/dev/null || true
 
 # Remember the current carrier target so the event-driven swap watcher does
-# not run during/just after a normal installation.
-/bin/readlink "$PREF_DIR/com.apple.carrier.plist" > /var/root/.ctlte_ims_fix_last_target 2>/dev/null || true
+# not run during/just after a normal installation. Normalize /private/var to
+# /var so the watcher's spelling-insensitive state comparison matches.
+/bin/readlink "$PREF_DIR/com.apple.carrier.plist" 2>/dev/null | /bin/sed 's#^/private/var/#/var/#' > /var/root/.ctlte_ims_fix_last_target 2>/dev/null || true
 
 # Load the launchd WatchPaths job (event-driven, no polling loop).
 if [ -f /Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist ]; then
