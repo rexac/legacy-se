@@ -7,6 +7,8 @@
 static NSString *const Settings = @"/var/mobile/Library/Preferences/com.rexac.legacy-se.yozora.plist";
 static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
 static NSHashTable<UIView *> *hosts;
+static WKWebView *navigationSource;
+static WKNavigation *(*loadSystemHTML)(WKWebView *, SEL, NSString *, NSURL *);
 static BOOL enabled;
 static char engineKey;
 static char restoreKey;
@@ -37,6 +39,7 @@ static void Refresh(void) {
     else if (!enabled) NSLog(@"LegacySE: engine file unavailable");
     else NSLog(@"LegacySE: switch on");
     if (!enabled) {
+        navigationSource = nil;
         for (UIView *host in hosts.allObjects) {
             void (^restore)(void) = objc_getAssociatedObject(host, &restoreKey);
             Detach(host);
@@ -128,9 +131,23 @@ static NSError *LoadError(void) {
     return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotLoadFromNetwork userInfo:nil];
 }
 
+static WKNavigation *NewNavigation(void) {
+    // WKNavigation owns a WebKit C++ object initialized only by WebKit. Obtain
+    // a real identity without loading the caller's content a second time.
+    if (!navigationSource) {
+        WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+        config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        config.preferences.javaScriptEnabled = NO;
+        navigationSource = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
+    }
+    WKNavigation *navigation = loadSystemHTML(navigationSource, @selector(loadHTMLString:baseURL:),
+                                               @"<!doctype html>", nil);
+    [navigationSource stopLoading];
+    return navigation;
+}
+
 static WKNavigation *StartWK(WKWebView *host, LSEngineView *page) {
-    // Keep the same opaque identity for the caller and all delegate callbacks.
-    WKNavigation *navigation = [[NSClassFromString(@"WKNavigation") alloc] init];
+    WKNavigation *navigation = NewNavigation();
     __weak WKWebView *weakHost = host;
     page.navigationFinished = ^(BOOL success) {
         WKWebView *view = weakHost;
@@ -166,6 +183,7 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     IMP original = method_getImplementation(method);
     id block;
     if (wk && html) {
+        loadSystemHTML = (WKNavigation *(*)(WKWebView *, SEL, NSString *, NSURL *))original;
         block = ^WKNavigation *(WKWebView *host, NSString *source, NSURL *url) {
             LSEngineView *page = Open(host, url, nil, source);
             if (page) return StartWK(host, page);
