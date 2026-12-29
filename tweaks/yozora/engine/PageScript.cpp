@@ -7,6 +7,7 @@
 #include "Document.h"
 #include "DocumentInlines.h"
 #include "DocumentPage.h"
+#include "FrameDestructionObserverInlines.h"
 #include "JSDOMWindowBase.h"
 #include "LocalFrame.h"
 #include "LocalFrameInlines.h"

@@ -49,6 +49,6 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 
 ## 发布
 
-[设备自动化](../../device-automation/#yozora-测试应用)检查两个系统的候选包。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。正式包版本应与标签的 X.Y.Z 一致。
+在 Actions 手动运行 **Yozora ARM64**。日常构建将 `version` 留空，准备发布时填写 `X.Y.Z` 生成对应版本的候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
 
 [发布脚本](scripts/release.sh)核对标签、成功运行的提交和包版本，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。

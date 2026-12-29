@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 # Sourced by engine.sh. Compile and sign the small adapter first.
+version="${YOZORA_VERSION:-}"
+if [[ -z "$version" ]]; then
+    version="0.1~test$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+elif [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Enter a Yozora version in X.Y.Z format." >&2
+    exit 1
+fi
 package="$base/package"
 library="$package/Library"
 plugins="$library/MobileSubstrate/DynamicLibraries"
@@ -11,7 +18,7 @@ cp "$adapter/tweak/Filter.plist" "$plugins/LegacyYozora.plist"
 cat > "$package/DEBIAN/control" <<EOF
 Package: com.rexac.legacy-se.yozora
 Name: Legacy SE Yozora
-Version: 0.1~test$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT
+Version: $version
 Architecture: iphoneos-arm
 Maintainer: rexac
 Section: Tweaks
@@ -42,6 +49,7 @@ finish_package() {
     dpkg-deb --root-owner-group -Zgzip -z6 --build "$package" "$dist/yozora.deb"
     cd "$dist"
     test "$(dpkg-deb --field yozora.deb Package)" = com.rexac.legacy-se.yozora
+    test "$(dpkg-deb --field yozora.deb Version)" = "$version"
     dpkg-deb --contents yozora.deb
     sha256sum Browser.ipa > Browser.ipa.sha256
     sha256sum yozora.deb > yozora.deb.sha256
