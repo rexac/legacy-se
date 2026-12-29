@@ -83,7 +83,7 @@ typedef void (^LegacyEventCompletion)(id event, NSError *error);
     NSNumber *pid = command[@"pid"];
     NSArray *points = command[@"points"];
     if (![pid isKindOfClass:NSNumber.class] || pid.intValue <= 0 || ![points isKindOfClass:NSArray.class] ||
-        (points.count != 0 && points.count != 2 && points.count != 4)) {
+        (points.count != 0 && points.count != 2 && points.count != 3 && points.count != 4)) {
         [self recordFailureWithDescription:@"Invalid USB test command" inFile:@"Interaction.m" atLine:__LINE__ expected:YES];
         return NO;
     }
@@ -146,7 +146,10 @@ typedef void (^LegacyEventCompletion)(id event, NSError *error);
         [sent fulfill];
     };
     XCEventGenerator *generator = [XCEventGenerator sharedGenerator];
-    if (points.count == 4)
+    if (points.count == 3)
+        [generator pressAtPoint:position(0) forDuration:[points[2] doubleValue] liftAtPoint:position(0) velocity:480
+                   orientation:orientation name:@"Hold" handler:completion];
+    else if (points.count == 4)
         [generator pressAtPoint:position(0) forDuration:0.1 liftAtPoint:position(2) velocity:480
                    orientation:orientation name:@"Drag" handler:completion];
     else {

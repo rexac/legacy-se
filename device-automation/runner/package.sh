@@ -5,8 +5,7 @@ cd "$(dirname "$0")"
 output=$1
 minimum_os=${2:-10.0}
 case "$minimum_os" in 9.0|10.0) ;; *) exit 2 ;; esac
-runner_build=7
-if [[ "$minimum_os" == 9.0 ]]; then runner_build=9; fi
+runner_build=10
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 app="$scratch/Payload/LegacySE-Runner.app"

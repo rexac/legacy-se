@@ -135,17 +135,22 @@ async def session_actions(device, directory):
                 image = await screen.take_screenshot()
             with private_file(path) as output:
                 output.write(image)
-            print(f"{path} — tap x y | drag x y x y | check | done", flush=True)
+            print(f"{path} — tap x y | hold x y | drag x y x y | check | done", flush=True)
             async with asyncio.timeout(150):
                 fields = (await reader.readline()).decode().split()
             if not fields or fields == ["done"]:
                 return
-            if len(fields) - 1 != {"tap": 2, "drag": 4, "check": 0}.get(fields[0]):
+            if len(fields) - 1 != {"tap": 2, "hold": 2, "drag": 4, "check": 0}.get(fields[0]):
                 raise ValueError("Invalid interaction.")
-            yield [coordinate(value) for value in fields[1:]]
+            yield gesture(fields[0], [coordinate(value) for value in fields[1:]])
             index += 1
     finally:
         transport.close()
+
+
+def gesture(action, points):
+    # The third value of a stationary press is its duration in seconds.
+    return [*points, 0.8] if action == "hold" else points
 
 
 async def execute(device, processes, main, target, session, version, result, points, actions):
@@ -201,8 +206,8 @@ async def interact(device, target, points, directory=None, *, actions=None):
         target_path = "/System/Library/CoreServices/SpringBoard.app"
     if RUNNER not in apps or not target_path:
         raise RuntimeError("Install both the UI runner and the target first.")
-    if apps[RUNNER].get("CFBundleVersion") not in {"6", "7", "8", "9"}:
-        raise RuntimeError("Install UI runner build 6 through 9 for this command protocol.")
+    if apps[RUNNER].get("CFBundleVersion") not in {"6", "7", "8", "9", "10"}:
+        raise RuntimeError("Install UI runner build 6 through 10 for this command protocol.")
     result = InteractionResult()
     if target == SPRINGBOARD:
         result.prompt_device = device
@@ -267,11 +272,12 @@ async def run(args):
             await manage_runner(device, args)
         else:
             target = SPRINGBOARD if args.command == "prompt" else APPS[args.app]
+            points = gesture(args.command, args.points)
             try:
-                await interact(device, target, args.points, args.directory)
+                await interact(device, target, points, args.directory)
             except RunnerNotReady:
                 print("Retrying the initial XCTest connection.", flush=True)
-                await interact(device, target, args.points, args.directory)
+                await interact(device, target, points, args.directory)
             print(f"{args.app} {args.command} passed.")
 
 
@@ -286,7 +292,7 @@ def main():
     prompt = commands.add_parser("prompt")
     prompt.add_argument("directory", type=Path)
     prompt.set_defaults(app="SpringBoard", points=[])
-    for action, count in [("check", 0), ("tap", 2), ("drag", 4), ("session", 0)]:
+    for action, count in [("check", 0), ("tap", 2), ("hold", 2), ("drag", 4), ("session", 0)]:
         command = commands.add_parser(action)
         command.add_argument("app", choices=APPS)
         command.set_defaults(points=[], directory=None)

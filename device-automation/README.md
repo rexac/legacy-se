@@ -24,7 +24,7 @@ python retro.py <Retro.ipa> <sha256> --screenshot /tmp/retro-ios9.png
 
 ## USB 界面操作
 
-在 iOS 9.3.4 上检查 Retro 时，选择 `9.0` 构建目标，并使用 `iOS9-UI-tests` 归档。安装后在会话中输入 `tap x y`、`drag x y x y` 或 `done`。
+在 iOS 9.3.4 上选择 `9.0` 构建目标，使用 `iOS9-UI-tests` 归档。安装后在会话中输入 `tap x y`、`hold x y`、`drag x y x y` 或 `done`。运行器第 10 版起支持原地长按 0.8 秒。
 
 ```sh
 python ui.py --ios 9.3.4 install <LegacySE-Runner.ipa> <sha256>
