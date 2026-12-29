@@ -21,7 +21,14 @@ target=$(/bin/readlink "$LINK" 2>/dev/null || true)
 last=$(cat "$STATE" 2>/dev/null || true)
 [ "$target" = "$last" ] && exit 0
 
-# Non-Telecom SIMs (e.g. Unicom 46001/46009) are left alone.
+# Allow helper/CommCenterMobileHelper to finish updating all links after a
+# SIM swap before deciding which carrier is now active.
+/bin/sleep 2
+target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+[ -n "$target" ] || exit 0
+[ "$target" = "$last" ] && exit 0
+
+# Non-Telecom SIMs (e.g. Unicom 46001/46009, CMCC) are left alone.
 case "$target" in
     *46011*) ;;
     *)
@@ -44,6 +51,9 @@ case "$target" in
 esac
 
 echo "recover: $last -> $target" >> "$LOG" 2>/dev/null || true
+# Persist the new target immediately so queued WatchPaths events do not run
+# a second recovery after this one finishes.
+echo "$target" > "$STATE" 2>/dev/null || true
 
 # Step 1: restore the stock 9.3.4 24.0 bundle first and clear helper caches.
 TMP=/var/tmp/ctlte_swap_restore
@@ -64,7 +74,9 @@ rm -f "$PREF/com.apple.carrier.plist"
 rm -f "$PREF/com.apple.carrier.default.plist"
 rm -f "$PREF/com.apple.operator.plist"
 /usr/bin/killall -9 CommCenter 2>/dev/null || true
-/bin/sleep 2
+# Give CommCenter/helper/baseband time to settle on the stock bundle before
+# reinstalling the 50.0 bundle; this matches the proven manual recovery path.
+/bin/sleep 15
 
 # Step 2: reinstall the full 50.0 base bundle + carrier/override from the deb.
 if [ -d "$BASE/ChinaTelecom_USIM_cn.bundle" ]; then
@@ -91,15 +103,13 @@ if [ -e "$IPHONE_DIR/46011" ]; then
     chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
 fi
 
-# Keep cfprefsd caches in sync, then restore the raw overlay file with 0644
-# permissions (cfprefsd writes it as 0600, which CommCenter cannot read as
-# _wireless).
-if [ -x "$BASE/ctlte_syncprefs" ]; then
-    "$BASE/ctlte_syncprefs" "$OVERLAY_DEST" com.apple.carrier com.apple.operator >/dev/null 2>&1 || true
+# Refresh the carrier cfprefsd cache the same way postinst does; this also
+# updates StatusBarImages for the Telecom network name.
+if [ -x "$BASE/ctlte_setstatusbar" ]; then
+    "$BASE/ctlte_setstatusbar" "CHN-CT" "中国电信" >/dev/null 2>&1 || true
 fi
-cp "$RAW_OVERLAY" "$OVERLAY_DEST"
-chown mobile:mobile "$OVERLAY_DEST"
-chmod 644 "$OVERLAY_DEST"
+chown mobile:mobile "$OVERLAY_DEST" 2>/dev/null || true
+chmod 644 "$OVERLAY_DEST" 2>/dev/null || true
 ln -sf "$OVERLAY_DEST" "$PREF/com.apple.carrier.plist"
 ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
 chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"

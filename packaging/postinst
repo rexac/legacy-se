@@ -44,21 +44,15 @@ if [ -e "/System/Library/Carrier Bundles/iPhone/46011" ]; then
     chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
 fi
 
-# Refresh the mobile cfprefsd cache for com.apple.carrier/com.apple.operator.
-# cfprefsd rewrites the overlay file as 0600; restore the raw 0644 overlay
-# afterwards so CommCenter (_wireless) can always read it.
-SYNC_BIN="/usr/share/ctlte_ims_fix/ctlte_syncprefs"
-if [ -x "$SYNC_BIN" ]; then
-    "$SYNC_BIN" "$OVERLAY_DEST" com.apple.carrier com.apple.operator >/dev/null 2>&1 || true
-elif [ -x "/usr/share/ctlte_ims_fix/ctlte_setstatusbar" ]; then
+# Refresh the mobile cfprefsd cache for com.apple.carrier/StatusBarImages.
+# Directly replacing the overlay file is not enough: cfprefsd may keep the
+# previous StatusBarImages cached and SpringBoard would keep showing the raw
+# network name (CHN-CT).
+if [ -x "/usr/share/ctlte_ims_fix/ctlte_setstatusbar" ]; then
     /usr/share/ctlte_ims_fix/ctlte_setstatusbar "CHN-CT" "中国电信" >/dev/null 2>&1 || true
 fi
-cp "$OVERLAY_SRC" "$OVERLAY_DEST"
-chown mobile:mobile "$OVERLAY_DEST"
-chmod 644 "$OVERLAY_DEST"
-ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.carrier.plist"
-ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.operator.plist"
-chown -h mobile:mobile "$PREF_DIR/com.apple.carrier.plist" "$PREF_DIR/com.apple.operator.plist"
+chown mobile:mobile "$OVERLAY_DEST" 2>/dev/null || true
+chmod 644 "$OVERLAY_DEST" 2>/dev/null || true
 
 # Remember the current carrier target so the event-driven swap watcher does
 # not run during/just after a normal installation.

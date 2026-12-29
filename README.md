@@ -121,31 +121,32 @@ SHA-256: c74efd30c39a4ca1c9ea00321828c75476901ccd8a4d5aa8145efbebbed67ba1
 ```sh
 cd ctlte_ims_fix
 ./build_deb.sh
-# 输出：dist/ctlte_ims_fix_1.0.3_iphoneos-arm.deb
+# 输出：dist/ctlte_ims_fix_1.0.5_iphoneos-arm.deb
 ```
 
 设备上安装（Zebra/Filza 安装，或 SSH 执行）：
 
 ```sh
-/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.3_iphoneos-arm.deb
+/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.5_iphoneos-arm.deb
 ```
 
 deb 包含：
 - `var/stash/_.ioxH0C/DynamicLibraries/ctlte_ims.dylib` 与 `.plist`（只注入 `CommCenter`）
 - `/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle`（完整 50.0 base + 最终 carrier/override）
 - `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（overlay fallback）
-- `/usr/share/ctlte_ims_fix/ctlte_syncprefs`（通过 CFPreferences 同步 carrier/operator 缓存）
+- `/usr/share/ctlte_ims_fix/ctlte_setstatusbar`（刷新状态栏运营商名称缓存）
 - `/usr/share/ctlte_ims_fix/stock_24_bundle.tar`（原厂 24.0 bundle，供换卡自动恢复使用）
 - `/Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist`（launchd WatchPaths 事件触发，无轮询、无常驻循环）
-- 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、同步 carrier/operator 缓存、重启 CommCenter 并 respring SpringBoard（不做整机重启）。
+- 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、刷新状态栏缓存、重启 CommCenter 并 respring SpringBoard（不做整机重启）。
 
-deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.3`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
+deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.5`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
 
-### 换卡自动恢复（1.0.3）
+### 换卡自动恢复（1.0.5）
 
-- launchd job `com.ctlte.imsfix.swapwatch` 使用 `WatchPaths` 监听运营商偏好/overlay 路径，事件驱动，无常驻进程和轮询，因此对续航无持续影响。
-- 插入联通/其他非电信 SIM 时脚本只更新状态记录，不做恢复；
-- 切回电信 SIM（carrier 目标包含 46011）且检测到目标变化时，脚本自动执行与“恢复原厂 24.0 → 重装 50.0+最终配置 → 清理缓存/同步偏好 → 重启 CommCenter/SpringBoard”等价的恢复流程。恢复期间用锁文件防止重复触发。
+- launchd job `com.ctlte.imsfix.swapwatch` 使用 `WatchPaths` 监听 `Carrier Bundles/Overlay` 和 `Preferences` 目录，事件驱动，无常驻进程和轮询，因此对续航无持续影响。
+- 插入联通/移动等非电信 SIM 时脚本只更新状态记录，不做恢复；
+- 切回电信 SIM（carrier 目标包含 46011）且检测到目标变化时，脚本自动执行轻量恢复：恢复原厂 24.0 bundle → 等 15 秒 → 写回 50.0 基础 bundle + 配置 → 清理缓存/重建 overlay/偏好链接 → 刷新 `StatusBarImages` 缓存 → 重启 CommCenter/SpringBoard。**不会调用 dpkg**；恢复期间用锁文件防止重复触发。
+- 已通过实际换卡测试：联通卡切回电信卡后无需手动操作即可恢复信号。
 
 
 ## SSH 部署脚本（备用）
