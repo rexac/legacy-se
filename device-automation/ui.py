@@ -39,7 +39,7 @@ async def check_screen_content(device):
         top = image.height // 16
         content = image.crop((0, top, image.width, image.height - top)).convert("L")
         if sum(content.histogram()[18:]) < content.width * content.height * 0.001:
-            raise RuntimeError("Display appears black. Stopping the USB session.")
+            raise RuntimeError("USB returned a black frame. Stopping the screenshot session.")
 
 
 async def check_display(device):

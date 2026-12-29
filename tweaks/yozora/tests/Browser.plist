@@ -27,6 +27,7 @@
     </dict>
   </dict>
   <key>LSRequiresIPhoneOS</key><true/>
+  <key>UIFileSharingEnabled</key><true/>
   <key>UILaunchImages</key>
   <array>
     <dict>

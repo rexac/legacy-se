@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "EditingCheck.h"
+#import "CheckResult.h"
 
 NSString *SEEditingHTML(void) {
     return @"<meta name=viewport content='width=device-width'>"
@@ -32,7 +33,9 @@ static UIView *InputView(UIView *view) {
     return nil;
 }
 
-static void CheckField(UIView *view, UILabel *result, NSUInteger index, NSArray *saved) {
+static void CheckField(UIView *host, UIView *view, UILabel *result, NSUInteger index, NSArray *saved) {
+    NSString *stage = @[@"copy", @"username", @"password"][index];
+    SEReport(stage, @"running");
     SEPress *press = [SEPress new];
     press.point = CGPointMake(26, 24 + 48 * index);
     UIApplication *app = UIApplication.sharedApplication;
@@ -56,12 +59,22 @@ static void CheckField(UIView *view, UILabel *result, NSUInteger index, NSArray 
         }
         if (ready && !index) ready = [board.string isEqual:@"Harbor"];
         if (ready && index < 2) {
-            CheckField(view, result, index + 1, saved);
+            CheckField(host, view, result, index + 1, saved);
             return;
         }
         if ([board.string isEqual:@"Harbor"]) board.items = saved;
         result.text = ready ? @"Edit menus OK" :
             [NSString stringWithFormat:@"Check menu %lu", (unsigned long)index + 1];
+        if (!ready) {
+            SEReport(stage, @"failed");
+            return;
+        }
+        // The paste command runs on the engine thread. Require both input events as well.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            SEReadPage(host, @"document.getElementById('result').textContent", ^(NSString *value) {
+                SEReport(@"editing", [value isEqual:@"Both fields OK"] ? @"passed" : @"failed");
+            });
+        });
     });
 }
 
@@ -69,7 +82,8 @@ void SECheckEditing(UIView *host, UILabel *result) {
     UIView *input = InputView(host);
     if (!input) {
         result.text = @"Page input unavailable";
+        SEReport(@"input", @"failed");
         return;
     }
-    CheckField(input, result, 0, UIPasteboard.generalPasteboard.items);
+    CheckField(host, input, result, 0, UIPasteboard.generalPasteboard.items);
 }

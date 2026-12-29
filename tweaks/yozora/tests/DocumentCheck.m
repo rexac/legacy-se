@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "DocumentCheck.h"
+#import "CheckResult.h"
 #import <WebKit/WebKit.h>
 
 @interface DocumentCheck () <WKNavigationDelegate, UIWebViewDelegate>
@@ -34,6 +35,7 @@
 
 - (void)next {
     _waiting = YES;
+    SEReport([NSString stringWithFormat:@"document-%lu", (unsigned long)_step + 1], @"running");
     switch (_step) {
         case 0:
             [self load:@"<body>海岸</body>" type:@"text/html" charset:@"UTF-16LE" encoding:NSUTF16LittleEndianStringEncoding];
@@ -69,6 +71,7 @@
 - (void)fail {
     if (_failed) return;
     _failed = YES;
+    SEReport([NSString stringWithFormat:@"document-%lu", (unsigned long)_step + 1], @"failed");
     _waiting = NO;
     _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
 }
@@ -87,6 +90,7 @@
     _report.text = [_report.text stringByAppendingFormat:@"\n%@ OK", labels[_step]];
     if (++_step == expected.count) {
         _report.text = [_report.text stringByAppendingString:@"\nDocuments OK"];
+        SEReport(@"documents", @"passed");
         return;
     }
     [self next];
@@ -107,13 +111,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         NSString *script = @"typeof BigInt==='function' && location.href==='https://inline.legacy-se.invalid/page' && "
             "document.contentType+'|'+document.body.textContent";
-        if (self->_wk) {
-            [self->_wk evaluateJavaScript:script completionHandler:^(id value, NSError *error) {
-                [self verify:error ? nil : value];
-            }];
-        } else {
-            [self verify:[self->_ui stringByEvaluatingJavaScriptFromString:script]];
-        }
+        SEReadPage(host, script, ^(NSString *value) { [self verify:value]; });
     });
 }
 

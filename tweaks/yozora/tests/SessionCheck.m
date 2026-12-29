@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "SessionCheck.h"
+#import "CheckResult.h"
 #import "Loopback.h"
 #import <WebKit/WebKit.h>
 
@@ -13,6 +14,7 @@
     NSString *_key;
     NSString *_probe;
     BOOL _passed;
+    BOOL _usedSystem;
     void (^_completion)(BOOL);
     NSUInteger _step;
 }
@@ -55,6 +57,7 @@
     [_stores removeAllObjects];
     _fixture = nil;
     if (_step < 7) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
+    SEReport(@"stores", passed && !_usedSystem ? @"passed" : @"failed");
     completion(passed);
 }
 
@@ -64,6 +67,7 @@
         [self finish:_passed];
         return;
     }
+    SEReport([NSString stringWithFormat:@"store-%lu", (unsigned long)_step + 1], @"running");
     if (_step < 4) {
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         if (_step == 3) {
@@ -108,6 +112,7 @@
     for (UIView *child in view.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
     }
+    if ([engine isEqual:@"System"]) _usedSystem = YES;
     __weak SessionCheck *weakSelf = self;
     [view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
         SessionCheck *check = weakSelf;

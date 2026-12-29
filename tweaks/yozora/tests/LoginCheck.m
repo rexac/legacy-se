@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "LoginCheck.h"
+#import "CheckResult.h"
 #import <WebKit/WebKit.h>
 #import "Loopback.h"
 
@@ -52,6 +53,7 @@ static char URLObservation;
     _fixture = [SELoopback new];
     if (!_fixture) {
         _report.text = @"Loopback unavailable";
+        SEReport(@"loopback", @"failed");
         return;
     }
     _report.text = @"Opening sign-in page";
@@ -150,6 +152,12 @@ static char URLObservation;
                     policy ? @"Policy OK" : @"Policy failed"];
     _report.text = [_report.text stringByAppendingFormat:@"\n%@",
                     [_events componentsJoinedByString:@" → "]];
+    if (post && NSProcessInfo.processInfo.environment[@"SE_REPORT"]) {
+        BOOL valid = _ready && [engine isEqual:@"Yozora"];
+        SEReadPage(_host, @"typeof BigInt", ^(NSString *value) {
+            SEReport(@"post", valid && [value isEqual:@"function"] ? @"passed" : @"failed");
+        });
+    }
 }
 
 - (BOOL)receiveURL:(NSURL *)url {

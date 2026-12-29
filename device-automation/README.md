@@ -67,7 +67,17 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 `browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
 
-以下检查通过 USB 开发服务直接启动 SE Browser，由应用执行操作，Mac 截图并检查结果。每次选一项，首次失败即停止。
+以下检查通过 USB 开发服务直接启动 SE Browser，由应用执行操作。默认使用 Mac 截图识别。USB 全黑帧表示此次画面采集失败。实屏正常时可以用应用报告核对前台状态与页面结果。
+
+```sh
+python browser.py /tmp/se-window --native --report
+python browser.py /tmp/se-page --page --report
+python browser.py /tmp/se-edit --editing --report
+```
+
+`--native` 只显示 UIKit 窗口。`--page` 分别核对 WK 和 UI 的容器、脚本运算及 BigInt 结果，关闭插件后加 `--system`。这两项使用 `--report`。编辑、POST、存储、文档及前台卸载也支持 `--report`。每次选一项，首次失败即停止。
+
+报告模式检查背光和显示控制器供电。SE Browser 在窗口激活后运行检查，经 USB 文件共享回传本次运行编号、进程号、前台状态、步骤和结果。Mac 核对运行编号、进程和预期步骤，保存 plist。界面布局和物理按键响应需单独检查。
 
 - `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
 - `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。

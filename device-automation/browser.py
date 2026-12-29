@@ -6,12 +6,16 @@ import asyncio
 from io import BytesIO
 import logging
 from pathlib import Path
+import plistlib
+import re
 import sys
+from uuid import uuid4
 
 from PIL import Image
 
 from device import (
-    APPS, DvtProvider, ProcessControl, ScreenshotService, add_ssh_options, launch_app, manage_deb, private_file, usb_device,
+    APPS, DvtProvider, HouseArrestService, ProcessControl, ScreenshotService, add_ssh_options,
+    display_power, launch_app, manage_deb, private_file, usb_device,
 )
 from ui import check_display, interact
 
@@ -21,6 +25,8 @@ def check_window(data):
     with Image.open(BytesIO(data)) as image:
         if image.size != (640, 1136):
             raise RuntimeError("Expected the first-generation SE portrait screen.")
+        if image.convert("L").getextrema()[1] < 18:
+            raise RuntimeError("USB returned a black frame. Screen content could not be verified.")
         for top in (0, 1120):
             band = image.crop((0, top, 480, top + 16)).convert("L")
             if sum(band.histogram()[:32]) > band.width * band.height // 2:
@@ -109,45 +115,110 @@ async def check_result(device, path, check, stage):
         raise RuntimeError(f"Review {path}.")
 
 
-async def check_removal(device, processes, directory, transport):
+async def read_report(device, processes, directory, name, run_id, pid, expected):
     bundle = APPS["browser"]
+    path = "/Documents/SE-Result.plist"
+    stage = "launch"
+    try:
+        async with asyncio.timeout(28), await HouseArrestService.create(device, bundle, documents_only=True) as files:
+            while True:
+                if await files.exists(path):
+                    try:
+                        record = plistlib.loads(await files.get_file_contents(path))
+                    except plistlib.InvalidFileException:
+                        raise RuntimeError("Invalid SE Browser result file.") from None
+                    if not isinstance(record, dict):
+                        raise RuntimeError("Unexpected SE Browser result format.")
+                    if record.get("run") == run_id:
+                        stage = record.get("stage")
+                        status = record.get("status")
+                        if record.get("pid") != pid or not isinstance(stage, str) or not re.fullmatch(
+                            r"window|active|native|System|Yozora|runtime|before|after|loaded|input|copy|username|"
+                            r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
+                        ):
+                            raise RuntimeError("Unexpected SE Browser report.")
+                        if status not in ("running", "passed"):
+                            raise RuntimeError(f"SE Browser failed at {stage}.")
+                        if status == "passed" and stage == expected:
+                            current = await processes.process_identifier_for_bundle_identifier(bundle)
+                            if record.get("active") is not True or current != pid:
+                                raise RuntimeError("SE Browser lost foreground state or changed processes.")
+                            with private_file(directory / f"{name}.plist") as output:
+                                fields = ("run", "pid", "active", "stage", "status")
+                                plistlib.dump({key: record[key] for key in fields}, output)
+                            return
+                        if status == "passed" and not (expected == "after" and stage == "before"):
+                            raise RuntimeError(f"Expected {expected}, got {stage}.")
+                await asyncio.sleep(0.5)
+    except TimeoutError:
+        raise RuntimeError(f"Timed out waiting for {expected}, last stage {stage}.") from None
+
+
+async def check_removal(device, processes, directory, transport, report=False):
+    bundle = APPS["browser"]
+    environment = {"SE_RESTORE": "1"}
+    if report:
+        environment["SE_REPORT"] = str(uuid4())
     async with asyncio.timeout(12):
-        pid = await processes.launch(bundle, environment={"SE_RESTORE": "1"}, kill_existing=True)
+        pid = await processes.launch(bundle, environment=environment, kill_existing=True)
     for stage in ("before", "after"):
-        await asyncio.sleep(5)
-        async with asyncio.timeout(5):
-            if await processes.process_identifier_for_bundle_identifier(bundle) != pid:
-                raise RuntimeError("SE Browser exited during the uninstall check.")
-        await check_result(device, directory / f"{stage}.png", "uninstall", stage)
+        if report:
+            await read_report(device, processes, directory, stage, environment["SE_REPORT"], pid, stage)
+        else:
+            await asyncio.sleep(5)
+            async with asyncio.timeout(5):
+                if await processes.process_identifier_for_bundle_identifier(bundle) != pid:
+                    raise RuntimeError("SE Browser exited during the uninstall check.")
+            await check_result(device, directory / f"{stage}.png", "uninstall", stage)
         if stage == "before":
             await manage_deb(device, transport, "purge")
     print("WK and UI restored in the same SE Browser process.")
 
 
-async def check_in_app(device, directory, check, transport):
+async def preflight(device, report):
+    if not report:
+        await check_display(device)
+        return
+    power = await display_power(device)
+    if not all(power.values()):
+        raise RuntimeError("SE Browser reports require an active display.")
+
+
+async def check_in_app(device, directory, check, transport, report=False, system=False):
     async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         setup.reschedule(None)
         if check == "uninstall":
-            await check_removal(device, processes, directory, transport)
+            await check_removal(device, processes, directory, transport, report)
             return
-        apis = ("WK",) if check == "stores" else ("WK", "UI")
+        apis = ("UIKit",) if check == "native" else ("WK", "UI")
+        if check == "stores":
+            apis = ("WK",)
         for index, api in enumerate(apis):
             if index:
-                await check_display(device)
+                await preflight(device, report)
+            environment = {f"SE_{check.upper()}": api}
+            if report:
+                environment["SE_REPORT"] = str(uuid4())
             async with asyncio.timeout(12):
-                await processes.launch(APPS["browser"], environment={f"SE_{check.upper()}": api}, kill_existing=True)
-            await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
-            name = "stores" if check == "stores" else f"{api.lower()}-{check}"
-            await check_result(device, directory / f"{name}.png", check, api.lower())
+                pid = await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
+            name = check if check in {"native", "stores"} else f"{api.lower()}-{check}"
+            if report:
+                expected = check
+                if check == "page":
+                    expected = "System" if system else "Yozora"
+                await read_report(device, processes, directory, name, environment["SE_REPORT"], pid, expected)
+            else:
+                await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
+                await check_result(device, directory / f"{name}.png", check, api.lower())
             print(f"{api} {check} OK", flush=True)
 
 
-async def run(directory, system, safari_only=False, in_app=None, transport=None):
+async def run(directory, system, safari_only=False, in_app=None, transport=None, report=False):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
-        await check_display(device)
+        await preflight(device, report)
         if in_app:
-            await check_in_app(device, directory, in_app, transport)
+            await check_in_app(device, directory, in_app, transport, report, system)
             return
         await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
@@ -159,9 +230,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="New directory for screenshots")
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
+    parser.add_argument("--report", action="store_true", help="Collect application results over USB file sharing")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
-    for name, description in (("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
+    for name, description in (("native", "UIKit window only"), ("page", "Engine attachment and JavaScript"),
+                              ("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
                               ("stores", "Private WK store isolation"),
                               ("documents", "Document encodings, reload and back/forward history"),
                               ("uninstall", "Remove Yozora and check both active views in SE Browser")):
@@ -170,11 +243,15 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if (options.in_app == "uninstall") != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
         parser.error("Use --uninstall together with one SSH transport.")
-    if options.in_app and options.system:
+    if options.report and not options.in_app:
+        parser.error("Select an application check with --report.")
+    if options.in_app in {"native", "page"} and not options.report:
+        parser.error("Use --report for native and page checks.")
+    if options.in_app and options.in_app != "page" and options.system:
         parser.error(f"Run --{options.in_app} on its own.")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(options.directory, options.system, options.safari, options.in_app, options))
+        asyncio.run(run(options.directory, options.system, options.safari, options.in_app, options, options.report))
     except TimeoutError:
         sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:

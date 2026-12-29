@@ -7,6 +7,7 @@
 #import "Loopback.h"
 #import "EditingCheck.h"
 #import "DocumentCheck.h"
+#import "CheckResult.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
@@ -30,6 +31,9 @@
     BOOL _editingCheck;
     UILabel *_firstEngine;
     UILabel *_secondEngine;
+    UILabel *_launchLabel;
+    NSString *_firstRuntime;
+    NSString *_secondRuntime;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -91,6 +95,37 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.whiteColor;
+    if (NSProcessInfo.processInfo.environment[@"SE_REPORT"]) {
+        _launchLabel = [[UILabel alloc] initWithFrame:self.view.bounds];
+        _launchLabel.textAlignment = NSTextAlignmentCenter;
+        _launchLabel.text = @"SE Browser · UIKit";
+        [self.view addSubview:_launchLabel];
+        SEReport(@"window", @"running");
+        return;
+    }
+    [self startPage];
+}
+
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    if (!_launchLabel) return;
+    UILabel *label = _launchLabel;
+    _launchLabel = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.view.window.isKeyWindow || application.applicationState != UIApplicationStateActive) {
+            SEReport(@"window", @"failed");
+            return;
+        }
+        if ([NSProcessInfo.processInfo.environment[@"SE_NATIVE"] isEqual:@"UIKit"]) {
+            SEReport(@"native", @"passed");
+            return;
+        }
+        [label removeFromSuperview];
+        SEReport(@"active", @"running");
+        [self startPage];
+    });
+}
+
+- (void)startPage {
     NSDictionary *environment = NSProcessInfo.processInfo.environment;
     if ([environment[@"SE_RESTORE"] isEqual:@"1"]) {
         [self showRestoreCheck];
@@ -109,7 +144,8 @@
     NSString *editing = environment[@"SE_EDITING"];
     NSString *post = environment[@"SE_POST"];
     _editingCheck = [editing isEqual:@"WK"] || [editing isEqual:@"UI"];
-    _api.selectedSegmentIndex = [editing isEqual:@"UI"] || [post isEqual:@"UI"] ? 1 : 0;
+    _api.selectedSegmentIndex = [editing isEqual:@"UI"] || [post isEqual:@"UI"] ||
+        [environment[@"SE_PAGE"] isEqual:@"UI"] ? 1 : 0;
     [_api addTarget:self action:@selector(loadPage) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_api];
     _status = [[UILabel alloc] initWithFrame:CGRectMake(10, 64, self.view.bounds.size.width - 86, 32)];
@@ -329,21 +365,43 @@
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
     }
     if (_firstEngine) {
-        if ([host isKindOfClass:WKWebView.class]) _firstEngine.text = [@"First " stringByAppendingString:engine];
+        BOOL first = [host isKindOfClass:WKWebView.class];
+        if (first) _firstEngine.text = [@"First " stringByAppendingString:engine];
         else _secondEngine.text = [@"Second " stringByAppendingString:engine];
+        if (!NSProcessInfo.processInfo.environment[@"SE_REPORT"]) return;
+        SEReadPage(host, @"document.getElementById('r').textContent", ^(NSString *value) {
+            BOOL modern = [engine isEqual:@"Yozora"];
+            NSString *expected = [NSString stringWithFormat:@"%@ %@", first ? @"First" : @"Second",
+                                  modern ? @"modern" : @"legacy"];
+            if (![value isEqual:expected]) {
+                SEReport(@"runtime", @"failed");
+                return;
+            }
+            if (first) self->_firstRuntime = engine;
+            else self->_secondRuntime = engine;
+            if ([self->_firstRuntime isEqual:self->_secondRuntime])
+                SEReport(modern ? @"before" : @"after", @"passed");
+        });
         return;
     }
     NSString *loaded = [engine stringByAppendingString:@" · loaded"];
     _status.text = loaded;
     if (_editingCheck) {
         _editingCheck = NO;
+        SEReport(@"loaded", @"running");
         SECheckEditing(host, _status);
         return;
     }
     if (_api.selectedSegmentIndex >= 3 || _document == 3) return;
     void (^report)(BOOL) = ^(BOOL ok) {
-        if (host == self->_page)
-            self->_status.text = [loaded stringByAppendingString:ok ? @" · JS OK" : @" · JS failed"];
+        if (host != self->_page) return;
+        self->_status.text = [loaded stringByAppendingString:ok ? @" · JS OK" : @" · JS failed"];
+        if (NSProcessInfo.processInfo.environment[@"SE_PAGE"]) {
+            SEReadPage(host, @"document.getElementById('result').textContent", ^(NSString *value) {
+                NSString *expected = [engine isEqual:@"Yozora"] ? @"BigInt available" : @"Legacy JS";
+                SEReport(engine, ok && [value isEqual:expected] ? @"passed" : @"failed");
+            });
+        }
     };
     if ([host isKindOfClass:UIWebView.class]) {
         NSString *value = [(UIWebView *)host stringByEvaluatingJavaScriptFromString:@"window.pageToken + (6 * 7)"];
