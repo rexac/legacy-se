@@ -196,6 +196,7 @@ case "$MODE" in
         require_local "$FINAL_CARRIER"
         require_local "$FINAL_OVERRIDE"
         require_local "$FINAL_OVERLAY"
+        require_local "$ROOT_DIR/prebuilt/ctlte_setstatusbar"
 
         BACKUP_DIR="/var/root/ctlte_ims_fix_backup/$(date +%Y%m%d-%H%M%S)"
 
@@ -283,6 +284,14 @@ EOF
             else
                 echo "Helper regenerated overlay: $OVERLAY_FILE"
             fi
+        fi
+
+        # Refresh com.apple.carrier/StatusBarImages through CFPreferences so
+        # mobile cfprefsd and SpringBoard do not keep the raw network name.
+        upload "$ROOT_DIR/prebuilt/ctlte_setstatusbar" "/var/tmp/ctlte_setstatusbar_tmp"
+        run_remote "chmod 755 '/var/tmp/ctlte_setstatusbar_tmp' && '/var/tmp/ctlte_setstatusbar_tmp' 'CHN-CT' '中国电信' >/dev/null 2>&1 || true; rm -f '/var/tmp/ctlte_setstatusbar_tmp'"
+        if (( RELOAD )); then
+            run_remote "/usr/bin/killall -9 SpringBoard 2>/dev/null || true"
         fi
 
         echo "Deployment complete."

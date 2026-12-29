@@ -44,8 +44,17 @@ if [ -e "/System/Library/Carrier Bundles/iPhone/46011" ]; then
     chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
 fi
 
-# Reload CommCenter (never reboot the whole device).
+# Refresh the mobile cfprefsd cache for com.apple.carrier/StatusBarImages.
+# Directly replacing the overlay file is not enough: cfprefsd may keep the
+# previous StatusBarImages cached and SpringBoard would keep showing the raw
+# network name (CHN-CT).
+if [ -x "/usr/share/ctlte_ims_fix/ctlte_setstatusbar" ]; then
+    /usr/share/ctlte_ims_fix/ctlte_setstatusbar "CHN-CT" "中国电信" >/dev/null 2>&1 || true
+fi
+
+# Reload CommCenter and refresh SpringBoard (never reboot the whole device).
 /usr/bin/killall -9 CommCenter 2>/dev/null || true
+/usr/bin/killall -9 SpringBoard 2>/dev/null || true
 
 echo "ctlte_ims_fix installed. Wait 1-3 minutes for LTE/IMS registration."
 echo "If the device sticks on 'No Service', toggle Airplane Mode once and wait."

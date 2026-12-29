@@ -10,6 +10,7 @@ iOS 9.3.4（13G35）iPhone SE 第一代 / iPhone8,4（N69AP）、中国电信 4G
 src/
   ctlte_ims.c                         CommCenter tweak 源码
   ctlte_ims.plist                     MobileSubstrate 过滤器（只注入 CommCenter）
+  setstatusbar.c                      刷新 com.apple.carrier/StatusBarImages 缓存的小工具源码
 carrier/
   ChinaTelecom_USIM_cn_50.0_base.tar          完整 50.0 基础 bundle 归档
   ChinaTelecom_USIM_cn_carrier.plist          carrier.plist
@@ -17,6 +18,7 @@ carrier/
   device+carrier+46011+N69AP+50.0.plist       overlay
 prebuilt/
   ctlte_ims.dylib                     已验证的部署二进制
+  ctlte_setstatusbar                  状态栏名称缓存刷新工具
 packaging/
   postinst                            deb 安装后脚本
 tools/
@@ -58,9 +60,9 @@ DropRegistrationOnCSFB = False
 SHA-256：
 
 ```text
-fa56f5a65ef0bf40170912886c5bf8912ebe3349e01659943c4205ce93a98708  carrier/ChinaTelecom_USIM_cn_carrier.plist
+35c9b3f1786b735fd1b30345ad13f5c563c0952ef87fd491dff1cfd811e61c75  carrier/ChinaTelecom_USIM_cn_carrier.plist
 e6e3a55ac96e9801361b08fbfb54206d6540a21d4e1c60ff948d5e853cd52c3a  carrier/ChinaTelecom_USIM_cn_overrides_N69.plist
-e8a359ef176208238b5ac81c23cf855e82f98ffb6ac9e5b82d7f9428dff611d6  carrier/device+carrier+46011+N69AP+50.0.plist
+2de5faea3555ee2bd9c0dc64340caf355ad9376af839f6b60c4a61cde8035930  carrier/device+carrier+46011+N69AP+50.0.plist
 03a2271cd67f80942be95959e84252f3a2f7bed7a398d3a7b67b23a4d3cae5d3  carrier/ChinaTelecom_USIM_cn_50.0_base.tar
 ```
 
@@ -113,22 +115,23 @@ SHA-256: c74efd30c39a4ca1c9ea00321828c75476901ccd8a4d5aa8145efbebbed67ba1
 ```sh
 cd ctlte_ims_fix
 ./build_deb.sh
-# 输出：dist/ctlte_ims_fix_1.0.1_iphoneos-arm.deb
+# 输出：dist/ctlte_ims_fix_1.0.2_iphoneos-arm.deb
 ```
 
 设备上安装（Zebra/Filza 安装，或 SSH 执行）：
 
 ```sh
-/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.1_iphoneos-arm.deb
+/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.2_iphoneos-arm.deb
 ```
 
 deb 包含：
 - `var/stash/_.ioxH0C/DynamicLibraries/ctlte_ims.dylib` 与 `.plist`（只注入 `CommCenter`）
 - `/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle`（完整 50.0 base + 最终 carrier/override）
 - `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（overlay fallback）
-- 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、`killall -9 CommCenter`（不做整机重启）。
+- `/usr/share/ctlte_ims_fix/ctlte_setstatusbar`（通过 CFPreferences 刷新状态栏运营商名称缓存）
+- 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、刷新 `StatusBarImages` 缓存、重启 CommCenter 并 respring SpringBoard（不做整机重启）。
 
-deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.1`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
+deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.2`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
 
 ## SSH 部署脚本（备用）
 

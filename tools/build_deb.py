@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 PKG_ID = "com.ctlte.imsfix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"ctlte_ims_fix_{VERSION}_{ARCH}.deb"
@@ -107,9 +107,10 @@ def main():
     override = ROOT / "carrier" / "ChinaTelecom_USIM_cn_overrides_N69.plist"
     overlay = ROOT / "carrier" / "device+carrier+46011+N69AP+50.0.plist"
     plist = ROOT / "src" / "ctlte_ims.plist"
+    setstatusbar = ROOT / "prebuilt" / "ctlte_setstatusbar"
     postinst = ROOT / "packaging" / "postinst"
 
-    for f in (dylib, base_tar, carrier, override, overlay, plist, postinst):
+    for f in (dylib, base_tar, carrier, override, overlay, plist, setstatusbar, postinst):
         if not f.is_file():
             raise SystemExit(f"missing build input: {f}")
 
@@ -162,6 +163,8 @@ def main():
         shutil.copy2(carrier, bundle_dir / "carrier.plist")
         shutil.copy2(override, bundle_dir / "overrides_N69.plist")
         shutil.copy2(overlay, share / "device+carrier+46011+N69AP+50.0.plist")
+        shutil.copy2(setstatusbar, share / "ctlte_setstatusbar")
+        os.chmod(share / "ctlte_setstatusbar", 0o755)
         for p in bundle_dir.rglob("*"):
             if p.is_file():
                 os.chmod(p, 0o644)
