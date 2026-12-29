@@ -57,6 +57,7 @@
         "<option>First</option><option disabled>Disabled</option><option>Second</option></select><span></span></p>"
         "<p><input type='file' onchange='readSample(this)'><span></span></p>"
         "<button id='popup'>Open popup</button><script>"
+        "window.pageToken='原页';"
         "function readSample(input){"
         " var f=input.files[0]; if(!f||f.name!=='Browser.txt'||f.size!==7)return;"
         " var r=new FileReader(); r.onload=function(){if(r.result==='Browser')input.nextSibling.textContent='File OK'};"
@@ -96,10 +97,33 @@
 
 - (void)finished:(UIView *)host {
     if (host != _page) return;
-    _status.text = @"System · loaded";
+    NSString *engine = @"System";
     for (UIView *child in host.subviews) {
-        if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) _status.text = @"Yozora · loaded";
+        if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
     }
+    NSString *loaded = [engine stringByAppendingString:@" · loaded"];
+    _status.text = loaded;
+    if (_api.selectedSegmentIndex >= 3) return;
+    void (^report)(BOOL) = ^(BOOL ok) {
+        if (host == self->_page)
+            self->_status.text = [loaded stringByAppendingString:ok ? @" · JS OK" : @" · JS failed"];
+    };
+    if ([host isKindOfClass:UIWebView.class]) {
+        NSString *value = [(UIWebView *)host stringByEvaluatingJavaScriptFromString:@"window.pageToken + (6 * 7)"];
+        report([value isEqualToString:@"原页42"]);
+        return;
+    }
+    WKWebView *wk = (WKWebView *)host;
+    [wk evaluateJavaScript:@"[window.pageToken, 6 * 7, true, null]" completionHandler:^(id result, NSError *error) {
+        if (error || !NSThread.isMainThread || ![result isEqual:@[@"原页", @42, @YES, NSNull.null]]) {
+            report(NO);
+            return;
+        }
+        [wk evaluateJavaScript:@"throw new Error('fixture')" completionHandler:^(id unused, NSError *failure) {
+            report(!unused && [failure.domain isEqualToString:WKErrorDomain] &&
+                   failure.code == WKErrorJavaScriptExceptionOccurred);
+        }];
+    }];
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation { [self finished:view]; }
 - (void)webViewDidFinishLoad:(UIWebView *)view { [self finished:view]; }

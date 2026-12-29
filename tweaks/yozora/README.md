@@ -20,10 +20,11 @@
 - [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
 - [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。弹窗沿用 WebCore 创建的子页面，保留 opener 关系和脚本上下文。
+- [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问主框架的页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [CPURaster.cpp](engine/CPURaster.cpp) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存，CPU 绘制适配另计源码摘要。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存，CPU 绘制适配和页面脚本接口各自计算源码摘要。页面脚本更新时，使用上游 CMake 生成的编译参数和头文件构建对应的 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 

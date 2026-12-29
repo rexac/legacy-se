@@ -232,6 +232,27 @@ static void HookState(Class cls, SEL selector) {
     }));
 }
 
+static void HookScripts(void) {
+    SEL evaluate = @selector(evaluateJavaScript:completionHandler:);
+    Method wk = class_getInstanceMethod(WKWebView.class, evaluate);
+    IMP originalWK = method_getImplementation(wk);
+    method_setImplementation(wk, imp_implementationWithBlock(^(WKWebView *host, NSString *source,
+                                                               void (^completion)(id, NSError *)) {
+        LSEngineView *page = Engine(host);
+        if (page) [page evaluateScript:source completion:completion];
+        else ((void (*)(id, SEL, id, id))originalWK)(host, evaluate, source, completion);
+    }));
+
+    SEL string = @selector(stringByEvaluatingJavaScriptFromString:);
+    Method ui = class_getInstanceMethod(UIWebView.class, string);
+    IMP originalUI = method_getImplementation(ui);
+    method_setImplementation(ui, imp_implementationWithBlock(^NSString *(UIWebView *host, NSString *source) {
+        LSEngineView *page = Engine(host);
+        if (page) return [page evaluateString:source];
+        return ((id (*)(id, SEL, id))originalUI)(host, string, source);
+    }));
+}
+
 static void HookWKProperties(void) {
     for (NSString *name in @[@"URL", @"title"]) {
         SEL selector = NSSelectorFromString(name);
@@ -275,5 +296,6 @@ __attribute__((constructor)) static void Install(void) {
             HookState(cls, @selector(isLoading));
         }
         HookWKProperties();
+        HookScripts();
     }
 }

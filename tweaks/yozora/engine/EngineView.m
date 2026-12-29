@@ -1,11 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "EngineView.h"
 #import "PagePicker.h"
+#import "PageScript.h"
 #import "YZPageView.h"
 #import <QuartzCore/QuartzCore.h>
+#import <WebKit/WKError.h>
 #include "webgl/yozora_gl.h"
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
+
+typedef void (^ScriptReply)(id, NSError *);
+
+static void ScriptFinished(void *context, LSScriptResult status, const uint16_t *text, size_t length) {
+    @autoreleasepool {
+        ScriptReply reply = (__bridge_transfer ScriptReply)context;
+        id result = nil;
+        NSInteger error = 0;
+        switch (status) {
+            case LSResultText:
+                result = [[NSString alloc] initWithCharacters:text length:length];
+                break;
+            case LSResultJSON: {
+                NSString *string = [[NSString alloc] initWithCharacters:text length:length];
+                NSData *json = [string dataUsingEncoding:NSUTF8StringEncoding];
+                result = [NSJSONSerialization JSONObjectWithData:json options:NSJSONReadingAllowFragments error:nil];
+                if (!result) error = WKErrorJavaScriptResultTypeIsUnsupported;
+                break;
+            }
+            case LSResultNoPage: error = WKErrorWebContentProcessTerminated; break;
+            case LSResultException: error = WKErrorJavaScriptExceptionOccurred; break;
+            case LSResultUnsupported: error = WKErrorJavaScriptResultTypeIsUnsupported; break;
+            case LSResultUndefined: break;
+        }
+        reply(result, error ? [NSError errorWithDomain:@"WKErrorDomain" code:error userInfo:nil] : nil);
+    }
+}
+
+static void RunScript(yozora_core *core, NSString *script, BOOL synchronous, ScriptReply reply) {
+    NSMutableData *source = [NSMutableData dataWithLength:script.length * sizeof(unichar)];
+    if (script.length) [script getCharacters:source.mutableBytes range:NSMakeRange(0, script.length)];
+    LSRunPageScript(core, source.bytes, script.length, synchronous, ScriptFinished,
+                    (__bridge_retained void *)[reply copy]);
+}
 
 static NSURL *AppDirectory(NSSearchPathDirectory root, NSString *name) {
     NSFileManager *files = NSFileManager.defaultManager;
@@ -275,6 +311,18 @@ static BOOL StartEngine(void) {
 - (NSURL *)URL {
     const char *value = yozora_core_url(_core);
     return value && *value ? [NSURL URLWithString:[NSString stringWithUTF8String:value]] : nil;
+}
+
+- (void)evaluateScript:(NSString *)script completion:(ScriptReply)completion {
+    RunScript(_core, script, NO, ^(id result, NSError *error) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    });
+}
+
+- (NSString *)evaluateString:(NSString *)script {
+    __block NSString *value;
+    RunScript(_core, script, YES, ^(id result, NSError *error) { value = result; });
+    return value;
 }
 - (NSString *)title {
     const char *value = yozora_core_title(_core);

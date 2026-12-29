@@ -11,6 +11,8 @@
 @property(nonatomic, copy) void (^navigationFinished)(BOOL success);
 - (BOOL)loadURL:(NSURL *)URL;
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
+- (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;
+- (NSString *)evaluateString:(NSString *)script;
 - (BOOL)goBack;
 - (BOOL)goForward;
 - (BOOL)reload;

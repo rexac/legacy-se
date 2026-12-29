@@ -52,7 +52,10 @@ for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
 done
 
 raster="$kit/cpu-${RASTER_REV:?Missing CPU renderer revision}.o"
-if [[ ! -s "$kit/link.rsp" || ! -s "$raster" ]]; then
+page_script="$kit/script-${SCRIPT_REV:?Missing script bridge revision}.o"
+save_objects=0
+if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" ]]; then
+    save_objects=1
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
@@ -61,7 +64,7 @@ if [[ ! -s "$kit/link.rsp" || ! -s "$raster" ]]; then
     sudo apt-get -qq update
     sudo apt-get -qq install --no-install-recommends clang-23 llvm-23 bison flex ninja-build ruby libsqlite3-dev
 fi
-if [[ ! -s "$kit/link.rsp" ]]; then
+if [[ ! -s "$kit/link.rsp" || ! -s "$page_script" ]]; then
     python3 -m venv "$base/tools"
     "$base/tools/bin/pip" install -q cmake==3.31.6
     export PATH="$base/tools/bin:/usr/lib/llvm-23/bin:$PATH"
@@ -94,9 +97,23 @@ if [[ ! -s "$kit/link.rsp" ]]; then
         touch "$kit/deps-ready"
         echo 'stage=deps' >> "$GITHUB_OUTPUT"
     fi
-    bash scripts/build_webcore_ios.sh webcore
-    python3 -B scripts/export_link_line.py "$YOZORA_WEBCORE_IOS_BUILD/arm64" "$kit/link.rsp"
-    echo 'stage=full' >> "$GITHUB_OUTPUT"
+    # Use the same headers and C++ flags as YozoraCore. Build this object on its own
+    # so updating the page API can reuse all previously built static libraries.
+    tree="$YOZORA_WEBCORE_IOS_BUILD/arm64"
+    cp "$adapter/engine/PageScript."{cpp,h} core/core/
+    test "$(grep -c 'core/core/YozoraTranslate.cpp' core/Core.cmake)" = 1
+    sed -i '/core\/core\/YozoraTranslate.cpp/a\        "${yozora_root}/core/core/PageScript.cpp"' core/Core.cmake
+    if [[ -s "$kit/link.rsp" ]]; then
+        bash scripts/build_webcore_ios.sh graphics
+    else
+        bash scripts/build_webcore_ios.sh webcore
+        python3 -B scripts/export_link_line.py "$tree" "$kit/link.rsp"
+        echo 'stage=full' >> "$GITHUB_OUTPUT"
+    fi
+    object=$(ninja -C "$tree" -t targets all | sed -n 's|^\(.*\/PageScript.cpp.o\): .*|\1|p')
+    test -n "$object"
+    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "$object"
+    cp "$tree/$object" "$page_script"
 fi
 test -s build/core/deps/arm64/icu/lib/libicuuc.a
 grep -q 'libWebCore.a' "$kit/link.rsp"
@@ -113,7 +130,10 @@ if [[ ! -s "$raster" ]]; then
         -std=c++23 -O2 -DNDEBUG -DSK_RELEASE -fno-exceptions -fno-rtti -nostdinc++ \
         -isystem build/core/deps/arm64/runtime/include/c++/v1 -Icore/core -I"$base" -I"$skia" \
         -c "$adapter/engine/CPURaster.cpp" -o "$raster"
-    echo "stage=cpu-$RASTER_REV" >> "$GITHUB_OUTPUT"
+fi
+if [[ $save_objects == 1 ]]; then
+    test -s "$raster" && test -s "$page_script"
+    echo "stage=cpu-$RASTER_REV-script-$SCRIPT_REV" >> "$GITHUB_OUTPUT"
 fi
 dylib="$out/LegacyEngine.dylib"
 # The adapter finds one Objective-C class at runtime. Keep C++ symbols private to the engine.
@@ -121,7 +141,7 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -Wl,-exported_symbols_list,"$base/exports" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o "$raster" -framework UIKit -framework QuartzCore -framework AVFoundation \
+    "$base"/objects/*.o "$raster" "$page_script" -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 "$YOZORA_TC/strip" -x "$dylib"
