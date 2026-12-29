@@ -1,0 +1,52 @@
+#!/bin/sh
+set -e
+
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+BUNDLE_SRC="/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle"
+BUNDLE_DEST="/System/Library/Carrier Bundles/iPhone/ChinaTelecom_USIM_cn.bundle"
+OVERLAY_SRC="/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist"
+OVERLAY_DIR="/private/var/mobile/Library/Carrier Bundles/Overlay"
+OVERLAY_DEST="$OVERLAY_DIR/device+carrier+46011+N69AP+50.0.plist"
+PREF_DIR="/private/var/mobile/Library/Preferences"
+DYLIB_DIR="/var/stash/_.ioxH0C/DynamicLibraries"
+
+# Ensure the MobileSubstrate tweak and its filter have the expected permissions.
+chown 0:0 "$DYLIB_DIR/ctlte_ims.dylib" "$DYLIB_DIR/ctlte_ims.plist" 2>/dev/null || true
+chmod 755 "$DYLIB_DIR/ctlte_ims.dylib" 2>/dev/null || true
+chmod 644 "$DYLIB_DIR/ctlte_ims.plist" 2>/dev/null || true
+
+# Install the complete 50.0 base bundle + final carrier/override files over
+# the stock 9.3.4 (24.0) bundle.
+rm -rf "$BUNDLE_DEST"
+cp -a "$BUNDLE_SRC" "$BUNDLE_DEST"
+chown -R 0:0 "$BUNDLE_DEST"
+chmod -R u+rwX,go+rX "$BUNDLE_DEST"
+
+# Rebuild helper-managed overlay and preference symlinks.
+rm -rf "/private/var/mobile/Library/Carrier Bundles"
+rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
+rm -f "$PREF_DIR/com.apple.carrier.plist"
+rm -f "$PREF_DIR/com.apple.carrier.default.plist"
+rm -f "$PREF_DIR/com.apple.operator.plist"
+
+mkdir -p "$OVERLAY_DIR"
+chown -R mobile:mobile "/private/var/mobile/Library/Carrier Bundles"
+cp "$OVERLAY_SRC" "$OVERLAY_DEST"
+chown mobile:mobile "$OVERLAY_DEST"
+chmod 644 "$OVERLAY_DEST"
+
+ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.carrier.plist"
+ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.operator.plist"
+chown -h mobile:mobile "$PREF_DIR/com.apple.carrier.plist" "$PREF_DIR/com.apple.operator.plist"
+
+if [ -e "/System/Library/Carrier Bundles/iPhone/46011" ]; then
+    ln -sf "/System/Library/Carrier Bundles/iPhone/46011" "/private/var/mobile/Library/Carrier Bundle.bundle"
+    chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
+fi
+
+# Reload CommCenter (never reboot the whole device).
+/usr/bin/killall -9 CommCenter 2>/dev/null || true
+
+echo "ctlte_ims_fix installed. Wait 1-3 minutes for LTE/IMS registration."
+echo "If the device sticks on 'No Service', toggle Airplane Mode once and wait."
+exit 0
