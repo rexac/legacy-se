@@ -22,7 +22,7 @@
 - [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。弹窗沿用 WebCore 创建的子页面，保留 opener 关系和脚本上下文。
 - [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。每个 frame 在页面脚本运行前安装注册的消息接口，发送时由当前文档提供来源和主框架信息。
 - [FrameMessages.m](tweak/FrameMessages.m) 用系统 WKScriptMessage 将正文、名称、宿主视图、frame 和来源传给注册的处理器。移除处理器后撤销排队的消息。每次宿主加载页面时按注册顺序同步 WKUserScript，由 WebCore 根据文档开始、结束和主框架范围执行。
-- [NavigationPolicy.m](tweak/NavigationPolicy.m) 将请求交给 WK 或 UI 的导航委托，将响应交给 WK 的响应委托。WebCore 收到允许或取消的决定后继续处理。停止加载或切换页面时撤销旧决定。
+- [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。应用允许后由 Yozora 加载，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。

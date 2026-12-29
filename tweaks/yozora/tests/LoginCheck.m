@@ -58,7 +58,8 @@
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURLRequest *request = action.request;
-    BOOL valid = action.targetFrame.isMainFrame && [request.HTTPMethod isEqual:@"GET"] &&
+    BOOL valid = [action isKindOfClass:WKNavigationAction.class] && action.targetFrame.isMainFrame &&
+        [request.HTTPMethod isEqual:@"GET"] &&
         [request.URL isEqual:request.mainDocumentURL];
     if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
         dispatch_async(dispatch_get_main_queue(), ^{

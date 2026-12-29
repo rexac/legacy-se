@@ -472,7 +472,9 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     if (failure || event == LSFinish) _pending = NO;
     _callbackURL = url;
     if (self.navigationEvent) self.navigationEvent(event, failure);
-    _callbackURL = nil;
+    // The core publishes its UI snapshot on the next tick. A script scheduled
+    // in didFinish can complete sooner, while the old redirect URL is visible.
+    if (event != LSFinish) _callbackURL = nil;
 }
 
 - (void)receiveMessage:(id)body handler:(NSUInteger)index generation:(uint64_t)generation
@@ -493,6 +495,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 - (BOOL)acceptsGeneration:(uint64_t)generation { return _generation == generation; }
 
 - (void)prepareLoad {
+    _callbackURL = nil;
     LSNextLoad(_core, _generation + 1, self.requestPolicy ? DecidePolicy : NULL,
                self.responsePolicy ? DecidePolicy : NULL);
     if (self.handlerNames.count) {
@@ -525,9 +528,10 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 
 - (NSURL *)URL {
-    if (_callbackURL) return _callbackURL;
     const char *value = yozora_core_url(_core);
-    return value && *value ? [NSURL URLWithString:[NSString stringWithUTF8String:value]] : nil;
+    NSURL *current = value && *value ? [NSURL URLWithString:[NSString stringWithUTF8String:value]] : nil;
+    if ([_callbackURL isEqual:current]) _callbackURL = nil;
+    return _callbackURL ?: current;
 }
 
 - (void)evaluateScript:(NSString *)script completion:(ScriptReply)completion {

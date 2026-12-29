@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "EngineView.h"
+#import <WebKit/WebKit.h>
 
-void LSBindPolicy(UIView *host, LSEngineView *page);
+void LSBindPolicy(UIView *host, LSEngineView *page, NSURL *authorizedURL);
+void LSCancelAuthorization(UIView *view);
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load,
+                                 BOOL (^start)(WKWebView *, WKNavigation *));

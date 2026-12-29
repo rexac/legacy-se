@@ -19,6 +19,7 @@ static LSEngineView *Engine(UIView *host) {
 }
 
 static void Detach(UIView *host) {
+    LSCancelAuthorization(host);
     LSEngineView *page = Engine(host);
     if (!page) return;
     page.navigationEvent = nil;
@@ -101,7 +102,8 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
     return eligible;
 }
 
-static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
+static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html, BOOL authorized) {
+    LSCancelAuthorization(host);
     if (!Eligible(host, url, request, html)) {
         Detach(host);
         return nil;
@@ -129,7 +131,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         page = [[viewClass alloc] initWithFrame:host.bounds privateStore:store];
     }
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
-    LSBindPolicy(host, page);
+    LSBindPolicy(host, page, authorized ? url : nil);
     BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
                         : [page loadURL:url];
     if (!started) {
@@ -138,7 +140,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         return nil;
     }
     if (!Engine(host)) {
-        [(id)host stopLoading];
+        if (!authorized) [(id)host stopLoading];
         objc_setAssociatedObject(host, &engineKey, page, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [hosts addObject:host];
         [host addSubview:page];
@@ -175,8 +177,8 @@ static WKNavigation *NewNavigation(void) {
     return navigation;
 }
 
-static WKNavigation *StartWK(WKWebView *host, LSEngineView *page) {
-    __block WKNavigation *navigation = NewNavigation();
+static WKNavigation *StartWK(WKWebView *host, LSEngineView *page, WKNavigation *identity) {
+    __block WKNavigation *navigation = identity ?: NewNavigation();
     __block BOOL committed = NO;
     __weak WKWebView *weakHost = host;
     page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
@@ -251,25 +253,36 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     if (wk && html) {
         loadSystemHTML = (WKNavigation *(*)(WKWebView *, SEL, NSString *, NSURL *))original;
         block = ^WKNavigation *(WKWebView *host, NSString *source, NSURL *url) {
-            LSEngineView *page = Open(host, url, nil, source);
-            if (page) return StartWK(host, page);
+            LSEngineView *page = Open(host, url, nil, source, NO);
+            if (page) return StartWK(host, page, nil);
             return ((id (*)(id, SEL, id, id))original)(host, selector, source, url);
         };
     } else if (wk) {
         block = ^WKNavigation *(WKWebView *host, NSURLRequest *request) {
-            LSEngineView *page = Open(host, request.URL, request, nil);
-            if (page) return StartWK(host, page);
+            LSCancelAuthorization(host);
+            if (enabled && [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]
+                && Eligible(host, request.URL, request, nil)) {
+                NSURLRequest *snapshot = [request copy];
+                return LSAuthorizeRequest(host, snapshot, original, ^BOOL(WKWebView *view, WKNavigation *identity) {
+                    LSEngineView *page = Open(view, snapshot.URL, snapshot, nil, YES);
+                    if (!page) return NO;
+                    StartWK(view, page, identity);
+                    return YES;
+                });
+            }
+            LSEngineView *page = Open(host, request.URL, request, nil, NO);
+            if (page) return StartWK(host, page, nil);
             return ((id (*)(id, SEL, id))original)(host, selector, request);
         };
     } else if (html) {
         block = ^(UIWebView *host, NSString *source, NSURL *url) {
-            LSEngineView *page = Open(host, url, nil, source);
+            LSEngineView *page = Open(host, url, nil, source, NO);
             if (page) StartUI(host, page);
             else ((void (*)(id, SEL, id, id))original)(host, selector, source, url);
         };
     } else {
         block = ^(UIWebView *host, NSURLRequest *request) {
-            LSEngineView *page = Open(host, request.URL, request, nil);
+            LSEngineView *page = Open(host, request.URL, request, nil, NO);
             if (page) StartUI(host, page);
             else ((void (*)(id, SEL, id))original)(host, selector, request);
         };
@@ -281,7 +294,7 @@ static LSEngineView *OpenData(UIView *host, NSData *data, NSString *mime, NSStri
     if (enabled && [mime.lowercaseString isEqualToString:@"text/html"] &&
         [encoding.lowercaseString isEqualToString:@"utf-8"] && data.length <= (96u << 20)) {
         NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (html) return Open(host, url, nil, html);
+        if (html) return Open(host, url, nil, html, NO);
     }
     if (enabled) NSLog(@"LegacySE: using system document loader");
     Detach(host);
@@ -295,7 +308,7 @@ static void HookDocuments(void) {
     method_setImplementation(wk, imp_implementationWithBlock(^WKNavigation *(WKWebView *host, NSData *bytes,
                                                       NSString *type, NSString *encoding, NSURL *url) {
         LSEngineView *page = OpenData(host, bytes, type, encoding, url);
-        if (page) return StartWK(host, page);
+        if (page) return StartWK(host, page, nil);
         return ((id (*)(id, SEL, id, id, id, id))originalWK)(host, data, bytes, type, encoding, url);
     }));
 
@@ -333,12 +346,14 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
     };
     if (returnsNavigation) {
         method_setImplementation(method, imp_implementationWithBlock(^WKNavigation *(WKWebView *host) {
+            LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
-            return perform(page) ? StartWK(host, page) : nil;
+            return perform(page) ? StartWK(host, page, nil) : nil;
         }));
     } else {
         method_setImplementation(method, imp_implementationWithBlock(^(UIView *host) {
+            LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
             if (!page) ((void (*)(id, SEL))original)(host, selector);
             else if (perform(page)) StartUI((UIWebView *)host, page);

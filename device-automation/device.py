@@ -216,6 +216,8 @@ async def watch_log(device, duration):
                                   "using system request body or method", "using system request headers",
                                   "using system request policy", "WK navigation policy requested",
                                   "WK navigation allowed in browser", "WK navigation allowed",
+                                  "WK native action requested", "WK native action allowed", "WK native action declined",
+                                  "using system transformed request",
                                   "WK navigation cancelled", "WK navigation unsupported decision",
                                   "WK response policy requested", "WK response allowed", "WK response declined",
                                   "WK provisional load", "WK document committed", "WK load finished",
