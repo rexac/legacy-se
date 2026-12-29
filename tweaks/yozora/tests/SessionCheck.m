@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "SessionCheck.h"
+#import "Loopback.h"
 #import <WebKit/WebKit.h>
 
 @interface SessionCheck () <WKNavigationDelegate>
 @end
 
 @implementation SessionCheck {
+    SELoopback *_fixture;
     NSMutableArray<WKWebView *> *_stores;
     UILabel *_report;
     NSString *_key;
@@ -17,9 +19,10 @@
 
 - (void)start:(void (^)(BOOL))completion {
     _completion = [completion copy];
+    _fixture = [SELoopback new];
     NSURL *file = [NSBundle.mainBundle URLForResource:@"SessionCheck" withExtension:@"js"];
     _probe = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] : nil;
-    if (!_probe.length) {
+    if (!_fixture || !_probe.length) {
         [self finish:NO];
         return;
     }
@@ -50,37 +53,45 @@
         [view removeFromSuperview];
     }
     [_stores removeAllObjects];
-    if (_step < 6) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
+    _fixture = nil;
+    if (_step < 7) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
     completion(passed);
 }
 
 - (void)next {
     if (!_completion) return;
-    if (_step == 6) {
+    if (_step == 7) {
         [self finish:_passed];
         return;
     }
-    if (_step < 3) {
+    if (_step < 4) {
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-        if (_step) config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        if (_step == 3) {
+            // A second top-level page uses A's cookies and localStorage, with fresh sessionStorage.
+            config = _stores[1].configuration;
+        } else if (_step) {
+            config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+        }
         WKWebView *view = [[WKWebView alloc] initWithFrame:self.bounds configuration:config];
         view.navigationDelegate = self;
         [_stores addObject:view];
         [self insertSubview:view belowSubview:_report];
-        [view loadHTMLString:@"<!doctype html><title>Session</title>"
-                     baseURL:[NSURL URLWithString:@"https://session.legacy-se.invalid/"]];
+        NSURL *url = _step == 3 ? _fixture.destination : _fixture.start;
+        [view loadRequest:[NSURLRequest requestWithURL:url]];
     } else {
-        [self checkStore:_step - 3];
+        [self checkStore:_step - 4];
     }
 }
 
 - (void)checkStore:(NSUInteger)index {
     WKWebView *view = _stores[index];
-    NSString *name = @[@"Regular", @"Private A", @"Private B"][index];
-    NSString *marker = @[@"regular", @"privateA", @"privateB"][index];
+    NSString *name = @[@"Regular", @"Private A", @"Private B", @"Peer A"][index];
+    NSString *marker = @[@"regular", @"privateA", @"privateB", @"privateA"][index];
     BOOL write = _step < 3;
-    NSString *script = [NSString stringWithFormat:@"%@('%@','%@',%@)", _probe, _key, marker,
-                        write ? @"true" : @"false"];
+    NSString *mode = index == 3 ? @"'peer'" : (write ? @"true" : @"false");
+    NSString *script = [NSString stringWithFormat:
+        @"[%@('%@','%@',%@),document.title==='Cookie OK' && document.cookie.indexOf('se_%@=')===-1]",
+        _probe, _key, marker, mode, _fixture.state];
     NSString *engine = @"System";
     for (UIView *child in view.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
@@ -89,11 +100,13 @@
     [view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
         SessionCheck *check = weakSelf;
         if (!check || !check->_completion) return;
-        BOOL valid = !error && [result isKindOfClass:NSArray.class] && [result count] == 3;
-        NSString *outcome = valid ? [result componentsJoinedByString:@" / "] : @"script failed";
-        if (![result isEqual:@[@"ok", @"ok", @"ok"]] || !valid) check->_passed = NO;
+        BOOL valid = !error && [result isKindOfClass:NSArray.class] && [result count] == 2;
+        NSArray *values = valid && [result[0] isKindOfClass:NSArray.class] ? result[0] : nil;
+        NSString *outcome = values ? [values componentsJoinedByString:@" / "] : @"script failed";
+        BOOL network = valid && [result[1] isEqual:@YES] && [view.URL isEqual:check->_fixture.destination];
+        if (!network || ![values isEqual:@[@"ok", @"ok", @"ok"]]) check->_passed = NO;
         check->_report.text = [check->_report.text stringByAppendingFormat:@"\n%@ · %@ · %@\n%@", name, engine,
-                               write ? @"write" : @"read", outcome];
+                               network ? (write ? @"write" : @"read") : @"HTTP failed", outcome];
         // Keep probing other stores and remove the test entries even after a failed write.
         ++check->_step;
         [check next];
@@ -101,7 +114,7 @@
 }
 
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
-    if (_step < 3 && view == _stores.lastObject) {
+    if (_step < 4 && view == _stores.lastObject) {
         view.navigationDelegate = nil;
         [self checkStore:_step];
     }

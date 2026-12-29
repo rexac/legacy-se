@@ -1,0 +1,385 @@
+--- a/core/core/yozora_core.cpp
++++ b/core/core/yozora_core.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include "YozoraCoreInternal.h"
+ #include "YozoraRTC.h"
+ #include "YozoraScene.h"
+@@ -398,7 +399,8 @@
+
+ static bool core_thread_tick();
+
+-static yozora_core* core_create(const char* fonts, const char* roots, char* error, size_t capacity)
++static yozora_core* core_create(const char* fonts, const char* roots, char* error, size_t capacity,
++    LSStoreHandle** handle, std::shared_ptr<LSPrivateSession> session = nullptr)
+ {
+     if (!initialize_process(fonts, roots, error, capacity))
+         return nullptr;
+@@ -414,7 +416,12 @@
+         std::snprintf(error, capacity, "Не хватает памяти для истории переходов");
+         return nullptr;
+     }
+-    core->page = Page::create(yozora_page_configuration(*core));
++    if (handle) {
++        if (!*handle)
++            *handle = new LSStoreHandle { LSPrivateSession::create() };
++        session = (*handle)->session;
++    }
++    core->page = Page::create(LSPageConfiguration(*core, session));
+     yozora_geolocation_install(*core);
+     yozora_notification_install(*core);
+     auto& settings = core->page->settings();
+@@ -524,13 +531,18 @@
+
+ extern "C" yozora_core* yozora_core_create(const char* fonts, const char* roots, char* error, size_t capacity)
+ {
++    return LSCreatePrivateCore(nullptr, fonts, roots, error, capacity);
++}
++
++extern "C" yozora_core* LSCreatePrivateCore(LSStoreHandle** handle, const char* fonts, const char* roots, char* error, size_t capacity)
++{
+     if (!error || !capacity)
+         return nullptr;
+     error[0] = 0;
+     yozora_core* core = nullptr;
+     // every WebCore object lives on the core thread, the caller only waits for the first one to exist
+     YozoraCoreThread::setTick(core_thread_tick);
+-    YozoraCoreThread::call([&] { core = core_create(fonts, roots, error, capacity); });
++    YozoraCoreThread::call([&] { core = core_create(fonts, roots, error, capacity, handle); });
+     return core;
+ }
+
+@@ -557,7 +569,7 @@
+         return nullptr;
+     }
+     char error[256] { };
+-    auto* child = core_create(nullptr, nullptr, error, sizeof(error));
++    auto* child = core_create(nullptr, nullptr, error, sizeof(error), nullptr, LSPrivateSession::forPage(opener.page.get()));
+     if (!child) {
+         yozora_core_message(opener, error);
+         return nullptr;
+--- a/core/core/YozoraPageClient.cpp
++++ b/core/core/YozoraPageClient.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include <atomic>
+ #include <curl/curl.h>
+ #include <string.h>
+@@ -263,7 +264,14 @@
+
+ class YozoraStorageSessionProvider final : public StorageSessionProvider {
+ public:
+-    NetworkStorageSession* storageSession() const final { return &YozoraCookies::current(); }
++    explicit YozoraStorageSessionProvider(const std::shared_ptr<LSPrivateSession>& session)
++        : m_session(session) { }
++    NetworkStorageSession* storageSession() const final
++    {
++        return m_session ? m_session->cookies.get() : &YozoraCookies::session();
++    }
++private:
++    std::shared_ptr<LSPrivateSession> m_session;
+ };
+
+ class YozoraChromeClient final : public EmptyChromeClient {
+@@ -590,7 +598,7 @@
+     }
+     void beginDownload(const ResourceRequest& request, const String& suggestedName)
+     {
+-        bool started = YozoraDownloads::start(request, suggestedName);
++        bool started = !m_core.page->usesEphemeralSession() && YozoraDownloads::start(request, suggestedName);
+         core_download_event(m_core, started);
+         if (started)
+             yozora_core_message(m_core, "Загрузка файла началась");
+@@ -714,21 +722,24 @@
+     }
+ };
+
+-PageConfiguration yozora_page_configuration(yozora_core& core)
++PageConfiguration LSPageConfiguration(yozora_core& core, const std::shared_ptr<LSPrivateSession>& session)
+ {
+-    auto configuration = pageConfigurationWithEmptyClients(PageIdentifier::generate(), PAL::SessionID::defaultSessionID());
++    auto configuration = pageConfigurationWithEmptyClients(PageIdentifier::generate(), session ? session->id : PAL::SessionID::defaultSessionID());
+     configuration.socketProvider = adoptRef(*new YozoraSocketProvider);
+     configuration.cryptoClient = makeUniqueRef<YozoraCryptoClient>();
+     // the provider of the default configuration rejects every call, the engine of YozoraCacheStorage.cpp answers
+     // window.caches and the caches of workers
+-    configuration.cacheStorageProvider = YozoraCacheStorage::provider();
++    configuration.cacheStorageProvider = session ? Ref<CacheStorageProvider> { *session->caches } : YozoraCacheStorage::provider();
+     // the sheet that hides ad slots reaches every document of the page through the provider, the empty one of
+     // the default configuration ignores it
+     configuration.userContentProvider = UserContentController::create();
+     configuration.chromeClient = makeUniqueRef<YozoraChromeClient>(core);
+-    configuration.cookieJar = CookieJar::create(adoptRef(*new YozoraStorageSessionProvider));
++    configuration.cookieJar = CookieJar::create(adoptRef(*new YozoraStorageSessionProvider(session)));
+     configuration.storageNamespaceProvider = YozoraStorage::createProvider();
+-    configuration.databaseProvider = YozoraIDB::provider();
++    // Upstream IndexedDB has one shared private hub. Keep WebCore's empty
++    // database provider until the hub can be owned by an individual store.
++    if (!session)
++        configuration.databaseProvider = YozoraIDB::provider();
+     configuration.editorClient = makeUniqueRef<YozoraEditorClient>();
+     configuration.progressTrackerClient = makeUniqueRef<YozoraProgressClient>(core);
+     configuration.mainFrameCreationParameters = PageConfiguration::LocalMainFrameCreationParameters {
+--- a/core/core/YozoraCacheStorage.h
++++ b/core/core/YozoraCacheStorage.h
+@@ -11,6 +11,7 @@
+ // the provider a page configuration takes for window.caches and the caches of its workers: the profile's, or while
+ // the private session runs one of its own. both keep their caches in memory for the life of the app
+ Ref<WebCore::CacheStorageProvider> provider();
++Ref<WebCore::CacheStorageProvider> privateProvider();
+ // core thread only: deletes the caches of every site
+ void clear();
+ // core thread only: deletes the caches of the private session
+--- a/core/core/YozoraCacheStorage.cpp
++++ b/core/core/YozoraCacheStorage.cpp
+@@ -294,6 +294,11 @@
+
+ }
+
++Ref<CacheStorageProvider> privateProvider()
++{
++    return Provider::create(Engine::create());
++}
++
+ Ref<CacheStorageProvider> provider()
+ {
+     // a page made while the private session runs keeps its caches apart from the profile's, clearPrivate empties them
+--- a/core/core/YozoraStorage.cpp
++++ b/core/core/YozoraStorage.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include "YozoraStorage.h"
+ #include "YozoraPrivateSession.h"
+ #include "Page.h"
+@@ -322,9 +323,11 @@
+ private:
+     Ref<StorageNamespace> createLocalStorageNamespace(unsigned, PAL::SessionID sessionID) final
+     {
+-        // a page made while the private session runs keeps its local storage in the namespace that has no file
+-        if (YozoraPrivateSession::active())
+-            return Ref<StorageNamespace> { persistence().privateLocal(sessionID) };
++        if (auto session = LSPrivateSession::forID(sessionID)) {
++            if (!session->local)
++                session->local = adoptRef(*new Namespace(StorageType::Local, sessionID, false));
++            return Ref<StorageNamespace> { *session->local };
++        }
+         return Ref<StorageNamespace> { persistence().local(sessionID) };
+     }
+     Ref<StorageNamespace> createTransientLocalStorageNamespace(SecurityOrigin&, unsigned, PAL::SessionID sessionID) final
+--- a/core/core/YozoraCookies.h
++++ b/core/core/YozoraCookies.h
+@@ -18,10 +18,12 @@
+ WebCore::NetworkStorageSession& current();
+ // the Cookie header value for a request, empty when the page forbids cookies or none match
+ String requestHeader(const WebCore::ResourceRequest&);
++String requestHeader(const WebCore::ResourceRequest&, WebCore::NetworkStorageSession&);
+ // the Cookie header the store of the moment would send to url as its own first party: HttpOnly and Secure cookies included, empty when none match
+ String headerForURL(const URL&);
+ // keeps the Set-Cookie lines of a response, a redirect hop included
+ void receive(const WebCore::ResourceRequest&, const WebCore::CurlResponse&);
++void receive(const WebCore::ResourceRequest&, const WebCore::CurlResponse&, WebCore::NetworkStorageSession&);
+ // the database file, read when the store is first used
+ void setStorePath(const std::string&);
+ // forgets every cookie of the profile
+--- a/core/core/YozoraCookies.cpp
++++ b/core/core/YozoraCookies.cpp
+@@ -72,9 +72,14 @@
+
+ String requestHeader(const ResourceRequest& request)
+ {
++    return requestHeader(request, current());
++}
++
++String requestHeader(const ResourceRequest& request, NetworkStorageSession& store)
++{
+     if (!request.allowCookies())
+         return { };
+-    auto [value, secure] = current().cookieRequestHeaderFieldValue(request.firstPartyForCookies(), SameSiteInfo::create(request), request.url(), std::nullopt, std::nullopt,
++    auto [value, secure] = store.cookieRequestHeaderFieldValue(request.firstPartyForCookies(), SameSiteInfo::create(request), request.url(), std::nullopt, std::nullopt,
+         CookieJar::shouldIncludeSecureCookies(request.url()), ApplyTrackingPrevention::No, ShouldRelaxThirdPartyCookieBlocking::No, IsKnownCrossSiteTracker::No);
+     return value;
+ }
+@@ -90,12 +95,17 @@
+
+ void receive(const ResourceRequest& request, const CurlResponse& response)
+ {
++    receive(request, response, current());
++}
++
++void receive(const ResourceRequest& request, const CurlResponse& response, NetworkStorageSession& store)
++{
+     if (!request.allowCookies())
+         return;
+     constexpr auto prefix = "set-cookie:"_s;
+     for (auto& line : response.headers) {
+         if (line.length() > prefix.length() && line.startsWithIgnoringASCIICase(prefix))
+-            current().setCookiesFromHTTPResponse(request.firstPartyForCookies(), request.url(), line.substring(prefix.length()).trim(isASCIIWhitespace<char16_t>));
++            store.setCookiesFromHTTPResponse(request.firstPartyForCookies(), request.url(), line.substring(prefix.length()).trim(isASCIIWhitespace<char16_t>));
+     }
+ }
+
+--- a/core/core/YozoraLoaderStrategy.cpp
++++ b/core/core/YozoraLoaderStrategy.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include <atomic>
+ #include "YozoraLoaderStrategy.h"
+ #include "BlobRegistry.h"
+@@ -337,6 +338,7 @@
+
+     YozoraNetworkJob(ResourceLoader& loader, bool capture_metrics, YozoraJobScheduler& scheduler)
+         : m_loader(loader)
++        , m_session(LSPrivateSession::forPage(loader.frame()->page()))
+         , m_scheduler(scheduler)
+         , m_deferred(loader.defersLoading())
+         , m_capture_metrics(capture_metrics)
+@@ -344,7 +346,7 @@
+     // sets the cache mode of the request, true when a stored copy may be used for it
+     bool cache_eligible()
+     {
+-        if (has_site_headers(m_loader->url()) || !YozoraHttpCache::enabled() || !YozoraHttpCache::allowsRequest(m_loader->request()))
++        if (m_session || has_site_headers(m_loader->url()) || !YozoraHttpCache::enabled() || !YozoraHttpCache::allowsRequest(m_loader->request()))
+             return false;
+         RefPtr page = m_loader->frame() ? m_loader->frame()->page() : nullptr;
+         if (desktop_page(page.get()))
+@@ -399,14 +401,14 @@
+     void start_network()
+     {
+         ResourceRequest request = m_loader->request();
+-        m_custom_headers = has_site_headers(request.url());
++        m_custom_headers = !m_session && has_site_headers(request.url());
+         if (m_custom_headers)
+             m_stale.reset();
+         // a copy that is stale is asked about before it is used again, the server answers 304 and sends no body
+         if (m_stale && !YozoraHttpCache::addValidators(request, *m_stale))
+             m_stale.reset();
+         // the loader hands requests over without a Cookie header: the store owns the cookies of every hop, redirects included
+-        if (auto cookies = YozoraCookies::requestHeader(request); !cookies.isEmpty())
++        if (auto cookies = YozoraCookies::requestHeader(request, cookieStore()); !cookies.isEmpty())
+             request.setHTTPHeaderField(HTTPHeaderName::Cookie, cookies);
+         else
+             request.removeHTTPHeaderField(HTTPHeaderName::Cookie);
+@@ -431,7 +433,7 @@
+     }
+     void log_cache(const char* what, const URL& url)
+     {
+-        if (std::getenv("YOZORA_LOG_REQUESTS")) {
++        if (!m_session && std::getenv("YOZORA_LOG_REQUESTS")) {
+             auto text = url.string().left(90).utf8();
+             std::fprintf(stderr, "net: cache %s  %s\n", what, text.data());
+         }
+@@ -469,7 +471,7 @@
+     {
+         Ref protectedThis { *this };
+         RefPtr loader = m_loader;
+-        if (std::getenv("YOZORA_LOG_REQUESTS") && !error.isCancellation()) {
++        if (!m_session && std::getenv("YOZORA_LOG_REQUESTS") && !error.isCancellation()) {
+             auto url = error.failingURL().string().utf8();
+             auto description = error.localizedDescription().utf8();
+             std::fprintf(stderr, "net: failed   %s (%d) %s\n", url.data(), error.errorCode(), description.data());
+@@ -494,8 +496,8 @@
+         RefPtr loader = m_loader;
+         if (!loader || m_request.get() != &request)
+             return;
+-        YozoraCookies::receive(loader->request(), response);
+-        if (response.statusCode == 401 && !m_auth_declined && ask_for_credentials(request, response))
++        YozoraCookies::receive(loader->request(), response, cookieStore());
++        if (!m_session && response.statusCode == 401 && !m_auth_declined && ask_for_credentials(request, response))
+             return;
+         handle_response(request, WTF::move(response));
+     }
+@@ -639,7 +641,7 @@
+         m_stale.reset();
+         m_store.reset();
+         RefPtr storingPage = loader->frame() ? loader->frame()->page() : nullptr;
+-        if (!m_custom_headers && YozoraHttpCache::enabled() && !desktop_page(storingPage.get()) && YozoraHttpCache::allowsRequest(loader->request()) && parsed.expectedContentLength() <= YOZORA_HTTPCACHE_BODY_CAP) {
++        if (!m_session && !m_custom_headers && YozoraHttpCache::enabled() && !desktop_page(storingPage.get()) && YozoraHttpCache::allowsRequest(loader->request()) && parsed.expectedContentLength() <= YOZORA_HTTPCACHE_BODY_CAP) {
+             StoreState state;
+             if (YozoraHttpCache::storableHeaders(parsed, state.headers))
+                 m_store = WTF::move(state);
+@@ -675,7 +677,7 @@
+     {
+         Ref protectedThis { *this };
+         RefPtr loader = m_loader;
+-        if (loader && std::getenv("YOZORA_LOG_REQUESTS")) {
++        if (loader && !m_session && std::getenv("YOZORA_LOG_REQUESTS")) {
+             auto time = [&](WTF::MonotonicTime value) { return value ? (value - m_started).milliseconds() : -1.0; };
+             auto text = loader->url().string().left(90).utf8();
+             std::fprintf(stderr, "net: %6.0f ms total, dns %.0f, connect %.0f, tls %.0f, first byte %.0f, %zu bytes  %s\n",
+@@ -701,7 +703,12 @@
+         if (m_request.get() == &request)
+             fail(error);
+     }
++    NetworkStorageSession& cookieStore() const
++    {
++        return m_session ? *m_session->cookies : YozoraCookies::session();
++    }
+     RefPtr<ResourceLoader> m_loader;
++    std::shared_ptr<LSPrivateSession> m_session;
+     YozoraJobScheduler& m_scheduler;
+     RefPtr<CurlRequest> m_request;
+     Function<void()> m_responseCompletion;
+@@ -762,6 +769,10 @@
+                 }
+                 if (m_jobs.size() >= maxQueuedRequests) {
+                     retained->didFail(load_error(retained->url(), 6, "Too many resource requests"_s));
++                    return;
++                }
++                if (!retained->frame() || !retained->frame()->page()) {
++                    retained->didFail(cannotShowURLError(retained->request()));
+                     return;
+                 }
+                 Ref job = YozoraNetworkJob::create(*retained, m_captureMetrics, *this);
+--- a/core/core/YozoraWebSocketChannel.cpp
++++ b/core/core/YozoraWebSocketChannel.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include "YozoraWebSocketChannel.h"
+ #include "YozoraAdblock.h"
+
+@@ -758,7 +759,7 @@
+     void applyServerCookies(std::span<const uint8_t> header)
+     {
+         RefPtr document = m_document.get();
+-        if (!document || !m_cookiesAllowed)
++        if (!document || !document->page() || !m_cookiesAllowed)
+             return;
+         StringView text { header };
+         for (auto line : text.splitAllowingEmptyEntries('\n')) {
+@@ -767,7 +768,9 @@
+             if (trimmed.length() <= name.length() || !trimmed.startsWithIgnoringASCIICase(name))
+                 continue;
+             auto value = trimmed.substring(name.length()).trim(isASCIIWhitespace<UChar>).toString();
+-            YozoraCookies::current().setCookiesFromHTTPResponse(document->firstPartyForCookies(), m_handshake->httpURLForAuthenticationAndCookies(), value);
++            auto session = LSPrivateSession::forPage(document->page());
++            auto& store = session ? *session->cookies : YozoraCookies::session();
++            store.setCookiesFromHTTPResponse(document->firstPartyForCookies(), m_handshake->httpURLForAuthenticationAndCookies(), value);
+         }
+     }
+
+--- a/core/core/YozoraMedia.cpp
++++ b/core/core/YozoraMedia.cpp
+@@ -1,4 +1,5 @@
+ #include "config.h"
++#include "PrivateSession.h"
+ #include "YozoraCoreInternal.h"
+ #include "YozoraCoreThread.h"
+ #include "YozoraCookies.h"
+@@ -509,7 +510,11 @@
+             return;
+         ResourceRequest cookieRequest { URL { url } };
+         cookieRequest.setFirstPartyForCookies(document->firstPartyForCookies());
+-        auto cookie = YozoraCookies::requestHeader(cookieRequest).utf8();
++        if (!document->page())
++            return;
++        auto session = LSPrivateSession::forPage(document->page());
++        auto& store = session ? *session->cookies : YozoraCookies::session();
++        auto cookie = YozoraCookies::requestHeader(cookieRequest, store).utf8();
+         // a cookie header cut in two would be a different cookie, so one that does not fit is not sent
+         if (cookie.length() > 0 && cookie.length() < sizeof(request.cookie))
+             std::snprintf(request.cookie, sizeof(request.cookie), "%s", cookie.data());

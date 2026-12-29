@@ -3,6 +3,7 @@
 #import "HostNavigation.h"
 
 @interface LSEngineView : UIView
+- (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store;
 @property(nonatomic, readonly) NSURL *URL;
 @property(nonatomic, readonly) NSString *title;
 @property(nonatomic, readonly) BOOL canGoBack;

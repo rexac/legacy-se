@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Run inside each WK page. Report only the outcome for the per-run marker.
 (function (key, marker, write) {
-    function probe(read, save, clear) {
+    function probe(read, save, clear, pageOnly) {
         var stage = 'read';
         try {
             var before = read();
+            if (write === 'peer') {
+                if (pageOnly) return before === null ? 'ok' : 'shared';
+                return before === marker ? 'ok' : 'missing';
+            }
             if (write) {
                 if (before !== null) return 'shared';
                 stage = 'write';
@@ -26,7 +30,7 @@
     function storage(name) {
         return probe(function () { return window[name].getItem(key); },
                      function () { window[name].setItem(key, marker); },
-                     function () { window[name].removeItem(key); });
+                     function () { window[name].removeItem(key); }, name === 'sessionStorage');
     }
 
     function cookie() {

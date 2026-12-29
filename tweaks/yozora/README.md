@@ -27,7 +27,9 @@
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 - [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。CPU 绘制、页面脚本、frame 初始化、HTML 加载和 Cookie 数据库共用一组缓存。更新任一项时，使用上游 CMake 生成的编译参数和头文件构建五个 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+- [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。私密 IndexedDB 暂用 WebCore 空实现，下载交接仅支持普通页面。
+
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。嵌入代码变化时，根据 [engine.sh](scripts/engine.sh) 的 sources 列表和 Cookie 数据库目标重编对应对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 
@@ -38,7 +40,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 - WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项在 Yozora 中以 `about:blank` 加载，iOS 9.3.4 系统 UIWebView 显示 `applewebdata://`。最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
 - WK 的 Bridge 使用原生消息处理器，分别核对主页面和沙盒 iframe 的来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器并重新加载。
 - WK、UI 的 Login 页在设备回环地址发出 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
-- Private → Stores 在相同来源下同时保留一个普通页面和两个独立临时页面。每个页面先检查空值，再写入各自的 Cookie、localStorage 与 sessionStorage，最后逐一回读并清理。结果列出每页使用的引擎。上游私密开关作用于整个进程，适配器将临时页面交给各自的 WKWebsiteDataStore。
+- Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage 和 sessionStorage。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie 和 localStorage，sessionStorage 初始为空。最后逐一回读并清理。
 - HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。跨应用登录和 Safari 服务接管仍在开发中。
 
 ## 同步上游

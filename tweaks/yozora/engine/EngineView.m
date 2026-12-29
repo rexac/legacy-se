@@ -2,7 +2,9 @@
 #import "EngineView.h"
 #import "PagePicker.h"
 #import "PageScript.h"
+#import "PrivateSession.h"
 #import "YZPageView.h"
+#import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WKError.h>
 #include "webgl/yozora_gl.h"
@@ -121,8 +123,18 @@ static BOOL StartEngine(void) {
     return ready;
 }
 
+@interface LSStoreOwner : NSObject {
+@public
+    LSStoreHandle *handle;
+}
+@end
+
+@implementation LSStoreOwner
+- (void)dealloc { LSReleaseStore(handle); }
+@end
+
 @interface LSEngineView () <YZPageViewDelegate>
-- (instancetype)initWithFrame:(CGRect)frame popupCore:(yozora_core *)popupCore;
+- (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
            pageError:(yozora_page_error)error;
@@ -197,10 +209,14 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
-    return [self initWithFrame:frame popupCore:NULL];
+    return [self initWithFrame:frame privateStore:nil];
 }
 
-- (instancetype)initWithFrame:(CGRect)frame popupCore:(yozora_core *)popupCore {
+- (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store {
+    return [self initWithFrame:frame privateStore:store popupCore:NULL];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store popupCore:(yozora_core *)popupCore {
     self = [super initWithFrame:frame];
     if (!self) {
         if (popupCore) yozora_core_destroy_async(popupCore);
@@ -210,9 +226,19 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     if (!_core) {
         if (!StartEngine()) return nil;
         char error[256];
-        _core = yozora_core_create([Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation,
-                                   [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation,
-                                   error, sizeof(error));
+        const char *fonts = [Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation;
+        const char *roots = [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation;
+        if (store) {
+            static char ownerKey;
+            LSStoreOwner *owner = objc_getAssociatedObject(store, &ownerKey);
+            if (!owner) {
+                owner = [LSStoreOwner new];
+                objc_setAssociatedObject(store, &ownerKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            _core = LSCreatePrivateCore(&owner->handle, fonts, roots, error, sizeof(error));
+        } else {
+            _core = yozora_core_create(fonts, roots, error, sizeof(error));
+        }
         if (!_core) {
             NSLog(@"LegacySE: core creation failed");
             return nil;
@@ -309,7 +335,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
             yozora_core_destroy_async(child);
             return;
         }
-        _popup = [[LSEngineView alloc] initWithFrame:self.bounds popupCore:child];
+        _popup = [[LSEngineView alloc] initWithFrame:self.bounds privateStore:nil popupCore:child];
         if (!_popup) return;
         [_page endEditing:YES];
         UINavigationItem *item = [UINavigationItem new];

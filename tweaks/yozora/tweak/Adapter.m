@@ -70,12 +70,6 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
         if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)] ||
             [delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)])
             return NO;
-        if (!config.websiteDataStore.persistent) {
-            // Yozora's private mode applies to the entire process. Keep concurrent
-            // WK stores isolated even when a persistent page is still loading.
-            NSLog(@"LegacySE: using system private data store");
-            return NO;
-        }
         if (!LSCanBridge(config.userContentController)) {
             NSLog(@"LegacySE: using system frame message handlers");
             return NO;
@@ -107,7 +101,13 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
                 return nil;
             }
         }
-        page = [[viewClass alloc] initWithFrame:host.bounds];
+        WKWebsiteDataStore *store = nil;
+        if ([host isKindOfClass:WKWebView.class]) {
+            store = ((WKWebView *)host).configuration.websiteDataStore;
+            if (!store) return nil;
+            if (store.persistent) store = nil;
+        }
+        page = [[viewClass alloc] initWithFrame:host.bounds privateStore:store];
     }
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
     BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]

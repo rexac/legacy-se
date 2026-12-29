@@ -22,7 +22,8 @@ raster.write_text(cpu)
 # HTML supplied by an app can have no base URL. Only accept the exact blank
 # document here. Network loads continue to use the upstream HTTP(S) checks.
 loader = core / "yozora_core.cpp"
-subprocess.run(["git", "apply", "--no-index", engine / "HostNavigation.patch"], check=True)
+for patch in ("HostNavigation.patch", "PrivateSession.patch"):
+    subprocess.run(["git", "apply", "--no-index", engine / patch], check=True)
 source = loader.read_text()
 address = "URL url({ }, String::fromUTF8(address.c_str()));\n    if (!url.isValid() || !url.protocolIsInHTTPFamily()"
 prefix = "|| !has_http_prefix(base_url))"
@@ -40,7 +41,8 @@ target = project.read_text()
 anchor = '"${yozora_root}/core/core/YozoraTranslate.cpp"'
 if target.count(anchor) != 1:
     raise SystemExit("Review the YozoraCore source list before updating the engine.")
-for name in ("PageScript.cpp", "PageScript.h", "HostNavigation.inc", "HostNavigation.h"):
+for name in ("PageScript.cpp", "PageScript.h", "HostNavigation.inc", "HostNavigation.h",
+             "PrivateSession.cpp", "PrivateSession.h"):
     shutil.copyfile(engine / name, core / name)
 client = core / "YozoraPageClient.cpp"
 source = client.read_text()
@@ -51,4 +53,5 @@ source = source.replace('#include "YozoraCoreInternal.h"', '#include "YozoraCore
 client.write_text(source.replace(install, """        if (auto* global = m_frame.script().globalObject(world))
             LSInstallHandlers(&m_core, ::toRef(static_cast<JSC::JSGlobalObject*>(global)));
 """ + install))
-project.write_text(target.replace(anchor, anchor + '\n        "${yozora_root}/core/core/PageScript.cpp"'))
+sources = [anchor, '"${yozora_root}/core/core/PageScript.cpp"', '"${yozora_root}/core/core/PrivateSession.cpp"']
+project.write_text(target.replace(anchor, "\n        ".join(sources)))

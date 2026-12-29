@@ -24,7 +24,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cache
         with:
-          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*') }}
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/PrivateSession.*') }}
           restore-keys: |
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-
@@ -45,7 +45,7 @@ jobs:
         id: engine
         env:
           YOZORA_VERSION: ${{ inputs.version }}
-          EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*') }}
+          EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/PrivateSession.*') }}
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.engine.outputs.stage != '' }}

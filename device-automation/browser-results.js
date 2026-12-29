@@ -48,9 +48,10 @@ function run(args) {
     }
     inspect("bridge", ["frame origins ok", script]);
     inspect("after-bridge", [engine, "js ok", "about blank", script]);
-    inspect("private", ["system", "loaded", "js ok", "legacy js", "stores"]);
+    inspect("private", [engine, "loaded", "js ok", script, "stores"]);
     inspect("https", [engine, "loaded", "documentation"]);
-    const stores = inspect("stores", ["stores isolated", "regular " + engine, "private a", "private b"]);
+    const stores = inspect("stores", ["stores isolated", "regular " + engine,
+        "private a " + engine, "private b " + engine, "peer a " + engine]);
     if (stores.includes("quota")) console.log("stores reported a storage quota restriction");
     if (failed.length) throw Error("Review screenshots: " + failed.join("; "));
     return "All expected page labels found.";

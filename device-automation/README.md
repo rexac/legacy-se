@@ -53,7 +53,7 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
 
-Private 页使用系统临时容器。stores.png 展示一个普通页面和两个临时页面的写入及回读结果，每行依次为 Cookie、localStorage、sessionStorage。`shared` 表示写入前已有同名值，`quota` 表示存储配额受限，`absent` 表示回读时缺少测试值。
+Private 页创建临时容器。stores.png 展示普通页、两个私密容器及复用第一个私密容器的 Peer A。各行依次为 Cookie、localStorage、sessionStorage。Peer A 应读到 Private A 的前两项，第三项应为空。`shared` 表示出现意外共享，`quota` 表示存储配额受限，`absent` 表示回读时缺少测试值。HTTP failed 表示回环重定向或 HttpOnly 检查失败。
 
 `JS OK` 表示宿主能读到网页脚本创建的变量。WK 还检查数组、数字、布尔值、空值、主线程回调和脚本异常，UI 检查同步返回的字符串。
 

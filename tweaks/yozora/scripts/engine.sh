@@ -52,13 +52,17 @@ for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
 done
 
 objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
-raster="$objects/YozoraRaster.cpp.o"
-page_script="$objects/PageScript.cpp.o"
-loader="$objects/yozora_core.cpp.o"
-client="$objects/YozoraPageClient.cpp.o"
-cookies="$objects/cookies.o"
-if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$loader" ||
-      ! -s "$client" || ! -s "$cookies" ]]; then
+sources=(YozoraRaster PageScript yozora_core YozoraPageClient PrivateSession
+         YozoraCookies YozoraStorage YozoraCacheStorage YozoraLoaderStrategy YozoraWebSocketChannel YozoraMedia)
+embedded=("$objects/cookies.o")
+for source in "${sources[@]}"; do
+    embedded+=("$objects/$source.cpp.o")
+done
+ready=true
+for file in "$kit/link.rsp" "${embedded[@]}"; do
+    if [[ ! -s "$file" ]]; then ready=false; fi
+done
+if [[ "$ready" == false ]]; then
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
@@ -110,21 +114,26 @@ if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$lo
     fi
     # Rebuild only the embedded sources and their generated dependencies.
     ninja -C "$tree" -t targets all > "$base/targets"
-    mapfile -t targets < <(sed -nE 's@^(.*YozoraCore\.dir/.*/(YozoraRaster|PageScript|yozora_core|YozoraPageClient)\.cpp\.o): .*@\1@p' "$base/targets")
-    test "${#targets[@]}" = 4
+    targets=()
+    for source in "${sources[@]}"; do
+        match="$(sed -nE "s@^(.*YozoraCore\.dir/.*/$source\.cpp\.o): .*@\1@p" "$base/targets")"
+        if [[ -z "$match" || "$match" == *$'\n'* ]]; then
+            echo "Expected one YozoraCore object for $source" >&2
+            exit 1
+        fi
+        targets+=("$match")
+    done
     cookie_target="$(ninja -C "$tree" -t compdb | python3 -B "$adapter/scripts/cookies.py")"
     ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "$cookie_target"
     mkdir -p "$objects"
-    cp "$tree/$cookie_target" "$cookies"
+    cp "$tree/$cookie_target" "$objects/cookies.o"
     for target in "${targets[@]}"; do
         cp "$tree/$target" "$objects/"
     done
-    test -s "$raster"
-    test -s "$page_script"
-    test -s "$loader"
-    test -s "$client"
-    test -s "$cookies"
-    llvm-nm-23 -u "$raster" > "$base/raster-imports"
+    for file in "${embedded[@]}"; do
+        test -s "$file"
+    done
+    llvm-nm-23 -u "$objects/YozoraRaster.cpp.o" > "$base/raster-imports"
     if grep -q yozora_metal_tile "$base/raster-imports"; then
         echo "Unexpected Metal dependency in the iOS 9/10 renderer" >&2
         exit 1
@@ -140,7 +149,7 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -Wl,-exported_symbols_list,"$base/exports" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o "$raster" "$page_script" "$loader" "$client" "$cookies" \
+    "$base"/objects/*.o "${embedded[@]}" \
     -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
