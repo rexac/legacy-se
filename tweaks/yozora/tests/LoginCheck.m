@@ -58,7 +58,8 @@
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURLRequest *request = action.request;
-    BOOL valid = action.targetFrame.isMainFrame && [request.HTTPMethod isEqual:@"GET"];
+    BOOL valid = action.targetFrame.isMainFrame && [request.HTTPMethod isEqual:@"GET"] &&
+        [request.URL isEqual:request.mainDocumentURL];
     if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             _actionCancelled = valid;
@@ -70,7 +71,12 @@
         });
         return;
     }
-    if (view == _host && [request.URL isEqual:_fixture.start]) _allowedRequest = valid;
+    if (view == _host && [request.URL isEqual:_fixture.start]) {
+        _allowedRequest = valid;
+        // Both target systems support allowing the URL in this browser.
+        decide((WKNavigationActionPolicy)(WKNavigationActionPolicyAllow + 2));
+        return;
+    }
     decide(WKNavigationActionPolicyAllow);
 }
 

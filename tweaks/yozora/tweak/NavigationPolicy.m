@@ -2,6 +2,10 @@
 #import "FrameMessages.h"
 #import "NavigationPolicy.h"
 
+// WKNavigationDelegatePrivate.h in WebKit 601 and 602. The intervening value
+// means download. The host can ask WebKit to load a URL without opening an app.
+static const NSInteger AllowWithoutTryingAppLink = WKNavigationActionPolicyAllow + 2;
+
 // Public Objective-C delegate properties backed by the WebCore policy event.
 @interface LSAction : NSObject
 @property(nonatomic, copy) NSURLRequest *request;
@@ -39,7 +43,16 @@ static void BindWK(WKWebView *view, LSEngineView *page) {
             action.targetFrame = LSFrameInfo(host, request, origin, main);
             NSLog(@"LegacySE: WK navigation policy requested");
             [delegate webView:host decidePolicyForNavigationAction:(id)action decisionHandler:^(WKNavigationActionPolicy policy) {
-                reply(policy == WKNavigationActionPolicyAllow);
+                if (policy == AllowWithoutTryingAppLink) {
+                    NSLog(@"LegacySE: WK navigation allowed in browser");
+                    NSString *scheme = request.URL.scheme.lowercaseString;
+                    reply([scheme isEqual:@"http"] || [scheme isEqual:@"https"] || [scheme isEqual:@"about"]);
+                } else {
+                    if (policy == WKNavigationActionPolicyAllow) NSLog(@"LegacySE: WK navigation allowed");
+                    else if (policy == WKNavigationActionPolicyCancel) NSLog(@"LegacySE: WK navigation cancelled");
+                    else NSLog(@"LegacySE: WK navigation unsupported decision");
+                    reply(policy == WKNavigationActionPolicyAllow);
+                }
             }];
         };
     }
@@ -57,6 +70,8 @@ static void BindWK(WKWebView *view, LSEngineView *page) {
             info.canShowMIMEType = supported;
             NSLog(@"LegacySE: WK response policy requested");
             [delegate webView:host decidePolicyForNavigationResponse:(id)info decisionHandler:^(WKNavigationResponsePolicy policy) {
+                if (policy == WKNavigationResponsePolicyAllow) NSLog(@"LegacySE: WK response allowed");
+                else NSLog(@"LegacySE: WK response declined");
                 reply(policy == WKNavigationResponsePolicyAllow);
             }];
         };

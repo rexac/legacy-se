@@ -182,6 +182,11 @@ static WKNavigation *StartWK(WKWebView *host, LSEngineView *page) {
     page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
         WKWebView *view = weakHost;
         id<WKNavigationDelegate> delegate = view.navigationDelegate;
+        if (event == LSHostStart || event == LSPageStart) NSLog(@"LegacySE: WK provisional load");
+        if (event == LSCommit) NSLog(@"LegacySE: WK document committed");
+        if (event == LSFinish) NSLog(@"LegacySE: WK load finished");
+        if (event == LSCancel) NSLog(@"LegacySE: WK load cancelled");
+        if (event == LSFailure) NSLog(@"LegacySE: WK load failed");
         if (event == LSPageStart) navigation = NewNavigation();
         if (!navigation) return;
         if (event == LSHostStart || event == LSPageStart) {

@@ -210,6 +210,7 @@ static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info)
         NSURL *origin = PolicyURL(info->origin);
         dispatch_async(dispatch_get_main_queue(), ^{
             LSEngineView *view = target.view;
+            if (request) request.mainDocumentURL = main ? url : view.URL;
             LSPolicyReply reply = ^(BOOL allow) { LSResolvePolicy(token, allow); };
             if (![view acceptsGeneration:generation]) reply(NO);
             else if (request && view.requestPolicy) view.requestPolicy(request, type, main, source, origin, sourceMain, reply);
