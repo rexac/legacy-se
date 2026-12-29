@@ -18,7 +18,21 @@ function readScreen(path) {
     return words.join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function checkSafari(path, stage, system) {
+    const text = readScreen(path);
+    const expected = {
+        page: ["localhost", "return to app", system ? "legacy js" : "bigint"],
+        closed: ["safari closed", "load ok"],
+        returned: ["safari return ok", "load ok"]
+    }[stage];
+    if (!expected) throw Error("Unexpected Safari stage");
+    const missing = expected.filter(function(label) { return !text.includes(label); });
+    if (missing.length) throw Error("Safari " + stage + " missing " + missing.join(", "));
+    return "Safari " + stage + " OK";
+}
+
 function run(args) {
+    if (args[1] === "--safari") return checkSafari(args[0], args[2], args[3] === "--system");
     const system = args[1] === "--system";
     if (args.length !== (system ? 2 : 1))
         throw Error("Pass a browser.py screenshot directory and optionally --system");

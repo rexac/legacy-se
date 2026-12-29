@@ -42,9 +42,11 @@ python ui.py uninstall
 python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
 python yozora-switch.py on
 python browser.py /tmp/yozora-on
+python browser.py /tmp/safari-on --safari
 osascript -l JavaScript browser-results.js /tmp/yozora-on
 python yozora-switch.py off
 python browser.py /tmp/yozora-off --system
+python browser.py /tmp/safari-off --safari --system
 osascript -l JavaScript browser-results.js /tmp/yozora-off --system
 python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 ```
@@ -52,6 +54,8 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 安装对应系统的界面运行器和插件后，`yozora-switch.py` 打开系统设置，用 Mac 上的 Vision 定位 Yozora 行，读取开关颜色，按需点击并复查。卸载后直接运行系统组。
 
 开启插件使用 `browser.py`。关闭开关或卸载后加上 `--system`，每次指定一个新目录。程序重启测试应用，检查 640 × 1136 像素截图和上下黑边，按页面保存交互结果。初代 SE 的窗口应占满 320 × 568 点。
+
+`--safari` 运行两次 SFSafariViewController。每次先识别 localhost、Return to app 和脚本结果。第一轮点击完成，检查 Safari closed 和 Load OK。第二轮点击回跳链接，由宿主检查本轮 state、Cookie 和加载回调，页面显示 Safari return OK 和 Load OK。
 
 `browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
 

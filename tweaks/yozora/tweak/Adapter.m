@@ -6,6 +6,10 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 
+@interface WKWebView (LegacySEViewport)
+- (UIEdgeInsets)_computedContentInset;
+@end
+
 static NSString *const Settings = @"/var/mobile/Library/Preferences/com.rexac.legacy-se.yozora.plist";
 static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
 static NSHashTable<UIView *> *hosts;
@@ -24,10 +28,25 @@ static NSDictionary *PageState(UIView *host) {
     return objc_getAssociatedObject(host, &stateKey);
 }
 
+// Safari places its toolbars over the web view. WKWebView combines explicit
+// obscured insets with the scroll view's inset policy on iOS 9 and 10.
+static CGRect PageFrame(UIView *host) {
+    if (![host isKindOfClass:WKWebView.class]) return host.bounds;
+    WKWebView *view = (WKWebView *)host;
+    UIEdgeInsets insets = [view respondsToSelector:@selector(_computedContentInset)]
+        ? [view _computedContentInset] : view.scrollView.contentInset;
+    CGRect frame = UIEdgeInsetsInsetRect(view.bounds, insets);
+    if (CGRectIsEmpty(frame)) return view.bounds;
+    frame = CGRectIntersection(frame, view.bounds);
+    return CGRectIsEmpty(frame) ? view.bounds : frame;
+}
+
 // A WK client may update its address bar from KVO instead of delegate events.
 // Publish one consistent snapshot so getters also report the correct old value.
 static void PublishState(WKWebView *view, LSEngineView *page) {
     if (!view || Engine(view) != page) return;
+    CGRect frame = PageFrame(view);
+    if (!CGRectEqualToRect(page.frame, frame)) page.frame = frame;
     NSDictionary *before = PageState(view);
     NSDictionary *after = @{
         @"URL": page.URL ?: NSNull.null,
@@ -162,7 +181,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
             if (!store) return nil;
             if (store.persistent) store = nil;
         }
-        page = [[viewClass alloc] initWithFrame:host.bounds privateStore:store];
+        page = [[viewClass alloc] initWithFrame:PageFrame(host) privateStore:store];
     }
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
     LSBindPolicy(host, page, authorized ? url : nil);

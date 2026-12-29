@@ -25,7 +25,17 @@ def check_window(data):
                 raise RuntimeError("SE Browser does not fill the portrait screen.")
 
 
-async def browser_actions(device, directory, system):
+async def check_safari(path, stage, system):
+    args = ["osascript", "-l", "JavaScript", Path(__file__).with_name("browser-results.js"),
+            path, "--safari", stage]
+    if system:
+        args.append("--system")
+    process = await asyncio.create_subprocess_exec(*args)
+    if await process.wait():
+        raise RuntimeError(f"Review the Safari {stage} screenshot.")
+
+
+async def browser_actions(device, directory, system, safari_only=False):
     async def capture(name, delay=1):
         await asyncio.sleep(delay)
         async with ScreenshotService(device) as screen:
@@ -35,8 +45,19 @@ async def browser_actions(device, directory, system):
         print(name, flush=True)
         if name in {"wk", "ui"}:
             check_window(data)
+        return directory / f"{name}.png"
 
     # Coordinates are relative to the full 320 x 568 pt window.
+    if safari_only:
+        for stage, point in (("closed", [0.077, 0.068]), ("returned", [0.22, 0.18])):
+            yield [0.89, 0.078]
+            path = await capture(f"safari-{stage}-page", 4)
+            await check_safari(path, "page", system)
+            yield point
+            path = await capture(f"safari-{stage}", 3)
+            await check_safari(path, stage, system)
+        return
+
     test_button = [0.875, 0.14]
     for tab in ("wk", "ui"):
         if tab == "ui":
@@ -72,27 +93,28 @@ async def browser_actions(device, directory, system):
     await capture("https", 5)
 
 
-async def run(directory, system):
+async def run(directory, system, safari_only=False):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
         await launch_app(device, "browser", True)
-        actions = browser_actions(device, directory, system)
+        actions = browser_actions(device, directory, system, safari_only)
         try:
             await interact(device, APPS["browser"], [], actions=actions)
         except RunnerNotReady:
             # The driver failed before it could consume the first action.
             await interact(device, APPS["browser"], [], actions=actions)
-    print(f"Full screen confirmed. Review the page results in {directory}.")
+    print(f"Review the page results in {directory}.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="New directory for screenshots")
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
+    parser.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
     options = parser.parse_args()
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(options.directory, options.system))
+        asyncio.run(run(options.directory, options.system, options.safari))
     except TimeoutError:
         sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:
