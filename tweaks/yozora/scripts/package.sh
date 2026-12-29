@@ -7,6 +7,22 @@ elif [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Enter a Yozora version in X.Y.Z format." >&2
     exit 1
 fi
+case "${YOZORA_SCOPE:-test}" in
+    test)
+        system_wide=0
+        filter=Filter.plist
+        description="Yozora for SE Browser, Alook and their Safari views on ARM64."
+        ;;
+    system)
+        system_wide=1
+        filter=SystemFilter.plist
+        description="Yozora for iOS 9 and 10 ARM64 applications and their Safari views."
+        ;;
+    *)
+        echo "Choose the test or system app scope." >&2
+        exit 1
+        ;;
+esac
 package="$base/package"
 library="$package/Library"
 plugins="$library/MobileSubstrate/DynamicLibraries"
@@ -14,7 +30,7 @@ preferences="$library/PreferenceLoader/Preferences"
 out="$library/Application Support/LegacySE/Yozora"
 mkdir -p "$out" "$plugins" "$preferences" "$package/DEBIAN" "$GITHUB_WORKSPACE/dist"
 cp "$adapter/tweak/Settings.plist" "$preferences/LegacyYozora.plist"
-cp "$adapter/tweak/Filter.plist" "$plugins/LegacyYozora.plist"
+cp "$adapter/tweak/$filter" "$plugins/LegacyYozora.plist"
 cat > "$package/DEBIAN/control" <<EOF
 Package: com.rexac.legacy-se.yozora
 Name: Legacy SE Yozora
@@ -23,9 +39,9 @@ Architecture: iphoneos-arm
 Maintainer: rexac
 Section: Tweaks
 Depends: firmware (>= 9.0), firmware (<< 11.0), mobilesubstrate, preferenceloader
-Description: Yozora for SE Browser, Alook and their Safari views on ARM64.
+Description: $description
 EOF
-"${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
+"${cc[@]}" -DLS_SYSTEM_WIDE="$system_wide" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \
     "$adapter/tweak/"*.m -framework UIKit -framework Foundation -framework WebKit \
     -framework CoreFoundation -framework CoreGraphics \

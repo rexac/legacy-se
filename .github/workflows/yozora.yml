@@ -2,6 +2,11 @@ name: Yozora ARM64
 on:
   workflow_dispatch:
     inputs:
+      scope:
+        description: "Host apps (choose system after the iOS 9 and 10 checks)"
+        type: choice
+        default: test
+        options: [test, system]
       version:
         description: "Candidate version (X.Y.Z). Leave empty for a numbered test build."
         required: false
@@ -44,6 +49,7 @@ jobs:
       - name: Build Yozora for iOS 9 and 10
         id: engine
         env:
+          YOZORA_SCOPE: ${{ inputs.scope }}
           YOZORA_VERSION: ${{ inputs.version }}
           EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/PrivateSession.*') }}
         run: bash tweaks/yozora/scripts/engine.sh

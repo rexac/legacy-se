@@ -70,6 +70,18 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 - `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。
 - `--stores` 在四个 WK 页面间检查数据读写和清理。截图应显示 Stores isolated。
 
+### 前台卸载恢复
+
+完成开启组和开关检查后，确认 Yozora 已开启。以下命令会卸载插件，保留同一个 SE Browser 进程检查 WK 和 UI。使用配对设备的 USB SSH 或下方包管理命令中的连接选项。
+
+```sh
+python browser.py /tmp/yozora-removal --uninstall --ssh-usb
+```
+
+应用上半屏为 WK，下半屏为 UI。启动后用 `before.png` 检查两个加载回调显示 Yozora，页面脚本显示 modern。通过后运行卸载命令，核对包状态与文件，再用 `after.png` 检查同一进程内两个回调显示 System，页面脚本显示 legacy。随后用 `--system` 检查新启动的宿主。
+
+### 页面结果
+
 核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
 
 Private 页创建临时容器。stores.png 展示普通页、两个私密容器及复用第一个私密容器的 Peer A。各行依次为 Cookie、localStorage、sessionStorage、IndexedDB。Peer A 应读到 Private A 的 Cookie、localStorage 和数据库记录，sessionStorage 初始为空。`shared` 表示出现意外共享，`quota` 表示存储配额受限，`absent` 或 `missing` 表示回读时缺少测试值。HTTP failed 表示回环重定向或 HttpOnly 检查失败。
@@ -107,6 +119,6 @@ python device.py fetch-arm64-cache /tmp/dyld_shared_cache_arm64
 python audit_system_imports.py /tmp/dyld_shared_cache_arm64 <Mach-O>
 ```
 
-安装命令自动传输文件，核对手机上的 SHA-256、包标识、依赖和 dpkg 状态。已有连接可将 `--ssh-usb` 换为 `--ssh-control <socket>` 或 `--ssh-host <alias>`。安装和卸载均用临时 USB 标记核对目标设备，并核对适配器、过滤清单、设置入口和引擎文件。更新或卸载后重新启动宿主和 SafariViewService，再运行页面检查。
+安装命令自动传输文件，核对手机上的 SHA-256、包标识、依赖和 dpkg 状态。已有连接可将 `--ssh-usb` 换为 `--ssh-control <socket>` 或 `--ssh-host <alias>`。安装和卸载均用临时 USB 标记核对目标设备，并核对适配器、过滤清单、设置入口和引擎文件。单独卸载用 `device.py uninstall-deb`，同时检查前台页面恢复用 `browser.py --uninstall`。完成后重新启动宿主和 SafariViewService，再运行页面检查。
 
 在 iOS 9.3.4 上，挂载开发者镜像后如果设置和测试应用都返回 `FBSOpenApplicationErrorDomain 3`，通过设备 SSH 执行 `launchctl stop com.apple.instruments.deviceservice`。再次运行 `python device.py launch browser` 会启动新的 Instruments 服务。

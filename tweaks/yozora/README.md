@@ -38,7 +38,12 @@
 
 ## 当前测试范围
 
-构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser、Alook 及两者发起的 Safari 视图。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
+构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
+
+- `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
+- `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
+
+设置里的 Yozora 开关默认关闭。开启后重新打开目标页面。关闭开关或卸载插件时，适配器将已打开的 GET 和 HTML 页面交回系统。升级插件后重新启动宿主应用以载入新版本。
 
 SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
 
@@ -57,6 +62,6 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 
 ## 发布
 
-在 Actions 手动运行 **Yozora ARM64**。日常构建将 `version` 留空，准备发布时填写 `X.Y.Z` 生成对应版本的候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
+在 Actions 手动运行 **Yozora ARM64**。日常构建将 `version` 留空。测试范围通过 iOS 9 和 10 的检查后，选择 `scope=system`，填写 `X.Y.Z` 生成候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
 
-[发布脚本](scripts/release.sh)核对标签、成功运行的提交和包版本，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。
+[发布脚本](scripts/release.sh)核对标签、成功运行的提交、包版本和系统范围过滤清单，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。

@@ -14,7 +14,9 @@ import tempfile
 from zipfile import BadZipFile, ZipFile
 
 from audit_system_imports import IOS10Cache, audit
-from device import APPS, InstallationProxyService, PyMobileDevice3Exception, usb_device, verify_artifact
+from device import (
+    APPS, SAFARI_SERVICE_BUNDLE, InstallationProxyService, PyMobileDevice3Exception, usb_device, verify_artifact,
+)
 
 
 def candidate_files(directory, output):
@@ -32,6 +34,16 @@ def candidate_files(directory, output):
     ]
     binaries = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
+        with package.extractfile("./Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist") as member:
+            targets = plistlib.load(member)["Filter"]
+        if targets == {"Bundles": ["com.apple.UIKit", SAFARI_SERVICE_BUNDLE]}:
+            print("System scope: UIKit applications and Safari views.")
+        elif set(targets) == {"Bundles"} and targets["Bundles"] and set(targets["Bundles"]) <= {
+            APPS["browser"], APPS["alook"], SAFARI_SERVICE_BUNDLE,
+        }:
+            print("Test scope:", ", ".join(targets["Bundles"]))
+        else:
+            raise ValueError("Unrecognized Yozora host filter.")
         for path in paths:
             item = package.getmember("./" + path)
             if not item.isfile():

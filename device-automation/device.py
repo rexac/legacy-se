@@ -411,6 +411,13 @@ async def run(args):
             await fetch_arm64_cache(device, args.output)
 
 
+def add_ssh_options(parser, *, required=True):
+    transport = parser.add_mutually_exclusive_group(required=required)
+    transport.add_argument("--ssh-control", type=Path, help="OpenSSH control socket for this phone")
+    transport.add_argument("--ssh-host", help="Configured OpenSSH host alias")
+    transport.add_argument("--ssh-usb", action="store_true", help="Use the paired phone's USB port 22")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -430,10 +437,7 @@ def main():
     install.add_argument("sha256")
     uninstall = commands.add_parser("uninstall-deb")
     for command in (install, uninstall):
-        transport = command.add_mutually_exclusive_group(required=True)
-        transport.add_argument("--ssh-control", type=Path, help="OpenSSH control socket for this phone")
-        transport.add_argument("--ssh-host", help="Configured OpenSSH host alias")
-        transport.add_argument("--ssh-usb", action="store_true", help="Use the paired phone's USB port 22")
+        add_ssh_options(command)
     logs = commands.add_parser("logs")
     logs.add_argument("--seconds", type=int, default=30, choices=range(1, 301), metavar="1–300")
     crashes = commands.add_parser("crash-reports")

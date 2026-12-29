@@ -23,6 +23,10 @@ cd dist
 echo "$digest  yozora.deb" | sha256sum -c -
 test "$(dpkg-deb -f yozora.deb Package)" = com.rexac.legacy-se.yozora
 test "$(dpkg-deb -f yozora.deb Version)" = "${tag#yozora-v}"
+git show "$ref:tweaks/yozora/tweak/SystemFilter.plist" > SystemFilter.plist
+dpkg-deb --fsys-tarfile yozora.deb |
+    tar -xOf - ./Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist |
+    cmp - SystemFilter.plist
 sha256sum yozora.deb > yozora.deb.sha256
 
 # Publish the exact upstream sources together with the integration at the tagged commit.

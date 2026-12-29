@@ -5,6 +5,8 @@
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 @interface WKWebView (LegacySEViewport)
 - (UIEdgeInsets)_computedContentInset;
@@ -16,6 +18,8 @@ static NSHashTable<UIView *> *hosts;
 static WKWebView *navigationSource;
 static WKNavigation *(*loadSystemHTML)(WKWebView *, SEL, NSString *, NSURL *);
 static BOOL enabled;
+static BOOL engineRemoved;
+static dispatch_source_t engineWatch;
 static char engineKey;
 static char stateKey;
 static char restoreKey;
@@ -92,7 +96,7 @@ static void Refresh(void) {
     NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:Settings];
     NSNumber *value = settings[@"Enabled"];
     BOOL requested = [value isKindOfClass:NSNumber.class] && value.boolValue;
-    enabled = requested && [NSFileManager.defaultManager fileExistsAtPath:Library];
+    enabled = requested && !engineRemoved && [NSFileManager.defaultManager fileExistsAtPath:Library];
     if (!settings) NSLog(@"LegacySE: preferences unavailable");
     else if (!requested) NSLog(@"LegacySE: switch off");
     else if (!enabled) NSLog(@"LegacySE: engine file unavailable");
@@ -105,6 +109,28 @@ static void Refresh(void) {
             if (restore) restore();
         }
     }
+}
+
+// dpkg can unlink the loaded image while its views are still on screen.
+// The host keeps the old code mapped until exit, including during upgrades.
+static void WatchEngine(void) {
+    if (engineWatch || engineRemoved) return;
+    int fd = open(Library.fileSystemRepresentation, O_EVTONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    engineWatch = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
+        DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE, dispatch_get_main_queue());
+    if (!engineWatch) {
+        close(fd);
+        return;
+    }
+    dispatch_source_set_cancel_handler(engineWatch, ^{ close(fd); });
+    dispatch_source_set_event_handler(engineWatch, ^{
+        engineRemoved = YES;
+        dispatch_source_cancel(engineWatch);
+        engineWatch = nil;
+        Refresh();
+    });
+    dispatch_resume(engineWatch);
 }
 
 static void Changed(CFNotificationCenterRef center, void *observer, CFStringRef name,
@@ -188,6 +214,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     LSEngineView *page = Engine(host);
     if (!page) {
         static Class viewClass;
+        WatchEngine();
         if (!viewClass) {
             if (!dlopen(Library.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL)) {
                 NSLog(@"LegacySE: engine load failed");
@@ -516,8 +543,8 @@ static void HookWKProperties(void) {
 
 __attribute__((constructor)) static void Install(void) {
     @autoreleasepool {
+        if (!LSPrepareHost()) return;
         hosts = [NSHashTable weakObjectsHashTable];
-        LSWatchSafariService();
         Refresh();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &engineKey,
             Changed, CFSTR("com.rexac.legacy-se.yozora/changed"), NULL,

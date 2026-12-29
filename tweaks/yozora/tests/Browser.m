@@ -27,6 +27,8 @@
     BOOL _safariLoaded;
     NSInteger _previousMode;
     BOOL _editingCheck;
+    UILabel *_firstEngine;
+    UILabel *_secondEngine;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -66,13 +68,36 @@
     _safari = nil;
 }
 
+// Keep both views mounted across removal. Only a host load callback updates
+// the native label. The page independently reports which JS runtime ran it.
+- (void)showRestoreCheck {
+    CGFloat width = self.view.bounds.size.width;
+    CGFloat height = (self.view.bounds.size.height - 28) / 2;
+    _firstEngine = [[UILabel alloc] initWithFrame:CGRectMake(12, 28, width - 24, 40)];
+    _secondEngine = [[UILabel alloc] initWithFrame:CGRectMake(12, 28 + height, width - 24, 40)];
+    WKWebView *wk = [[WKWebView alloc] initWithFrame:CGRectMake(0, 68, width, height - 40)
+                                      configuration:[WKWebViewConfiguration new]];
+    UIWebView *ui = [[UIWebView alloc] initWithFrame:CGRectMake(0, 68 + height, width, height - 40)];
+    wk.navigationDelegate = self;
+    ui.delegate = self;
+    for (UIView *view in @[_firstEngine, _secondEngine, wk, ui]) [self.view addSubview:view];
+    NSString *source = @"<meta name=viewport content='width=device-width'><h2 id=r></h2>"
+        "<script>document.getElementById('r').textContent='%@ '+(typeof BigInt==='function'?'modern':'legacy')</script>";
+    [wk loadHTMLString:[NSString stringWithFormat:source, @"First"] baseURL:nil];
+    [ui loadHTMLString:[NSString stringWithFormat:source, @"Second"] baseURL:nil];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.whiteColor;
+    NSDictionary *environment = NSProcessInfo.processInfo.environment;
+    if ([environment[@"SE_RESTORE"] isEqual:@"1"]) {
+        [self showRestoreCheck];
+        return;
+    }
     _api = [[UISegmentedControl alloc] initWithItems:@[@"WK", @"UI", @"Private", @"HTTPS", @"Safari"]];
     _api.frame = CGRectMake(6, 28, self.view.bounds.size.width - 12, 32);
     _api.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    NSDictionary *environment = NSProcessInfo.processInfo.environment;
     NSString *editing = environment[@"SE_EDITING"];
     NSString *post = environment[@"SE_POST"];
     _editingCheck = [editing isEqual:@"WK"] || [editing isEqual:@"UI"];
@@ -290,10 +315,15 @@
 }
 
 - (void)finished:(UIView *)host {
-    if (host != _page || _messages) return;
+    if (!_firstEngine && (host != _page || _messages)) return;
     NSString *engine = @"System";
     for (UIView *child in host.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
+    }
+    if (_firstEngine) {
+        if ([host isKindOfClass:WKWebView.class]) _firstEngine.text = [@"First " stringByAppendingString:engine];
+        else _secondEngine.text = [@"Second " stringByAppendingString:engine];
+        return;
     }
     NSString *loaded = [engine stringByAppendingString:@" · loaded"];
     _status.text = loaded;

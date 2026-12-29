@@ -10,7 +10,9 @@ import sys
 
 from PIL import Image
 
-from device import APPS, DvtProvider, ProcessControl, ScreenshotService, launch_app, private_file, usb_device
+from device import (
+    APPS, DvtProvider, ProcessControl, ScreenshotService, add_ssh_options, launch_app, manage_deb, private_file, usb_device,
+)
 from ui import check_display, interact
 
 
@@ -95,11 +97,40 @@ async def browser_actions(device, directory, system, safari_only=False):
     await capture("https", 5)
 
 
-async def check_in_app(device, directory, check):
-    apis = ("WK",) if check == "stores" else ("WK", "UI")
+async def check_result(device, path, check, stage):
+    async with asyncio.timeout(5), ScreenshotService(device) as screen:
+        data = await screen.take_screenshot()
+    check_window(data)
+    with private_file(path) as output:
+        output.write(data)
     script = Path(__file__).with_name("browser-results.js")
+    process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, f"--{check}", stage)
+    if await process.wait():
+        raise RuntimeError(f"Review {path}.")
+
+
+async def check_removal(device, processes, directory, transport):
+    bundle = APPS["browser"]
+    async with asyncio.timeout(12):
+        pid = await processes.launch(bundle, environment={"SE_RESTORE": "1"}, kill_existing=True)
+    for stage in ("before", "after"):
+        await asyncio.sleep(5)
+        async with asyncio.timeout(5):
+            if await processes.process_identifier_for_bundle_identifier(bundle) != pid:
+                raise RuntimeError("SE Browser exited during the uninstall check.")
+        await check_result(device, directory / f"{stage}.png", "uninstall", stage)
+        if stage == "before":
+            await manage_deb(device, transport, "purge")
+    print("WK and UI restored in the same SE Browser process.")
+
+
+async def check_in_app(device, directory, check, transport):
     async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         setup.reschedule(None)
+        if check == "uninstall":
+            await check_removal(device, processes, directory, transport)
+            return
+        apis = ("WK",) if check == "stores" else ("WK", "UI")
         for index, api in enumerate(apis):
             if index:
                 await check_display(device)
@@ -107,25 +138,16 @@ async def check_in_app(device, directory, check):
                 await processes.launch(APPS["browser"], environment={f"SE_{check.upper()}": api}, kill_existing=True)
             await asyncio.sleep(10 if check == "stores" else 7)
             name = "stores" if check == "stores" else f"{api.lower()}-{check}"
-            path = directory / f"{name}.png"
-            async with asyncio.timeout(5), ScreenshotService(device) as screen:
-                data = await screen.take_screenshot()
-            check_window(data)
-            with private_file(path) as output:
-                output.write(data)
-            process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script,
-                                                           path, f"--{check}", api.lower())
-            if await process.wait():
-                raise RuntimeError(f"Review {path}.")
+            await check_result(device, directory / f"{name}.png", check, api.lower())
             print(f"{api} {check} OK", flush=True)
 
 
-async def run(directory, system, safari_only=False, in_app=None):
+async def run(directory, system, safari_only=False, in_app=None, transport=None):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
         await check_display(device)
         if in_app:
-            await check_in_app(device, directory, in_app)
+            await check_in_app(device, directory, in_app, transport)
             return
         await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
@@ -140,14 +162,18 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
     for name, description in (("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
-                              ("stores", "Private WK store isolation")):
+                              ("stores", "Private WK store isolation"),
+                              ("uninstall", "Remove Yozora and check both active views in SE Browser")):
         modes.add_argument(f"--{name}", dest="in_app", action="store_const", const=name, help=description)
+    add_ssh_options(parser, required=False)
     options = parser.parse_args()
+    if (options.in_app == "uninstall") != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
+        parser.error("Use --uninstall together with one SSH transport.")
     if options.in_app and options.system:
         parser.error(f"Run --{options.in_app} on its own.")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(options.directory, options.system, options.safari, options.in_app))
+        asyncio.run(run(options.directory, options.system, options.safari, options.in_app, options))
     except TimeoutError:
         sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:

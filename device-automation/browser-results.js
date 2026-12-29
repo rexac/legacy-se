@@ -44,12 +44,15 @@ function storeLabels(engine) {
 }
 
 function run(args) {
-    if (["--editing", "--post", "--stores"].includes(args[1])) {
+    if (["--editing", "--post", "--stores", "--uninstall"].includes(args[1])) {
         const text = readScreen(args[0]);
         const expected = {
             "--editing": ["edit menus ok", "both fields ok"],
             "--post": loginLabels(args[2], false, true),
-            "--stores": storeLabels("yozora")
+            "--stores": storeLabels("yozora"),
+            "--uninstall": args[2] === "before"
+                ? ["first yozora", "first modern", "second yozora", "second modern"]
+                : ["first system", "first legacy", "second system", "second legacy"]
         }[args[1]];
         const missing = expected.filter(label => !text.includes(label));
         if (missing.length) throw Error(args[1] + " missing " + missing.join(", "));
