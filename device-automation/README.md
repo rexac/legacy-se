@@ -45,6 +45,8 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 分别记录开关关闭、开启和卸载重启后的页面标题、脚本结果和输入响应。WK 与 UI 页显示 `Yozora · loaded`、`BigInt available` 且按钮可点击时，记录该容器完成新引擎渲染。Private 页预期显示系统容器。
 
+在 WK 和 UI 页分别选择 Second，检查旁边出现相同文本。选择测试应用创建的 Browser.txt，点击完成后检查 File OK。点 Open popup 再点 Return，检查子窗口关闭、原按钮显示 Popup OK。页面同时检查消息来源窗口和来源域。
+
 ## 包管理与诊断
 
 ```sh

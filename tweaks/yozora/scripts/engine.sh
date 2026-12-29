@@ -44,7 +44,9 @@ done
 cc=("$YOZORA_TC/clang" -target arm64-apple-ios9.0 -mcpu=apple-a7 -B "$YOZORA_TC"
     -isysroot "$YOZORA_SDK_V64" -mlinker-version=253 -Icore -Icore/core -Iapp -I"$adapter/engine" -O2 -DNDEBUG)
 source "$adapter/scripts/package.sh"
-"${cc[@]}" -fobjc-arc -c "$adapter/engine/EngineView.m" -o "$base/objects/EngineView.o"
+for file in "$adapter"/engine/*.m; do
+    "${cc[@]}" -fobjc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
+done
 for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
     "${cc[@]}" -fno-objc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
 done

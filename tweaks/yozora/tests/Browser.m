@@ -14,6 +14,10 @@
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                           inDomains:NSUserDomainMask].firstObject;
+    NSURL *sample = [documents URLByAppendingPathComponent:@"Browser.txt"];
+    if (sample) [@"Browser" writeToURL:sample atomically:YES encoding:NSUTF8StringEncoding error:nil];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = self;
     [self.window makeKeyAndVisible];
@@ -48,7 +52,28 @@
     CGRect frame = UIEdgeInsetsInsetRect(self.view.bounds, UIEdgeInsetsMake(100, 0, 0, 0));
     NSString *html = @"<meta name='viewport' content='width=device-width'>"
         "<h2 id='result'>JavaScript off</h2><button onclick='this.textContent=\"Tapped\"'>Tap</button>"
-        "<p><input placeholder='Keyboard'></p><script>"
+        "<p><input placeholder='Keyboard'></p>"
+        "<p><select onchange='this.nextSibling.textContent=this.value'>"
+        "<option>First</option><option disabled>Disabled</option><option>Second</option></select><span></span></p>"
+        "<p><input type='file' onchange='readSample(this)'><span></span></p>"
+        "<button id='popup'>Open popup</button><script>"
+        "function readSample(input){"
+        " var f=input.files[0]; if(!f||f.name!=='Browser.txt'||f.size!==7)return;"
+        " var r=new FileReader(); r.onload=function(){if(r.result==='Browser')input.nextSibling.textContent='File OK'};"
+        " r.readAsText(f);"
+        "}"
+        "var child,button=document.getElementById('popup');"
+        "button.onclick=function(){"
+        " child=window.open('about:blank','login');"
+        " if(!child){button.textContent='Blocked';return;}"
+        " var doc=child.document;doc.open();"
+        " doc.write('<meta name=viewport content=width=device-width><button>Return</button>');doc.close();"
+        " doc.querySelector('button').setAttribute('onclick',"
+        "   'opener.postMessage(\"returned\",\"https://example.org\");window.close()');"
+        "};"
+        "window.onmessage=function(e){"
+        " if(child&&e.source===child&&e.origin==='https://example.org'&&e.data==='returned')button.textContent='Popup OK';"
+        "};"
         "document.getElementById('result').textContent=typeof BigInt==='function'?'BigInt available':'Legacy JS';"
         "</script>";
     if (mode == 1) {

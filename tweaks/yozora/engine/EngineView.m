@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "EngineView.h"
+#import "PagePicker.h"
 #import "YZPageView.h"
 #import <QuartzCore/QuartzCore.h>
 #include "webgl/yozora_gl.h"
@@ -79,6 +80,7 @@ static BOOL StartEngine(void) {
 }
 
 @interface LSEngineView () <YZPageViewDelegate>
+- (instancetype)initWithFrame:(CGRect)frame popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
 @end
 
@@ -95,16 +97,30 @@ static BOOL StartEngine(void) {
     CADisplayLink *_link;
     BOOL _pending;
     CGSize _viewport;
+    LSEngineView *_popup;
+    UINavigationBar *_popupBar;
+    __weak LSPagePicker *_picker;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
+    return [self initWithFrame:frame popupCore:NULL];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame popupCore:(yozora_core *)popupCore {
     self = [super initWithFrame:frame];
-    if (!self || !StartEngine()) return nil;
-    char error[256];
-    _core = yozora_core_create([Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation,
-                               [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation,
-                               error, sizeof(error));
-    if (!_core) return nil;
+    if (!self) {
+        if (popupCore) yozora_core_destroy_async(popupCore);
+        return nil;
+    }
+    _core = popupCore;
+    if (!_core) {
+        if (!StartEngine()) return nil;
+        char error[256];
+        _core = yozora_core_create([Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation,
+                                   [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation,
+                                   error, sizeof(error));
+        if (!_core) return nil;
+    }
     self.clipsToBounds = YES;
     self.backgroundColor = UIColor.whiteColor;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -123,6 +139,7 @@ static BOOL StartEngine(void) {
 
 - (void)dealloc {
     [_link invalidate];
+    [_picker cancel];
     _page.delegate = nil;
     _page.core = NULL;
     if (_core) yozora_core_destroy_async(_core);
@@ -137,6 +154,10 @@ static BOOL StartEngine(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     _page.frame = self.bounds;
+    if (_popup) {
+        _popupBar.frame = CGRectMake(0, 0, self.bounds.size.width, 44);
+        _popup.frame = UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(44, 0, 0, 0));
+    }
     if (!CGSizeEqualToSize(self.bounds.size, _viewport)) [self pageViewDidChangeRasterFactor:_page];
 }
 
@@ -165,15 +186,59 @@ static BOOL StartEngine(void) {
     [(UIViewController *)parent presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)closePopup {
+    [_popup removeFromSuperview];
+    [_popupBar removeFromSuperview];
+    _popup = nil;
+    _popupBar = nil;
+}
+
+- (void)closeControls {
+    [_picker cancel];
+    [self closePopup];
+}
+
+- (void)updatePopup {
+    if (_popup && yozora_core_close_requested(_popup->_core)) [self closePopup];
+    yozora_core *child = yozora_core_take_popup(_core);
+    if (child) {
+        // Keep WebCore's opener and script context by adopting the existing child page.
+        if (_popup || _picker || [self.superview isKindOfClass:LSEngineView.class]) {
+            yozora_core_destroy_async(child);
+            return;
+        }
+        _popup = [[LSEngineView alloc] initWithFrame:self.bounds popupCore:child];
+        if (!_popup) return;
+        [_page endEditing:YES];
+        UINavigationItem *item = [UINavigationItem new];
+        item.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                                             target:self action:@selector(closePopup)];
+        _popupBar = [UINavigationBar new];
+        _popupBar.translucent = NO;
+        _popupBar.items = @[item];
+        [self addSubview:_popupBar];
+        [self addSubview:_popup];
+        [self setNeedsLayout];
+    }
+    if (_popup) {
+        NSString *host = _popup.URL.host ?: @"";
+        if (![_popupBar.topItem.title isEqualToString:host]) _popupBar.topItem.title = host;
+    }
+}
+
 - (void)drawFrame:(CADisplayLink *)link {
+    [self updatePopup];
     [_page advanceFlingAtTime:link.timestamp];
     yozora_scene *scene = yozora_core_take_scene(_core);
     if (scene) {
         [_page showScene:scene];
         yozora_scene_release(scene);
+    } else [_page syncScrollOffset];
+    if (!_popup && !_picker) {
+        [_page updateSelection];
+        [_page updateInput];
+        _picker = [LSPagePicker takeRequestFrom:_core inView:self];
     }
-    [_page updateSelection];
-    [_page updateInput];
     yozora_load_state state = yozora_core_state(_core);
     if (state == YOZORA_LOAD_LOADING) _pending = YES;
     if (_pending && (state == YOZORA_LOAD_COMPLETE || state == YOZORA_LOAD_FAILED)) {
@@ -184,6 +249,7 @@ static BOOL StartEngine(void) {
 
 - (BOOL)loadURL:(NSURL *)URL {
     char error[256];
+    [self closeControls];
     [_page resetZoom];
     _pending = yozora_core_load(_core, URL.absoluteString.UTF8String, error, sizeof(error));
     return _pending;
@@ -191,6 +257,7 @@ static BOOL StartEngine(void) {
 
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL {
     NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
+    [self closeControls];
     [_page resetZoom];
     _pending = data && yozora_core_load_html(_core, data.bytes, data.length, URL.absoluteString.UTF8String);
     return _pending;
@@ -208,10 +275,20 @@ static BOOL StartEngine(void) {
 - (BOOL)canGoForward { return yozora_core_can_go_forward(_core); }
 - (BOOL)loading { return _pending || yozora_core_state(_core) == YOZORA_LOAD_LOADING; }
 - (double)progress { return yozora_core_progress(_core); }
-- (BOOL)goBack { return yozora_core_back(_core); }
-- (BOOL)goForward { return yozora_core_forward(_core); }
-- (BOOL)reload { return yozora_core_reload(_core); }
+- (BOOL)goBack {
+    [self closeControls];
+    return yozora_core_back(_core);
+}
+- (BOOL)goForward {
+    [self closeControls];
+    return yozora_core_forward(_core);
+}
+- (BOOL)reload {
+    [self closeControls];
+    return yozora_core_reload(_core);
+}
 - (void)stopLoading {
+    [self closeControls];
     _pending = NO;
     yozora_core_stop(_core);
 }

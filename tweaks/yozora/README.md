@@ -19,7 +19,8 @@
 
 - [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
-- [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。
+- [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。弹窗沿用 WebCore 创建的子页面，保留 opener 关系和脚本上下文。
+- [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 
 缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。缓存按运行库与 ICU、完整依赖、引擎静态库三个阶段保存。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
@@ -27,7 +28,7 @@
 
 构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser 和 Alook。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
 
-测试应用的 WK 和 UI 页加载同一份 HTML，观察加载回调、BigInt 脚本、点击和键盘。Private 页使用系统的临时数据存储，HTTPS 页发起网络请求，Safari 页打开系统 Safari 服务。当前适配入口为普通 GET 请求及带 HTTP(S) 基址的 HTML。消息桥、登录回跳和 Safari 服务接管仍在开发中。
+测试应用的 WK 和 UI 页加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。Private 页使用系统的临时数据存储，HTTPS 页发起网络请求，Safari 页打开系统 Safari 服务。当前适配入口为普通 GET 请求及带 HTTP(S) 基址的 HTML。原生消息桥、跨应用登录回跳和 Safari 服务接管仍在开发中。
 
 ## 同步上游
 
