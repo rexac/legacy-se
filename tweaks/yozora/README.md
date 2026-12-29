@@ -35,11 +35,11 @@
 
 SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
 
-- WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项以 `about:blank` 加载，最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
+- WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项在 Yozora 中以 `about:blank` 加载，iOS 9.3.4 系统 UIWebView 显示 `applewebdata://`。最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
 - WK 的 Bridge 使用原生消息处理器，分别核对主页面和沙盒 iframe 的来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器并重新加载。
 - WK、UI 的 Login 页在设备回环地址发出 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
 - Private → Stores 在相同来源下同时保留一个普通页面和两个独立临时页面。每个页面先检查空值，再写入各自的 Cookie、localStorage 与 sessionStorage，最后逐一回读并清理。结果列出每页使用的引擎。上游私密开关作用于整个进程，适配器将临时页面交给各自的 WKWebsiteDataStore。
-- HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。原生消息桥、跨应用登录和 Safari 服务接管仍在开发中。
+- HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。跨应用登录和 Safari 服务接管仍在开发中。
 
 ## 同步上游
 

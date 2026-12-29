@@ -1,0 +1,57 @@
+// Read only named SE Browser screenshots. Report checks without printing OCR text.
+ObjC.import("Foundation");
+ObjC.import("Vision");
+
+function readScreen(path) {
+    const request = $.VNRecognizeTextRequest.alloc.init;
+    request.recognitionLanguages = $.NSArray.arrayWithObject("en-US");
+    request.usesLanguageCorrection = false;
+    const url = $.NSURL.fileURLWithPath(path);
+    const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $.NSDictionary.dictionary);
+    if (!handler.performRequestsError($.NSArray.arrayWithObject(request), null))
+        throw Error("Could not read a test screenshot");
+    const words = [];
+    for (let i = 0; i < request.results.count; ++i) {
+        const match = request.results.objectAtIndex(i).topCandidates(1);
+        if (match.count) words.push(ObjC.unwrap(match.firstObject.string));
+    }
+    return words.join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function run(args) {
+    const system = args[1] === "--system";
+    if (args.length !== (system ? 2 : 1))
+        throw Error("Pass a browser.py screenshot directory and optionally --system");
+    const engine = system ? "system" : "yozora";
+    const script = system ? "legacy js" : "bigint";
+    const failed = [];
+    function inspect(name, expected) {
+        const text = readScreen(args[0] + "/" + name + ".png");
+        const missing = expected.filter(function(label) { return !text.includes(label); });
+        if (missing.length) failed.push(name + " missing " + missing.join(", "));
+        else console.log(name + " OK");
+        return text;
+    }
+    for (const tab of ["wk", "ui"]) {
+        inspect(tab, [engine, "loaded", "js ok", script]);
+        const interaction = [engine, "loaded", "js ok", script, "tapped"];
+        if (!system) interaction.push("second", "file ok", "popup ok");
+        inspect(tab + "-interaction", interaction);
+        const base = system && tab === "ui" ? "applewebdata" : "about blank";
+        for (const format of ["html", "data"])
+            inspect(tab + "-" + format, [engine, "js ok", base, script]);
+        inspect(tab + "-file", ["system", "loaded", "browser"]);
+        const login = [engine, "cookie ok", "start", "finish", script];
+        if (tab === "wk") login.push("302", "commit");
+        inspect(tab + "-login", login);
+        if (!system) inspect(tab + "-return", login.concat("app return ok"));
+    }
+    inspect("bridge", ["frame origins ok", script]);
+    inspect("after-bridge", [engine, "js ok", "about blank", script]);
+    inspect("private", ["system", "loaded", "js ok", "legacy js", "stores"]);
+    inspect("https", [engine, "loaded", "documentation"]);
+    const stores = inspect("stores", ["stores isolated", "regular " + engine, "private a", "private b"]);
+    if (stores.includes("quota")) console.log("stores reported a storage quota restriction");
+    if (failed.length) throw Error("Review screenshots: " + failed.join("; "));
+    return "All expected page labels found.";
+}

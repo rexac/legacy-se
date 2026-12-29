@@ -41,11 +41,15 @@ python ui.py uninstall
 ```sh
 python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
 python browser.py /tmp/yozora-on
+osascript -l JavaScript browser-results.js /tmp/yozora-on
 python browser.py /tmp/yozora-off --system
+osascript -l JavaScript browser-results.js /tmp/yozora-off --system
 python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 ```
 
 安装对应系统的界面运行器后，开启插件使用 `browser.py`。关闭开关或卸载后加上 `--system`，每次指定一个新目录。程序重启测试应用，检查 640 × 1136 像素截图和上下黑边，按页面保存交互结果。初代 SE 的窗口应占满 320 × 568 点。
+
+`browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
 
 核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
 
