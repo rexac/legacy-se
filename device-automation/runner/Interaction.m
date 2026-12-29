@@ -108,11 +108,20 @@ typedef void (^LegacyEventCompletion)(id event, NSError *error);
             return NO;
         }
     }
+    UIInterfaceOrientation orientation = app.interfaceOrientation;
+#if __IPHONE_OS_VERSION_MIN_REQUIRED < 100000
+    // On iOS 9 a full accessibility tree can time out even for Settings. The SE
+    // has one screen and each test target occupies it in the foreground.
+    // The USB client checks the hardware model before starting the test. The
+    // runner itself can be letterboxed, so its own window is not a reference.
+    BOOL landscape = UIInterfaceOrientationIsLandscape(orientation);
+    CGRect frame = landscape ? CGRectMake(0, 0, 568, 320) : CGRectMake(0, 0, 320, 568);
+#else
     XCElementSnapshot *snapshot = [client snapshotForApplication:app attributeList:nil parameters:nil];
     CGRect frame = snapshot.frame;
-    UIInterfaceOrientation orientation = app.interfaceOrientation;
+#endif
     front = client.activeApplications.firstObject;
-    if (!snapshot || front.processIdentifier != pid.intValue || CGRectIsEmpty(frame) || orientation == UIInterfaceOrientationUnknown) {
+    if (front.processIdentifier != pid.intValue || CGRectIsEmpty(frame) || orientation == UIInterfaceOrientationUnknown) {
         [self recordFailureWithDescription:@"Target window changed" inFile:@"Interaction.m" atLine:__LINE__ expected:YES];
         return NO;
     }

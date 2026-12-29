@@ -198,8 +198,8 @@ async def interact(device, target, points, directory=None):
         target_path = "/System/Library/CoreServices/SpringBoard.app"
     if RUNNER not in apps or not target_path:
         raise RuntimeError("Install both the UI runner and the target first.")
-    if apps[RUNNER].get("CFBundleVersion") not in {"6", "7", "8"}:
-        raise RuntimeError("Install UI runner build 6, 7 or 8 for this command protocol.")
+    if apps[RUNNER].get("CFBundleVersion") not in {"6", "7", "8", "9"}:
+        raise RuntimeError("Install UI runner build 6 through 9 for this command protocol.")
     result = InteractionResult()
     if target == SPRINGBOARD:
         result.prompt_device = device

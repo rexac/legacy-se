@@ -14,10 +14,10 @@ import shlex
 import sys
 from uuid import uuid4
 
-from pymobiledevice3 import usbmux
+from pymobiledevice3 import lockdown, usbmux
 from pymobiledevice3.dtx.exceptions import DTXProtocolError
 from pymobiledevice3.exceptions import PyMobileDevice3Exception
-from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.service_connection import ServiceConnection
 from pymobiledevice3.services.afc import AfcService
 from pymobiledevice3.services.crash_reports import CrashReportsManager
 from pymobiledevice3.services.dtfetchsymbols import DtFetchSymbols
@@ -303,6 +303,35 @@ async def fetch_arm64_cache(device, path):
         except BaseException:
             path.unlink()
             raise
+
+
+class TestPhone(lockdown.PlistUsbmuxLockdownClient):
+    async def get_value(self, domain=None, key=None):
+        if domain is not None or key is not None:
+            return await super().get_value(domain, key)
+        # iOS 9 can stop answering the all-properties request during UI tests.
+        values = {}
+        for field in ("ProductVersion", "ProductType", "DeviceClass", "UniqueDeviceID",
+                      "UniqueChipID", "BuildVersion", "DevicePublicKey"):
+            values[field] = await super().get_value(key=field)
+        self.all_values = values
+        return values
+
+
+async def create_using_usbmux(*, serial, connection_type, pair_timeout, label="LegacySE-device-test"):
+    async with await usbmux.create_mux() as mux:
+        if not isinstance(mux, usbmux.PlistMuxConnection):
+            return await lockdown.create_using_usbmux(serial=serial, connection_type=connection_type,
+                                                      pair_timeout=pair_timeout, label=label)
+        buid = await mux.get_buid()
+    service = await ServiceConnection.create_using_usbmux(serial, lockdown.SERVICE_PORT,
+                                                          connection_type=connection_type)
+    try:
+        return await TestPhone.create(service, identifier=serial, system_buid=buid, label=label,
+                                      pair_timeout=pair_timeout)
+    except BaseException:
+        await service.close()
+        raise
 
 
 @asynccontextmanager
