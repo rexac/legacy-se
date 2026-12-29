@@ -36,9 +36,11 @@ if [[ ! -f "$kit/ready" ]]; then
     checkout theos/sdks "$SDK_REV" "$base/sdk" iPhoneOS16.5.sdk
     mv "$base/sdk/iPhoneOS16.5.sdk" "$kit/"
     "$YOZORA_TC/clang" --version
-    test -x "$YOZORA_TC/ldid"
     touch "$kit/ready"
 fi
+for tool in clang ld ldid strip lipo otool nm; do
+    test -x "$YOZORA_TC/$tool" || { echo "Missing iOS tool: $tool" >&2; exit 1; }
+done
 cc=("$YOZORA_TC/clang" -target arm64-apple-ios9.0 -mcpu=apple-a7 -B "$YOZORA_TC"
     -isysroot "$YOZORA_SDK_V64" -mlinker-version=253 -Icore -Icore/core -Iapp -I"$adapter/engine" -O2 -DNDEBUG)
 source "$adapter/scripts/package.sh"
@@ -58,8 +60,16 @@ if [[ ! -s "$kit/link.rsp" ]]; then
     python3 -m venv "$base/tools"
     "$base/tools/bin/pip" install -q cmake==3.31.6
     export PATH="$base/tools/bin:/usr/lib/llvm-23/bin:$PATH"
+    # Nested CMake projects may switch languages and repeat Darwin tool discovery.
+    install_name_tool="$YOZORA_TC/install_name_tool"
+    if [[ ! -x "$install_name_tool" ]]; then
+        install_name_tool="$(command -v llvm-install-name-tool || command -v llvm-install-name-tool-23)"
+    fi
+    ln -s "$install_name_tool" "$base/tools/bin/install_name_tool"
+    printf '\nset(CMAKE_INSTALL_NAME_TOOL "%s" CACHE FILEPATH "Darwin install name tool")\n' \
+        "$install_name_tool" >> core/IOSToolchain.cmake
     export YOZORA_TEXT_NM=llvm-nm-23
-    for tool in "$YOZORA_CORE_CC" "$YOZORA_CORE_CXX" "$YOZORA_CORE_AR" "$YOZORA_CORE_RANLIB" "$YOZORA_TEXT_NM"; do
+    for tool in install_name_tool "$YOZORA_CORE_CC" "$YOZORA_CORE_CXX" "$YOZORA_CORE_AR" "$YOZORA_CORE_RANLIB" "$YOZORA_TEXT_NM"; do
         command -v "$tool"
     done
     python3 -B "$adapter/scripts/inputs.py" "$kit"
