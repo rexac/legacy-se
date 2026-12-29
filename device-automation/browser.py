@@ -141,7 +141,8 @@ async def read_report(device, processes, directory, name, run_id, pid, expected)
                             raise RuntimeError(f"SE Browser failed at {stage}.")
                         if status == "passed" and stage == expected:
                             current = await processes.process_identifier_for_bundle_identifier(bundle)
-                            if record.get("active") is not True or current != pid:
+                            # iOS 9 can serialize a boxed Objective-C BOOL as an integer.
+                            if record.get("active") != 1 or current != pid:
                                 raise RuntimeError("SE Browser lost foreground state or changed processes.")
                             with private_file(directory / f"{name}.plist") as output:
                                 fields = ("run", "pid", "active", "stage", "status")

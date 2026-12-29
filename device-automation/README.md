@@ -61,6 +61,15 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 安装对应系统的界面运行器和插件后，`yozora-switch.py` 打开系统设置，用 Mac 上的 Vision 定位 Yozora 行，读取开关颜色，按需点击并复查。卸载后直接运行系统组。
 
+已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，只修改 Yozora 的 Enabled 项，写入前比对原文件并在替换后回读。系统设置界面的操作和通知由上面的界面脚本检查。
+
+```sh
+python yozora-switch.py off --ssh-usb
+python browser.py /tmp/se-page-off --page --system --report
+python yozora-switch.py on --ssh-usb
+python browser.py /tmp/se-page-on --page --report
+```
+
 开启插件使用 `browser.py`。关闭开关或卸载后加上 `--system`，每次指定一个新目录。程序重启测试应用，检查 640 × 1136 像素截图和上下黑边，按页面保存交互结果。初代 SE 的窗口应占满 320 × 568 点。
 
 `--safari` 运行两次 SFSafariViewController。每次先识别 localhost、Return to app 和脚本结果。第一轮点击完成，检查 Safari closed 和 Load OK。第二轮点击回跳链接，由宿主检查本轮 state、Cookie 和加载回调，页面显示 Safari return OK 和 Load OK。

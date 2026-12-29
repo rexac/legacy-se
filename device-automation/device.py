@@ -50,7 +50,7 @@ CRASH_REPORT_MAX_BYTES = 2 * 1024 * 1024
 PACKAGE_ID = "com.rexac.legacy-se.yozora"
 DEVICE_MEDIA = "/var/mobile/Media"
 
-PACKAGE_MANAGER_SCRIPT = """\
+DEVICE_CHECK = """\
 set -eu
 fail() { printf '%s\\n' "$1" >&2; exit 1; }
 mode=$1
@@ -58,7 +58,10 @@ marker=$2
 nonce=$3
 package=$4
 [ "$(cat "$marker")" = "$nonce" ] || fail 'SSH and USB are connected to different devices.'
-[ "${EUID:-$(id -u)}" = 0 ] || fail 'The SSH account needs package-management access.'
+[ "${EUID:-$(id -u)}" = 0 ] || fail 'Use the device administrator account.'
+"""
+
+PACKAGE_MANAGER_SCRIPT = """\
 command -v dpkg >/dev/null && command -v dpkg-query >/dev/null || fail 'The device needs dpkg.'
 
 package_status() {
@@ -172,7 +175,7 @@ async def stage_deb(device, path, expected_digest):
     return f"{DEVICE_MEDIA}{destination}"
 
 
-async def manage_deb(device, args, mode, *artifact_args):
+async def device_script(device, args, script, mode, *arguments, capture=False):
     if args.ssh_control:
         destination = ["-F", "/dev/null", "-S", str(args.ssh_control), "-o", "ProxyCommand=false",
                        "root@legacy-se-usb"]
@@ -189,23 +192,29 @@ async def manage_deb(device, args, mode, *artifact_args):
         await afc.set_file_contents(marker, nonce.encode("ascii"))
         try:
             remote = shlex.join(["/bin/sh", "-s", "--", mode, f"{DEVICE_MEDIA}{marker}", nonce,
-                                 PACKAGE_ID, *artifact_args])
+                                 PACKAGE_ID, *arguments])
             process = await asyncio.create_subprocess_exec(
                 "ssh", "-T", "-o", f"BatchMode={batch_mode}", "-o", "NumberOfPasswordPrompts=1",
                 "-o", "ConnectTimeout=10",
                 *destination, remote, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE if capture else None,
             )
             try:
                 async with asyncio.timeout(180):
-                    await process.communicate(PACKAGE_MANAGER_SCRIPT.encode("ascii"))
+                    output, _ = await process.communicate((DEVICE_CHECK + script).encode("ascii"))
             finally:
                 if process.returncode is None:
                     process.kill()
                     await process.wait()
             if process.returncode:
-                raise RuntimeError(f"Device package manager exited with status {process.returncode}.")
+                raise RuntimeError(f"Device command exited with status {process.returncode}.")
+            return output
         finally:
             await afc.rm_single(marker)
+
+
+async def manage_deb(device, args, mode, *artifact_args):
+    await device_script(device, args, PACKAGE_MANAGER_SCRIPT, mode, *artifact_args)
     state = "installed" if mode == "install" else "removed"
     print(f"{PACKAGE_ID} {state}.")
 

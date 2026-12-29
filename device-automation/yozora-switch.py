@@ -6,13 +6,65 @@ import asyncio
 from io import BytesIO
 import logging
 from pathlib import Path
+import plistlib
 import sys
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from PIL import Image
 
-from device import APPS, ScreenshotService, launch_app, private_file, usb_device
+from device import (
+    APPS, DEVICE_MEDIA, AfcService, ScreenshotService, add_ssh_options, device_script,
+    launch_app, private_file, usb_device,
+)
 from ui import check_display, interact
+
+
+PREFERENCE_SCRIPT = """\
+file="/var/mobile/Library/Preferences/$package.plist"
+[ -f "$file" ] && [ ! -L "$file" ] || fail 'Set the Yozora switch once in Settings.'
+if [ "$mode" = write ]; then
+    umask 077
+    temp=$(mktemp "$file.XXXXXX")
+    trap 'rm -f "$temp"' EXIT
+    cat "$6" > "$temp"
+    chown mobile:mobile "$temp"
+    chmod 600 "$temp"
+    cmp -s "$5" "$file" || fail 'Settings changed during the check.'
+    mv -f "$temp" "$file"
+fi
+cat "$file"
+"""
+
+
+async def set_preference(args):
+    enabled = args.state == "on"
+    async with asyncio.timeout(60), usb_device() as device:
+        original = await device_script(device, args, PREFERENCE_SCRIPT, "read", capture=True)
+        settings = plistlib.loads(original)
+        if not isinstance(settings, dict) or "Enabled" not in settings:
+            raise ValueError("Expected a Yozora switch preference.")
+        if settings["Enabled"] != enabled:
+            settings["Enabled"] = enabled
+            updated = plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)
+            async with AfcService(device) as files:
+                paths = []
+                try:
+                    for data in (original, updated):
+                        path = f"/.legacy-se-{uuid4().hex}.plist"
+                        paths.append(path)
+                        await files.set_file_contents(path, data)
+                        if await files.get_file_contents(path) != data:
+                            raise RuntimeError("Preference transfer mismatch.")
+                    result = await device_script(device, args, PREFERENCE_SCRIPT, "write",
+                                                 *(DEVICE_MEDIA + path for path in paths), capture=True)
+                    if result != updated:
+                        raise RuntimeError("Preference readback mismatch.")
+                finally:
+                    for path in paths:
+                        if await files.exists(path):
+                            await files.rm_single(path)
+    print(f"Yozora preference {args.state}. Reopen the host to load it.")
 
 
 def switch_state(image, y):
@@ -78,9 +130,14 @@ async def run(enabled):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", choices=["on", "off"])
+    add_ssh_options(parser, required=False)
+    args = parser.parse_args()
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(parser.parse_args().state == "on"))
+        if args.ssh_control or args.ssh_host or args.ssh_usb:
+            asyncio.run(set_preference(args))
+        else:
+            asyncio.run(run(args.state == "on"))
     except (RuntimeError, OSError, ValueError) as error:
         sys.exit(f"Settings: {error}")
     except Exception as error:
