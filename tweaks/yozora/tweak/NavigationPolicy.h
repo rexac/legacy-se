@@ -2,7 +2,7 @@
 #import "EngineView.h"
 #import <WebKit/WebKit.h>
 
-void LSBindPolicy(UIView *host, LSEngineView *page, NSURL *authorizedURL);
+void LSBindPolicy(UIView *host, LSEngineView *page, NSURLRequest *request, BOOL authorized);
 void LSCancelAuthorization(UIView *view);
 WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load,
                                  BOOL (^start)(WKWebView *, WKNavigation *));

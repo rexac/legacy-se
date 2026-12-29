@@ -28,6 +28,11 @@ static NSURL *DocumentURL(NSURL *url) {
     return parts.URL ?: url;
 }
 
+static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
+    return [DocumentURL(request.URL) isEqual:DocumentURL(initial.URL)] &&
+           [request.HTTPMethod isEqual:initial.HTTPMethod];
+}
+
 void LSCancelAuthorization(UIView *view) {
     LSAuthorization *gate = objc_getAssociatedObject(view, &authorizationKey);
     if (!gate) return;
@@ -57,8 +62,7 @@ void LSCancelAuthorization(UIView *view) {
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
         return;
     }
-    if (![DocumentURL(action.request.URL) isEqual:DocumentURL(self.request.URL)] ||
-        ![action.request.HTTPMethod isEqual:self.request.HTTPMethod]) {
+    if (!MatchesRequest(action.request, self.request)) {
         NSLog(@"LegacySE: using system transformed request");
         LSCancelAuthorization(view);
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
@@ -132,14 +136,14 @@ WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP loa
 @implementation LSResponse
 @end
 
-static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
+static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorizedRequest) {
     __weak WKWebView *weakView = view;
     if ([view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
-        __block NSURL *initial = authorizedURL;
+        __block NSURLRequest *initial = authorizedRequest;
         page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
                                NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
             if (main && initial) {
-                BOOL approved = [DocumentURL(request.URL) isEqual:DocumentURL(initial)] && [request.HTTPMethod isEqual:@"GET"];
+                BOOL approved = MatchesRequest(request, initial);
                 initial = nil;
                 if (approved) {
                     reply(YES);
@@ -201,19 +205,24 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
     }
 }
 
-void LSBindPolicy(UIView *host, LSEngineView *page, NSURL *authorizedURL) {
+void LSBindPolicy(UIView *host, LSEngineView *page, NSURLRequest *original, BOOL authorized) {
     page.requestPolicy = nil;
     page.responsePolicy = nil;
     if ([host isKindOfClass:WKWebView.class]) {
-        BindWK((WKWebView *)host, page, authorizedURL);
+        BindWK((WKWebView *)host, page, authorized ? original : nil);
         return;
     }
     __weak UIWebView *weakView = (UIWebView *)host;
     if (![weakView.delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) return;
+    __block NSURLRequest *initial = original;
     page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
                            NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
         UIWebView *view = weakView;
         id<UIWebViewDelegate> delegate = view.delegate;
+        if (main && initial) {
+            if (MatchesRequest(request, initial)) request = initial;
+            initial = nil;
+        }
         UIWebViewNavigationType kind = details.type < 0 ? UIWebViewNavigationTypeOther : details.type;
         BOOL needed = [delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)];
         reply(view && (!needed || [delegate webView:view shouldStartLoadWithRequest:request navigationType:kind]));

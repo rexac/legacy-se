@@ -19,6 +19,7 @@ static BOOL enabled;
 static char engineKey;
 static char stateKey;
 static char restoreKey;
+static char requestKey;
 
 static LSEngineView *Engine(UIView *host) {
     return objc_getAssociatedObject(host, &engineKey);
@@ -82,6 +83,7 @@ static void Detach(UIView *host) {
     [page removeFromSuperview];
     objc_setAssociatedObject(host, &engineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(host, &restoreKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(host, &requestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [hosts removeObject:host];
 }
 
@@ -110,6 +112,26 @@ static void Changed(CFNotificationCenterRef center, void *observer, CFStringRef 
     dispatch_async(dispatch_get_main_queue(), ^{ Refresh(); });
 }
 
+static BOOL SupportedHeaders(NSDictionary<NSString *, NSString *> *headers) {
+    static NSSet *allowed;
+    static NSCharacterSet *invalidName, *invalidValue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        allowed = [NSSet setWithArray:@[@"accept", @"accept-language", @"content-type", @"user-agent"]];
+        NSString *characters = @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+        invalidName = [NSCharacterSet characterSetWithCharactersInString:characters].invertedSet;
+        invalidValue = [NSCharacterSet characterSetWithRange:NSMakeRange(32, 95)].invertedSet;
+    });
+    for (NSString *name in headers) {
+        NSString *lower = name.lowercaseString;
+        if (![allowed containsObject:lower] && ![lower hasPrefix:@"x-"]) return NO;
+        if ([name rangeOfCharacterFromSet:invalidName].location != NSNotFound ||
+            !headers[name].length || [headers[name] rangeOfCharacterFromSet:invalidValue].location != NSNotFound)
+            return NO;
+    }
+    return YES;
+}
+
 static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
     if (!enabled) return NO;
     if (!NSThread.isMainThread || (!request && !html)) {
@@ -127,11 +149,13 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
         eligible = NO;
     }
     if (request) {
-        if (![request.HTTPMethod isEqualToString:@"GET"] || request.HTTPBody || request.HTTPBodyStream) {
+        BOOL post = [request.HTTPMethod isEqual:@"POST"];
+        BOOL get = [request.HTTPMethod isEqual:@"GET"] && !request.HTTPBody;
+        if ((!get && !post) || request.HTTPBodyStream) {
             NSLog(@"LegacySE: using system request body or method");
             eligible = NO;
         }
-        if (request.allHTTPHeaderFields.count) {
+        if (!SupportedHeaders(request.allHTTPHeaderFields)) {
             NSLog(@"LegacySE: using system request headers");
             eligible = NO;
         }
@@ -184,9 +208,10 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         page = [[viewClass alloc] initWithFrame:PageFrame(host) privateStore:store];
     }
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
-    LSBindPolicy(host, page, authorized ? url : nil);
+    request = [request copy];
+    LSBindPolicy(host, page, request, authorized);
     BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
-                        : [page loadURL:url];
+                        : [page loadRequest:request];
     if (!started) {
         NSLog(@"LegacySE: engine unavailable, using system navigation");
         Detach(host);
@@ -209,7 +234,11 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
             else [(UIWebView *)view loadRequest:request];
         }
     };
+    // Restoring the native view must never submit a form a second time.
+    if ([request.HTTPMethod isEqual:@"POST"]) restore = nil;
     objc_setAssociatedObject(host, &restoreKey, restore, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    if ([host isKindOfClass:UIWebView.class])
+        objc_setAssociatedObject(host, &requestKey, request, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [host bringSubviewToFront:page];
     NSLog(@"LegacySE: page attached");
     return page;
@@ -279,6 +308,8 @@ static void StartUI(UIWebView *host, LSEngineView *page) {
     __weak UIWebView *weakHost = host;
     page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
         UIWebView *view = weakHost;
+        if (view && (event == LSPageStart || event == LSRedirect))
+            objc_setAssociatedObject(view, &requestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         id<UIWebViewDelegate> delegate = view.delegate;
         if ((event == LSHostStart || event == LSPageStart) && [delegate respondsToSelector:@selector(webViewDidStartLoad:)])
             [delegate webViewDidStartLoad:view];
@@ -296,6 +327,8 @@ static void HookUIRequest(void) {
     method_setImplementation(method, imp_implementationWithBlock(^NSURLRequest *(UIWebView *host) {
         LSEngineView *page = Engine(host);
         if (!page) return ((id (*)(id, SEL))original)(host, selector);
+        NSURLRequest *initial = objc_getAssociatedObject(host, &requestKey);
+        if (initial) return initial;
         NSURL *url = page.URL;
         return url ? [NSURLRequest requestWithURL:url] : nil;
     }));

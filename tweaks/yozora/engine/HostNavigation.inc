@@ -2,9 +2,34 @@
 // Included in yozora_core.cpp. The table belongs to the WebCore thread, so a
 // warm build can use the upstream core layout in every other translation unit.
 #include "HostNavigation.h"
+#include "FormData.h"
 #include "SecurityOrigin.h"
 #include <unordered_map>
 #include <vector>
+
+// Copy the caller's bytes before releasing the UIKit request. Construct the
+// WebCore objects on the core thread, scoped to this navigation only.
+struct LSRequestData {
+    std::vector<std::pair<std::string, std::string>> headers;
+    std::vector<uint8_t> body;
+    bool post;
+    double timeout;
+
+    void apply(WebCore::ResourceRequest& request) const
+    {
+        using namespace WebCore;
+        using namespace WTF::StringLiterals;
+        request.setTimeoutInterval(timeout);
+        for (const auto& [name, value] : headers)
+            request.setHTTPHeaderField(String::fromUTF8(name.c_str()), String::fromUTF8(value.c_str()));
+        if (!headers.empty())
+            request.setCachePolicy(ResourceRequestCachePolicy::DoNotUseAnyCache);
+        if (post) {
+            request.setHTTPMethod("POST"_s);
+            request.setHTTPBody(FormData::create(std::span<const uint8_t> { body.data(), body.size() }));
+        }
+    }
+};
 
 struct LSPageObserver {
     LSObserver callback;

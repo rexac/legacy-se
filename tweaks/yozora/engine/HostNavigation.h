@@ -25,6 +25,9 @@ typedef struct {
     const char *value;
 } LSHeader;
 
+int LSLoadRequest(yozora_core *, const char *url, const LSHeader *, size_t count,
+                  int post, const uint8_t *body, size_t length, double timeout);
+
 typedef struct {
     int type;
     int sourceMainFrame;

@@ -23,7 +23,7 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame
 @property(nonatomic, copy) LSResponsePolicy responsePolicy;
 @property(nonatomic, copy) NSArray<NSString *> *handlerNames;
 @property(nonatomic, copy) void (^scriptMessage)(NSString *name, id body, NSURL *address, NSURL *origin, BOOL mainFrame);
-- (BOOL)loadURL:(NSURL *)URL;
+- (BOOL)loadRequest:(NSURLRequest *)request;
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
 - (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;
 - (NSString *)evaluateString:(NSString *)script;

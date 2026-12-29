@@ -69,6 +69,8 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 登录用例在手机本机运行，每轮使用独立地址。对照 wk-login、ui-login 和相应的 return 截图，检查 Policy OK、Cookie OK 和 App return OK。WK 检查请求取消、响应取消和正常放行。正常加载的回调顺序为 start → 302 → commit → finish，四次回调应使用同一个 WKNavigation 对象。UI 检查导航许可、start → finish 和最终的 request.URL。
 
+开启组的 wk-post、ui-post 截图检查 POST OK、Policy OK 和 BigInt。回环服务核对请求头与二进制正文，统计提交次数，并检查 302 后的 GET 请求和 Cookie。
+
 ## Alook
 
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。

@@ -201,9 +201,21 @@
     else if (_mainReceived && _frameReceived) _status.text = @"Frame origins OK";
 }
 
+- (void)showLogin:(BOOL)submit {
+    BOOL wk = _api.selectedSegmentIndex == 0;
+    LoginCheck *login = [[LoginCheck alloc] initWithFrame:_page.frame];
+    [_page removeFromSuperview];
+    _page = login;
+    [self.view addSubview:login];
+    _status.text = wk ? @"WK sign-in" : @"UI sign-in";
+    [_test setTitle:submit ? @"Reset" : @"POST" forState:UIControlStateNormal];
+    [login startWithWK:wk submit:submit];
+}
+
 - (void)runTest {
     if ([_page isKindOfClass:LoginCheck.class]) {
-        [self loadPage];
+        if ([_test.currentTitle isEqual:@"POST"]) [self showLogin:YES];
+        else [self loadPage];
         return;
     }
     if (_api.selectedSegmentIndex == 2) {
@@ -228,13 +240,7 @@
     _document = _document % choices.count + 1;
     [_test setTitle:choices[_document % choices.count] forState:UIControlStateNormal];
     if (_document == choices.count) {
-        LoginCheck *login = [[LoginCheck alloc] initWithFrame:_page.frame];
-        [_page removeFromSuperview];
-        _page = login;
-        [self.view addSubview:login];
-        _status.text = wk ? @"WK sign-in" : @"UI sign-in";
-        [_test setTitle:@"Reset" forState:UIControlStateNormal];
-        [login startWithWK:wk];
+        [self showLogin:NO];
         return;
     }
     if (_document == 4) {

@@ -19,7 +19,28 @@
      if (!current_options().external_links)
          return false;
      // a script that navigates on its own, a history step or a reload is not a person following a link; a button
-@@ -857,6 +862,8 @@
+@@ -812,7 +817,7 @@
+ enum class LoadKind { Navigate, Reload, History };
+
+ // the caller already holds a navigation token for this address
+-static void start_load(yozora_core& core, const char* address, LoadKind kind)
++static void start_load(yozora_core& core, const char* address, LoadKind kind, const LSRequestData* input = nullptr)
+ {
+     // a back or forward load shows stored copies of the page and of everything it pulls in
+     setYozoraHistoryLoad(*core.page, kind == LoadKind::History);
+@@ -826,7 +831,10 @@
+     core.page_error = YOZORA_PAGE_ERROR_OTHER;
+     core.progress = 0.05f;
+     ResourceRequest request(WTF::move(url));
+-    request.setTimeoutInterval(30);
++    if (input)
++        input->apply(request);
++    else
++        request.setTimeoutInterval(30);
+     if (kind == LoadKind::Reload)
+         request.setCachePolicy(ResourceRequestCachePolicy::ReloadIgnoringCacheData);
+     else if (kind == LoadKind::History)
+@@ -857,12 +865,14 @@
 
  static void fail_load(yozora_core& core, const char* message)
  {
@@ -28,7 +49,50 @@
      yozora_core_message(core, message);
      core.page_error = YOZORA_PAGE_ERROR_OTHER;
      core.state = YOZORA_LOAD_FAILED;
-@@ -1024,10 +1031,12 @@
+ }
+
+-static void core_load(yozora_core& core, const char* input)
++static void core_load(yozora_core& core, const char* input, const LSRequestData* options = nullptr)
+ {
+     auto acknowledge = makeScopeExit([&] { load_started(core); });
+     URL url({ }, String::fromUTF8(input));
+@@ -877,7 +887,7 @@
+         std::snprintf(message, sizeof(message), "Не удалось начать переход: %s", yozora_status_string(status));
+         return fail_load(core, message);
+     }
+-    start_load(core, text.data(), LoadKind::Navigate);
++    start_load(core, text.data(), LoadKind::Navigate, options);
+ }
+
+ // a page that is given as text: the saved page and the reader page. the address is the page's own, so relative addresses, the history entry and
+@@ -930,6 +940,26 @@
+     return 1;
+ }
+
++extern "C" int LSLoadRequest(yozora_core* core, const char* url, const LSHeader* fields, size_t count,
++    int post, const uint8_t* body, size_t length, double timeout)
++{
++    if (!core || !url || strnlen(url, 4096) >= 4096 || !has_http_prefix(url))
++        return 0;
++    LSRequestData data { };
++    data.post = post;
++    data.timeout = timeout;
++    if (length)
++        data.body.assign(body, body + length);
++    for (size_t i = 0; i < count; ++i)
++        data.headers.emplace_back(fields[i].name, fields[i].value);
++    free_stuck_script();
++    mark_loading(*core);
++    YozoraCoreThread::post([core, address = std::string(url), data = std::move(data)] {
++        core_load(*core, address.c_str(), &data);
++    });
++    return 1;
++}
++
+ // the page may be busy for seconds, so the call only checks the text and queues the load, other failures show as a failed state
+ extern "C" int yozora_core_load(yozora_core* core, const char* input, char* error, size_t capacity)
+ {
+@@ -1024,10 +1054,12 @@
      core.progress = 0.05f;
      if (core.begun) {
          core.begun = false;
@@ -41,7 +105,7 @@
      if (yozora_navigation_begin(core.navigation, text.data(), &core.token) != YOZORA_OK) {
          core.token = 0;
          return;
-@@ -1044,8 +1053,10 @@
+@@ -1044,8 +1076,10 @@
          frame.loader().stopAllLoaders();
          return;
      }
@@ -53,7 +117,7 @@
  }
 
  // the desktop mode lays the page out 980 points wide where the zoom floor allows: a 390 point view reaches 50
-@@ -1096,6 +1107,7 @@
+@@ -1096,6 +1130,7 @@
      core.url = text;
      core.committed = true;
      core.document_shown = true;
@@ -61,7 +125,7 @@
      core.title = CString();
      core.secure = url.protocolIs("https"_s);
      refresh_history_flags(core);
-@@ -1116,10 +1128,12 @@
+@@ -1116,10 +1151,12 @@
      snprintf(core.visit.title, sizeof(core.visit.title), "%s", core.title.data() ? core.title.data() : "");
      core.visit.time_ms = now_ms();
      core.visit_ready = true;
@@ -74,7 +138,7 @@
      core.download_handoff = true;
      core.download_navigation = true;
      yozora_navigation_cancel(core.navigation, core.token);
-@@ -1136,6 +1150,7 @@
+@@ -1136,6 +1173,7 @@
 
  void core_nav_failed(yozora_core& core, bool cancelled)
  {
@@ -92,7 +156,7 @@
  #include "YozoraIDB.h"
  #include "DatabaseProvider.h"
  #include "YozoraStorage.h"
-@@ -468,9 +469,11 @@
+@@ -468,18 +469,23 @@
              decision(PolicyAction::Ignore);
              return;
          }
@@ -105,7 +169,7 @@
          if (!allowed)
              yozora_core_message(m_core, "Неподдерживаемый адрес страницы");
          decision(allowed ? PolicyAction::Use : PolicyAction::Ignore);
-@@ -478,8 +481,11 @@
+     }
 -    void dispatchDecidePolicyForResponse(const ResourceResponse& response, const ResourceRequest&, const String&, FramePolicyFunction&& decision) final
 +    void dispatchDecidePolicyForResponse(const ResourceResponse& response, const ResourceRequest& request, const String&, FramePolicyFunction&& decision) final
      {
@@ -118,3 +182,19 @@
          if (download) {
              decision(PolicyAction::Download);
              return;
+--- a/core/core/YozoraLoaderStrategy.cpp
++++ b/core/core/YozoraLoaderStrategy.cpp
+@@ -587,6 +587,13 @@
+                 redirected.removeHTTPHeaderField(HTTPHeaderName::Authorization);
+                 redirected.removeHTTPHeaderField(HTTPHeaderName::Cookie);
+                 redirected.removeHTTPHeaderField(HTTPHeaderName::Origin);
++                // The application supplied these fields for the original host.
++                if (redirected.requester() == ResourceRequestRequester::Main) {
++                    for (const auto& field : loader->request().httpHeaderFields()) {
++                        if (field.key.startsWithIgnoringASCIICase("X-"_s))
++                            redirected.removeHTTPHeaderField(field.key);
++                    }
++                }
+                 if (!yozora_site_user_agent(loader->url()).isEmpty()) {
+                     auto* frame = loader->frame();
+                     redirected.setHTTPUserAgent(frame ? frame->loader().userAgent(next) : String::fromUTF8(yozora_user_agent()));

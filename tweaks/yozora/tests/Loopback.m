@@ -9,9 +9,10 @@
 @property(atomic, readwrite) BOOL rejectedRequestArrived;
 @property(atomic, readwrite) BOOL responseRequested;
 @property(atomic, readwrite) BOOL cookieReturned;
+@property(atomic, readwrite) NSUInteger submissions;
 @end
 
-static NSString *Response(NSString *request, SELoopback *fixture) {
+static NSString *Response(NSString *request, NSDictionary *fields, NSData *body, SELoopback *fixture) {
     NSString *state = fixture.state;
     NSString *path = [@"/" stringByAppendingString:state];
     if ([request hasPrefix:[NSString stringWithFormat:@"GET %@/reject-action HTTP/", path]])
@@ -30,7 +31,15 @@ static NSString *Response(NSString *request, SELoopback *fixture) {
                 received = YES;
         }
     }
-    if (!received && [request hasPrefix:[NSString stringWithFormat:@"GET %@/start HTTP/", path]]) {
+    BOOL get = [request hasPrefix:[NSString stringWithFormat:@"GET %@/start HTTP/", path]];
+    BOOL post = [request hasPrefix:[NSString stringWithFormat:@"POST %@/submit HTTP/", path]];
+    if (post) {
+        fixture.submissions++;
+        post = [fields[@"x-se-check"] isEqual:state] &&
+               [fields[@"content-type"] isEqual:@"application/octet-stream"] &&
+               [body isEqualToData:fixture.submission.HTTPBody];
+    }
+    if (!received && (get || post)) {
         return [NSString stringWithFormat:@"HTTP/1.1 302 Found\r\n%@Location: %@/return\r\n"
                 "Set-Cookie: %@; Path=%@/; HttpOnly; Max-Age=60\r\nContent-Length: 0\r\n\r\n",
                 headers, path, cookie, path];
@@ -64,8 +73,22 @@ static void ServeRequest(int listener, SELoopback *fixture) {
         if (length <= 0) break;
         count += length;
         NSString *request = [[NSString alloc] initWithBytes:bytes length:count encoding:NSISOLatin1StringEncoding];
-        if (![request containsString:@"\r\n\r\n"]) continue;
-        NSData *response = [Response(request, fixture) dataUsingEncoding:NSUTF8StringEncoding];
+        NSRange boundary = [request rangeOfString:@"\r\n\r\n"];
+        if (boundary.location == NSNotFound) continue;
+        NSString *head = [request substringToIndex:boundary.location];
+        NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+        for (NSString *line in [head componentsSeparatedByString:@"\r\n"]) {
+            NSRange colon = [line rangeOfString:@":"];
+            if (colon.location == NSNotFound) continue;
+            NSString *key = [line substringToIndex:colon.location].lowercaseString;
+            fields[key] = [[line substringFromIndex:NSMaxRange(colon)]
+                stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        }
+        size_t offset = NSMaxRange(boundary);
+        size_t size = [fields[@"content-length"] integerValue];
+        if (size > count - offset) continue;
+        NSData *body = [NSData dataWithBytes:bytes + offset length:size];
+        NSData *response = [Response(head, fields, body, fixture) dataUsingEncoding:NSUTF8StringEncoding];
         size_t sent = 0;
         while (sent < response.length) {
             ssize_t written = send(client, (const char *)response.bytes + sent, response.length - sent, 0);
@@ -83,6 +106,19 @@ static void ServeRequest(int listener, SELoopback *fixture) {
 
 - (void)dealloc {
     if (_listener) dispatch_source_cancel(_listener);
+}
+
+- (NSURLRequest *)submission {
+    NSURL *url = [_start.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"submit"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    [request setValue:_state forHTTPHeaderField:@"X-SE-Check"];
+    [request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+    NSMutableData *data = [[_state dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+    const uint8_t suffix[] = {0, 0xff, 13, 10};
+    [data appendBytes:suffix length:sizeof(suffix)];
+    request.HTTPBody = data;
+    return request;
 }
 
 - (instancetype)init {

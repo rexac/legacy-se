@@ -242,7 +242,7 @@
      bool cache_eligible()
      {
 -        if (has_site_headers(m_loader->url()) || !YozoraHttpCache::enabled() || !YozoraHttpCache::allowsRequest(m_loader->request()))
-+        if (m_session || has_site_headers(m_loader->url()) || !YozoraHttpCache::enabled() || !YozoraHttpCache::allowsRequest(m_loader->request()))
++        if (m_session || m_loader->request().cachePolicy() == ResourceRequestCachePolicy::DoNotUseAnyCache || has_site_headers(m_loader->url()) || !YozoraHttpCache::enabled() || !YozoraHttpCache::allowsRequest(m_loader->request()))
              return false;
          RefPtr page = m_loader->frame() ? m_loader->frame()->page() : nullptr;
          if (desktop_page(page.get()))
@@ -297,7 +297,7 @@
          m_store.reset();
          RefPtr storingPage = loader->frame() ? loader->frame()->page() : nullptr;
 -        if (!m_custom_headers && YozoraHttpCache::enabled() && !desktop_page(storingPage.get()) && YozoraHttpCache::allowsRequest(loader->request()) && parsed.expectedContentLength() <= YOZORA_HTTPCACHE_BODY_CAP) {
-+        if (!m_session && !m_custom_headers && YozoraHttpCache::enabled() && !desktop_page(storingPage.get()) && YozoraHttpCache::allowsRequest(loader->request()) && parsed.expectedContentLength() <= YOZORA_HTTPCACHE_BODY_CAP) {
++        if (!m_session && loader->request().cachePolicy() != ResourceRequestCachePolicy::DoNotUseAnyCache && !m_custom_headers && YozoraHttpCache::enabled() && !desktop_page(storingPage.get()) && YozoraHttpCache::allowsRequest(loader->request()) && parsed.expectedContentLength() <= YOZORA_HTTPCACHE_BODY_CAP) {
              StoreState state;
              if (YozoraHttpCache::storableHeaders(parsed, state.headers))
                  m_store = WTF::move(state);

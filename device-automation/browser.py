@@ -84,6 +84,8 @@ async def browser_actions(device, directory, system, safari_only=False):
         if not system:
             yield [0.21, 0.39]
             await capture(f"{tab}-return", 2)
+            yield test_button
+            await capture(f"{tab}-post", 3)
 
     yield [0.5, 0.077]
     await capture("private", 2)

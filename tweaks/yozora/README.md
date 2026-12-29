@@ -23,6 +23,7 @@
 - [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。每个 frame 在页面脚本运行前安装注册的消息接口，发送时由当前文档提供来源和主框架信息。
 - [FrameMessages.m](tweak/FrameMessages.m) 用系统 WKScriptMessage 将正文、名称、宿主视图、frame 和来源传给注册的处理器。移除处理器后撤销排队的消息。每次宿主加载页面时按注册顺序同步 WKUserScript，由 WebCore 根据文档开始、结束和主框架范围执行。
 - [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。应用允许后由 Yozora 加载，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
+- [EngineView.m](engine/EngineView.m) 按次传递 GET、内存正文 POST、超时和请求头。支持 Accept、Accept-Language、Content-Type、User-Agent 和 X- 自定义字段。跨源重定向移除主请求的 X- 字段。带自定义字段的请求跳过磁盘缓存，流式正文及其他请求策略由系统处理。关闭开关时只自动恢复 GET 和本地页面。
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
 - [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
@@ -43,6 +44,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 - WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项在 Yozora 中以 `about:blank` 加载，iOS 9.3.4 系统 UIWebView 显示 `applewebdata://`。最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
 - WK 的 Bridge 检查文档开始和结束时的脚本顺序、主页面与沙盒 iframe 的脚本范围、来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器和脚本并重新加载。
 - Login 页检查 WK、UI 的导航许可。WK 还会先取消一次请求和一次响应，检查回环服务器收到的请求和页面提交记录。通过后显示 Policy OK。登录地址返回 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
+- 在 Login 页选择 POST。回环服务检查 X-SE-Check、Content-Type 和含零字节的二进制正文。仅收到一次提交且 302 后以 GET 携带 Cookie 返回时，页面显示 POST OK。
 - Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage 和 sessionStorage。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie 和 localStorage，sessionStorage 初始为空。最后逐一回读并清理。
 - HTTPS 发起普通 GET 请求。Safari 用 SFSafariViewController 打开本机登录页。点击完成可检查初始加载回调，点击 Return to app 可检查 Safari 服务向 SE Browser 回传的 state 和本轮 HttpOnly Cookie。
 

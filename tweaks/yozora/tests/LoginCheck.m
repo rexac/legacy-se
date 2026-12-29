@@ -10,6 +10,7 @@ static char URLObservation;
 
 @implementation LoginCheck {
     SELoopback *_fixture;
+    NSURLRequest *_request;
     UILabel *_report;
     WKNavigation *_navigation;
     UIView *_host;
@@ -40,7 +41,7 @@ static char URLObservation;
     [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
-- (void)startWithWK:(BOOL)wk {
+- (void)startWithWK:(BOOL)wk submit:(BOOL)submit {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _report = [[UILabel alloc] initWithFrame:CGRectMake(10, 0, self.bounds.size.width - 20, 84)];
     _report.autoresizingMask = UIViewAutoresizingFlexibleWidth;
@@ -55,7 +56,7 @@ static char URLObservation;
     }
     _report.text = @"Opening sign-in page";
     CGRect frame = UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(84, 0, 0, 0));
-    NSURLRequest *request = [NSURLRequest requestWithURL:_fixture.start];
+    _request = submit ? _fixture.submission : [NSURLRequest requestWithURL:_fixture.start];
     if (wk) {
         WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
@@ -69,7 +70,7 @@ static char URLObservation;
         UIWebView *view = [[UIWebView alloc] initWithFrame:frame];
         _host = view;
         view.delegate = self;
-        [view loadRequest:request];
+        [view loadRequest:_request];
     }
     _host.autoresizingMask = self.autoresizingMask;
     [self addSubview:_host];
@@ -79,7 +80,6 @@ static char URLObservation;
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURLRequest *request = action.request;
     BOOL valid = [action isKindOfClass:WKNavigationAction.class] && action.targetFrame.isMainFrame &&
-        [request.HTTPMethod isEqual:@"GET"] &&
         [request.URL isEqual:request.mainDocumentURL];
     if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -92,8 +92,8 @@ static char URLObservation;
         });
         return;
     }
-    if (view == _host && [request.URL isEqual:_fixture.start]) {
-        _allowedRequest = valid;
+    if (view == _host && [request.URL isEqual:_request.URL]) {
+        _allowedRequest = valid && [request.HTTPMethod isEqual:_request.HTTPMethod];
         // Both target systems support allowing the URL in this browser.
         decide((WKNavigationActionPolicy)(WKNavigationActionPolicyAllow + 2));
         return;
@@ -110,7 +110,7 @@ static char URLObservation;
         dispatch_async(dispatch_get_main_queue(), ^{
             _responseCancelled = valid && [response.URL.lastPathComponent isEqual:@"reject-response"];
             decide(WKNavigationResponsePolicyCancel);
-            _navigation = [(WKWebView *)_host loadRequest:[NSURLRequest requestWithURL:_fixture.start]];
+            _navigation = [(WKWebView *)_host loadRequest:_request];
         });
         return;
     }
@@ -120,7 +120,10 @@ static char URLObservation;
 
 - (BOOL)webView:(UIWebView *)view shouldStartLoadWithRequest:(NSURLRequest *)request
     navigationType:(UIWebViewNavigationType)type {
-    if ([request.URL isEqual:_fixture.start]) _allowedRequest = [request.HTTPMethod isEqual:@"GET"];
+    if ([request.URL isEqual:_request.URL]) {
+        _allowedRequest = [request.HTTPMethod isEqual:_request.HTTPMethod] &&
+            (!_request.HTTPBody || [request.HTTPBody isEqualToData:_request.HTTPBody]);
+    }
     return YES;
 }
 
@@ -135,12 +138,15 @@ static char URLObservation;
     NSArray *expected = wk ? @[@"start", @"302", @"commit", @"finish"] : @[@"start", @"finish"];
     BOOL policy = _allowedRequest && (!wk || (_observedDestination && _actionCancelled && _responseCancelled && _allowedResponse &&
                   !_fixture.rejectedRequestArrived && _fixture.responseRequested && !_unexpectedCommit));
-    _ready = policy && [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"];
+    BOOL post = [_request.HTTPMethod isEqual:@"POST"];
+    _ready = policy && [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
+             _fixture.submissions == (post ? 1 : 0);
     NSString *engine = @"System";
     for (UIView *child in _host.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
     }
-    _report.text = [NSString stringWithFormat:@"%@ · %@ · %@", engine, _ready ? @"Cookie OK" : @"Check failed",
+    NSString *result = post ? @"POST OK" : @"Cookie OK";
+    _report.text = [NSString stringWithFormat:@"%@ · %@ · %@", engine, _ready ? result : @"Check failed",
                     policy ? @"Policy OK" : @"Policy failed"];
     _report.text = [_report.text stringByAppendingFormat:@"\n%@",
                     [_events componentsJoinedByString:@" → "]];

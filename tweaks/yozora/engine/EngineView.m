@@ -514,13 +514,20 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     } else LSRemoveHandlers(_core);
 }
 
-- (BOOL)loadURL:(NSURL *)URL {
-    char error[256];
+- (BOOL)loadRequest:(NSURLRequest *)request {
+    NSDictionary *headers = request.allHTTPHeaderFields;
+    NSMutableData *storage = [NSMutableData dataWithLength:headers.count * sizeof(LSHeader)];
+    LSHeader *fields = storage.mutableBytes;
+    size_t count = 0;
+    for (NSString *key in headers)
+        fields[count++] = (LSHeader){ key.UTF8String, [headers[key] UTF8String] };
+    NSData *body = request.HTTPBody;
     [self closeControls];
     [_page resetZoom];
     [self prepareLoad];
     ++_generation;
-    _pending = yozora_core_load(_core, URL.absoluteString.UTF8String, error, sizeof(error));
+    _pending = LSLoadRequest(_core, request.URL.absoluteString.UTF8String, storage.bytes, count,
+                             [request.HTTPMethod isEqual:@"POST"], body.bytes, body.length, request.timeoutInterval);
     return _pending;
 }
 

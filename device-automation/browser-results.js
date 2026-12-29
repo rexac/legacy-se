@@ -58,7 +58,11 @@ function run(args) {
         const login = [engine, "cookie ok", "policy ok", "start", "finish", script];
         if (tab === "wk") login.push("302", "commit");
         inspect(tab + "-login", login);
-        if (!system) inspect(tab + "-return", login.concat("app return ok"));
+        if (!system) {
+            inspect(tab + "-return", login.concat("app return ok"));
+            const post = login.map(label => label === "cookie ok" ? "post ok" : label);
+            inspect(tab + "-post", post);
+        }
     }
     inspect("bridge", ["frame origins ok", script]);
     inspect("after-bridge", [engine, "js ok", "about blank", script]);

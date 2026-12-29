@@ -2,6 +2,6 @@
 #import <UIKit/UIKit.h>
 
 @interface LoginCheck : UIView
-- (void)startWithWK:(BOOL)wk;
+- (void)startWithWK:(BOOL)wk submit:(BOOL)submit;
 - (BOOL)receiveURL:(NSURL *)url;
 @end
