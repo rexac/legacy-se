@@ -47,6 +47,7 @@ python browser.py /tmp/yozora-on
 python browser.py /tmp/yozora-editing --editing
 python browser.py /tmp/yozora-post --post
 python browser.py /tmp/yozora-stores --stores
+python browser.py /tmp/yozora-documents --documents
 python browser.py /tmp/safari-on --safari
 osascript -l JavaScript browser-results.js /tmp/yozora-on
 python yozora-switch.py off
@@ -64,11 +65,12 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 
 `browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
 
-以下三项通过 USB 开发服务直接启动 SE Browser，由应用执行操作，Mac 截图并检查结果。每次选一项，首次失败即停止。
+以下检查通过 USB 开发服务直接启动 SE Browser，由应用执行操作，Mac 截图并检查结果。每次选一项，首次失败即停止。
 
 - `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
 - `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。
 - `--stores` 在四个 WK 页面间检查数据读写和清理。截图应显示 Stores isolated。
+- `--documents` 在 WK 和 UI 中分别用相同基址加载不同编码的 HTML 和纯文本，检查原始字节、文档类型、刷新、后退、前进和历史分支。两张截图应显示 Documents OK。
 
 ### 前台卸载恢复
 

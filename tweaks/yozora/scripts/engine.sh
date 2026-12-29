@@ -28,6 +28,12 @@ checkout() {
 
 checkout sqmrak/yozora "$YOZORA_REV" "$base/yozora"
 cd "$base/yozora"
+# Check the document slots against the pinned navigation implementation before cross-compiling.
+cc -c core/yozora_navigation.c -o "$base/navigation.o"
+cc -c core/yozora_types.c -o "$base/types.o"
+c++ -std=c++20 -Icore -I"$adapter/engine" "$adapter/tests/DocumentHistory.cpp" \
+    "$base/navigation.o" "$base/types.o" -o "$base/check-history"
+"$base/check-history"
 python3 -B "$adapter/scripts/prepare.py"
 if [[ ! -f "$kit/ready" ]]; then
     curl --retry 3 -fsSL "$TOOLCHAIN_URL" -o "$base/toolchain.tar.xz"

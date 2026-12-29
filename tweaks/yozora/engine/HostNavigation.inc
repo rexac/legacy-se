@@ -4,6 +4,7 @@
 #include "HostNavigation.h"
 #include "FormData.h"
 #include "SecurityOrigin.h"
+#include "DocumentHistory.h"
 #include <unordered_map>
 #include <vector>
 
@@ -38,6 +39,7 @@ struct LSPageObserver {
     uint64_t current { 0 };
     LSPolicyObserver action { nullptr };
     LSPolicyObserver response { nullptr };
+    LSDocumentHistory<WebCore::SubstituteData> documents { };
 };
 
 struct PendingPolicy {
@@ -93,7 +95,7 @@ extern "C" void LSUnobserve(yozora_core* core)
         auto entry = observers.find(core);
         if (entry == observers.end())
             return;
-        auto observer = entry->second;
+        auto observer = WTF::move(entry->second);
         observers.erase(entry);
         cancelPolicies(core);
         observer.callback(observer.owner, 0, LSObserverClosed, nullptr, YOZORA_PAGE_ERROR_OTHER);
@@ -123,6 +125,8 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
     // and the new provisional load. Keep its original generation until start.
     if (event == LSHostStart)
         observer.current = observer.requested;
+    if (event == LSCommit)
+        observer.documents.commit(core.token);
     observer.callback(observer.owner, observer.current, event, url, core.page_error);
 }
 

@@ -606,11 +606,16 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL {
     NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
+    return data && [self loadData:data type:@"text/html" encoding:@"UTF-8" baseURL:URL];
+}
+
+- (BOOL)loadData:(NSData *)bytes type:(NSString *)type encoding:(NSString *)encoding baseURL:(NSURL *)URL {
     [self closeControls];
     [_page resetZoom];
     [self prepareLoad];
     ++_generation;
-    _pending = data && yozora_core_load_html(_core, data.bytes, data.length, URL.absoluteString.UTF8String);
+    _pending = LSLoadData(_core, bytes.bytes, bytes.length, type.UTF8String, encoding.UTF8String,
+                          URL.absoluteString.UTF8String);
     return _pending;
 }
 

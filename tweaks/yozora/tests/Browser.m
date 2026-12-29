@@ -6,6 +6,7 @@
 #import "LoginCheck.h"
 #import "Loopback.h"
 #import "EditingCheck.h"
+#import "DocumentCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
@@ -93,6 +94,13 @@
     NSDictionary *environment = NSProcessInfo.processInfo.environment;
     if ([environment[@"SE_RESTORE"] isEqual:@"1"]) {
         [self showRestoreCheck];
+        return;
+    }
+    NSString *documents = environment[@"SE_DOCUMENTS"];
+    if ([documents isEqual:@"WK"] || [documents isEqual:@"UI"]) {
+        DocumentCheck *check = [[DocumentCheck alloc] initWithFrame:self.view.bounds];
+        [self.view addSubview:check];
+        [check startWithWK:[documents isEqual:@"WK"]];
         return;
     }
     _api = [[UISegmentedControl alloc] initWithItems:@[@"WK", @"UI", @"Private", @"HTTPS", @"Safari"]];

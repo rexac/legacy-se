@@ -19,16 +19,17 @@
      if (!current_options().external_links)
          return false;
      // a script that navigates on its own, a history step or a reload is not a person following a link; a button
-@@ -812,7 +817,7 @@
+@@ -812,7 +817,8 @@
  enum class LoadKind { Navigate, Reload, History };
 
  // the caller already holds a navigation token for this address
 -static void start_load(yozora_core& core, const char* address, LoadKind kind)
-+static void start_load(yozora_core& core, const char* address, LoadKind kind, const LSRequestData* input = nullptr)
++static void start_load(yozora_core& core, const char* address, LoadKind kind, const LSRequestData* input = nullptr,
++    SubstituteData substitute = { })
  {
      // a back or forward load shows stored copies of the page and of everything it pulls in
      setYozoraHistoryLoad(*core.page, kind == LoadKind::History);
-@@ -826,7 +831,10 @@
+@@ -826,12 +832,15 @@
      core.page_error = YOZORA_PAGE_ERROR_OTHER;
      core.progress = 0.05f;
      ResourceRequest request(WTF::move(url));
@@ -40,7 +41,13 @@
      if (kind == LoadKind::Reload)
          request.setCachePolicy(ResourceRequestCachePolicy::ReloadIgnoringCacheData);
      else if (kind == LoadKind::History)
-@@ -857,12 +865,14 @@
+         request.setCachePolicy(ResourceRequestCachePolicy::ReturnCacheDataElseLoad);
+-    FrameLoadRequest load(*frame, WTF::move(request));
++    FrameLoadRequest load(*frame, WTF::move(request), WTF::move(substitute));
+     load.setIsRequestFromClientOrUserInput();
+     frame->loader().load(WTF::move(load));
+ }
+@@ -857,12 +866,14 @@
 
  static void fail_load(yozora_core& core, const char* message)
  {
@@ -56,19 +63,105 @@
  {
      auto acknowledge = makeScopeExit([&] { load_started(core); });
      URL url({ }, String::fromUTF8(input));
-@@ -877,7 +887,7 @@
+@@ -877,17 +888,17 @@
          std::snprintf(message, sizeof(message), "Не удалось начать переход: %s", yozora_status_string(status));
          return fail_load(core, message);
      }
 -    start_load(core, text.data(), LoadKind::Navigate);
+-}
+-
+-// a page that is given as text: the saved page and the reader page. the address is the page's own, so relative addresses, the history entry and
+-// the title bar take it, and the text is what the load receives in place of the network
+-static void core_load_html(yozora_core& core, const std::string& html, const std::string& address)
 +    start_load(core, text.data(), LoadKind::Navigate, options);
++}
++
++// App-supplied bytes use their own MIME type, encoding and base URL.
++static void core_load_document(yozora_core& core, const std::string& bytes, const std::string& address,
++    const std::string& mime, const std::string& encoding)
+ {
+     auto acknowledge = makeScopeExit([&] { load_started(core); });
+     URL url({ }, String::fromUTF8(address.c_str()));
+-    if (!url.isValid() || !url.protocolIsInHTTPFamily() || !url.user().isEmpty() || !url.password().isEmpty())
+-        return fail_load(core, "Введите HTTP или HTTPS адрес без логина и пароля");
++    if (!url.isValid() || (!url.protocolIsInHTTPFamily() && !url.isAboutBlank()) || !url.user().isEmpty() || !url.password().isEmpty())
++        return fail_load(core, "Invalid document base URL");
+     core.page->localMainFrame()->loader().stopAllLoaders();
+     auto text = url.string().utf8();
+     yozora_status status = yozora_navigation_begin(core.navigation, text.data(), &core.token);
+@@ -896,20 +907,32 @@
+         std::snprintf(message, sizeof(message), "Не удалось начать переход: %s", yozora_status_string(status));
+         return fail_load(core, message);
+     }
+-    setYozoraHistoryLoad(*core.page, false);
+-    RefPtr frame = core.page->localMainFrame();
+-    core.url = text;
+-    core.begun = true;
+-    core.state = YOZORA_LOAD_LOADING;
+-    core.page_error = YOZORA_PAGE_ERROR_OTHER;
+-    core.progress = 0.05f;
+-    ResourceRequest request(URL { url });
+-    ResourceResponse response(URL { url }, "text/html"_s, static_cast<long long>(html.size()), "UTF-8"_s);
+-    auto content = SharedBuffer::create(std::span<const uint8_t> { reinterpret_cast<const uint8_t*>(html.data()), html.size() });
++    ResourceResponse response(URL { url }, String::fromUTF8(mime.c_str()), static_cast<long long>(bytes.size()), String::fromUTF8(encoding.c_str()));
++    auto content = SharedBuffer::create(std::span<const uint8_t> { reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size() });
+     SubstituteData substitute(WTF::move(content), URL { }, WTF::move(response), SubstituteData::SessionHistoryVisibility::Visible);
+-    FrameLoadRequest load(*frame, WTF::move(request), WTF::move(substitute));
+-    load.setIsRequestFromClientOrUserInput();
+-    frame->loader().load(WTF::move(load));
++    auto it = pageObservers().find(&core);
++    if (it != pageObservers().end()) {
++        auto& history = it->second.documents;
++        history.pendingToken = core.token;
++        history.pending.emplace(substitute);
++    }
++    start_load(core, text.data(), LoadKind::Navigate, nullptr, WTF::move(substitute));
++}
++
++static void start_history_load(yozora_core& core, const char* url, LoadKind kind, size_t index)
++{
++    auto it = pageObservers().find(&core);
++    if (it != pageObservers().end()) {
++        auto document = it->second.documents.traverse(core.token, index);
++        if (document) {
++            if (!document->isValid()) {
++                yozora_navigation_fail(core.navigation, core.token, YOZORA_LIMIT);
++                return fail_load(core, "Document history limit reached");
++            }
++            return start_load(core, url, kind, nullptr, WTF::move(*document));
++        }
++    }
++    start_load(core, url, kind);
  }
 
- // a page that is given as text: the saved page and the reader page. the address is the page's own, so relative addresses, the history entry and
-@@ -930,6 +940,26 @@
-     return 1;
- }
+ static bool has_http_prefix(const char* text)
+@@ -919,14 +942,41 @@
 
+ extern "C" int yozora_core_load_html(yozora_core* core, const char* html, size_t length, const char* base_url)
+ {
+-    // a saved page holds at most what yozora_pagesave.h allows, a text over that is not a page this core made
+-    if (!core || !html || !length || length > (96u << 20) || !base_url || strnlen(base_url, 4096) >= 4096 || !has_http_prefix(base_url))
++    return LSLoadData(core, html, length, "text/html", "UTF-8", base_url);
++}
++
++extern "C" int LSLoadData(yozora_core* core, const char* bytes, size_t length, const char* mime,
++    const char* encoding, const char* baseURL)
++{
++    if (!core || (!bytes && length) || length > documentBudget || !mime || !encoding
++        || !baseURL || strnlen(baseURL, 4096) >= 4096 || (!has_http_prefix(baseURL) && std::strcmp(baseURL, "about:blank")))
+         return 0;
+     free_stuck_script();
+     mark_loading(*core);
+-    std::string body(html, length);
+-    std::string address(base_url);
+-    YozoraCoreThread::post([core, body = std::move(body), address = std::move(address)] { core_load_html(*core, body, address); });
++    YozoraCoreThread::post([core, body = std::string(bytes ? bytes : "", length), address = std::string(baseURL),
++                             type = std::string(mime), charset = std::string(encoding)] {
++        core_load_document(*core, body, address, type, charset);
++    });
++    return 1;
++}
++
 +extern "C" int LSLoadRequest(yozora_core* core, const char* url, const LSHeader* fields, size_t count,
 +    int post, const uint8_t* body, size_t length, double timeout)
 +{
@@ -86,13 +179,28 @@
 +    YozoraCoreThread::post([core, address = std::string(url), data = std::move(data)] {
 +        core_load(*core, address.c_str(), &data);
 +    });
-+    return 1;
-+}
-+
- // the page may be busy for seconds, so the call only checks the text and queues the load, other failures show as a failed state
- extern "C" int yozora_core_load(yozora_core* core, const char* input, char* error, size_t capacity)
- {
-@@ -1024,10 +1054,12 @@
+     return 1;
+ }
+
+@@ -961,7 +1011,7 @@
+     yozora_navigation_snapshot snapshot;
+     if (yozora_navigation_read(core.navigation, &snapshot) != YOZORA_OK)
+         return;
+-    start_load(core, snapshot.pending_url, LoadKind::History);
++    start_history_load(core, snapshot.pending_url, LoadKind::History, snapshot.current_index + direction);
+ }
+
+ // the answer is what the last published state allowed, the core thread checks it again
+@@ -997,7 +1047,7 @@
+         yozora_navigation_snapshot snapshot;
+         if (yozora_navigation_read(core->navigation, &snapshot) != YOZORA_OK)
+             return;
+-        start_load(*core, snapshot.pending_url, LoadKind::Reload);
++        start_history_load(*core, snapshot.pending_url, LoadKind::Reload, snapshot.current_index);
+     });
+     return 1;
+ }
+@@ -1024,10 +1074,12 @@
      core.progress = 0.05f;
      if (core.begun) {
          core.begun = false;
@@ -105,7 +213,7 @@
      if (yozora_navigation_begin(core.navigation, text.data(), &core.token) != YOZORA_OK) {
          core.token = 0;
          return;
-@@ -1044,8 +1076,10 @@
+@@ -1044,8 +1096,10 @@
          frame.loader().stopAllLoaders();
          return;
      }
@@ -117,7 +225,7 @@
  }
 
  // the desktop mode lays the page out 980 points wide where the zoom floor allows: a 390 point view reaches 50
-@@ -1096,6 +1130,7 @@
+@@ -1096,6 +1150,7 @@
      core.url = text;
      core.committed = true;
      core.document_shown = true;
@@ -125,7 +233,7 @@
      core.title = CString();
      core.secure = url.protocolIs("https"_s);
      refresh_history_flags(core);
-@@ -1116,10 +1151,12 @@
+@@ -1116,10 +1171,12 @@
      snprintf(core.visit.title, sizeof(core.visit.title), "%s", core.title.data() ? core.title.data() : "");
      core.visit.time_ms = now_ms();
      core.visit_ready = true;
@@ -138,7 +246,7 @@
      core.download_handoff = true;
      core.download_navigation = true;
      yozora_navigation_cancel(core.navigation, core.token);
-@@ -1136,6 +1173,7 @@
+@@ -1136,6 +1193,7 @@
 
  void core_nav_failed(yozora_core& core, bool cancelled)
  {

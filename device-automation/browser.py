@@ -136,7 +136,7 @@ async def check_in_app(device, directory, check, transport):
                 await check_display(device)
             async with asyncio.timeout(12):
                 await processes.launch(APPS["browser"], environment={f"SE_{check.upper()}": api}, kill_existing=True)
-            await asyncio.sleep(10 if check == "stores" else 7)
+            await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
             name = "stores" if check == "stores" else f"{api.lower()}-{check}"
             await check_result(device, directory / f"{name}.png", check, api.lower())
             print(f"{api} {check} OK", flush=True)
@@ -163,6 +163,7 @@ if __name__ == "__main__":
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
     for name, description in (("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
                               ("stores", "Private WK store isolation"),
+                              ("documents", "Document encodings, reload and back/forward history"),
                               ("uninstall", "Remove Yozora and check both active views in SE Browser")):
         modes.add_argument(f"--{name}", dest="in_app", action="store_const", const=name, help=description)
     add_ssh_options(parser, required=False)

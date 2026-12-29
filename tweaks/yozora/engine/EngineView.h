@@ -25,6 +25,7 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame
 @property(nonatomic, copy) void (^scriptMessage)(NSString *name, id body, NSURL *address, NSURL *origin, BOOL mainFrame);
 - (BOOL)loadRequest:(NSURLRequest *)request;
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
+- (BOOL)loadData:(NSData *)bytes type:(NSString *)type encoding:(NSString *)encoding baseURL:(NSURL *)URL;
 - (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;
 - (NSString *)evaluateString:(NSString *)script;
 - (BOOL)goBack;

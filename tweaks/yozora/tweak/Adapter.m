@@ -158,9 +158,38 @@ static BOOL SupportedHeaders(NSDictionary<NSString *, NSString *> *headers) {
     return YES;
 }
 
-static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
+// Capture mutable arguments before loading. Switching back to the native view
+// must use the same API and bytes that the app originally provided.
+@interface LSInlineDocument : NSObject
+@property(nonatomic, copy) NSString *html;
+@property(nonatomic, copy) NSData *bytes;
+@property(nonatomic, copy) NSString *type;
+@property(nonatomic, copy) NSString *encoding;
+@end
+
+@implementation LSInlineDocument
+- (BOOL)loadInPage:(LSEngineView *)page baseURL:(NSURL *)url {
+    NSURL *base = url ?: [NSURL URLWithString:@"about:blank"];
+    if (_html) return [page loadHTML:_html baseURL:base];
+    return [page loadData:_bytes type:_type.lowercaseString encoding:_encoding baseURL:base];
+}
+
+- (void)restoreInView:(UIView *)view baseURL:(NSURL *)url {
+    if ([view isKindOfClass:WKWebView.class]) {
+        WKWebView *wk = (WKWebView *)view;
+        if (_html) [wk loadHTMLString:_html baseURL:url];
+        else [wk loadData:_bytes MIMEType:_type characterEncodingName:_encoding baseURL:url];
+    } else {
+        UIWebView *ui = (UIWebView *)view;
+        if (_html) [ui loadHTMLString:_html baseURL:url];
+        else [ui loadData:_bytes MIMEType:_type textEncodingName:_encoding baseURL:url];
+    }
+}
+@end
+
+static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDocument *document) {
     if (!enabled) return NO;
-    if (!NSThread.isMainThread || (!request && !html)) {
+    if (!NSThread.isMainThread || (!request && !document)) {
         NSLog(@"LegacySE: using system load context");
         return NO;
     }
@@ -168,7 +197,7 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
     // Report only fixed capability labels. One request can require several features.
     BOOL eligible = YES;
     NSString *scheme = url.scheme.lowercaseString;
-    BOOL blank = html && (!url || [url.absoluteString isEqualToString:@"about:blank"]);
+    BOOL blank = document && (!url || [url.absoluteString isEqualToString:@"about:blank"]);
     BOOL web = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
     if (!blank && (!web || !url.host.length || url.user || url.password)) {
         NSLog(@"LegacySE: using system URL handler");
@@ -205,9 +234,9 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
     return eligible;
 }
 
-static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html, BOOL authorized) {
+static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDocument *document, BOOL authorized) {
     LSCancelAuthorization(host);
-    if (!Eligible(host, url, request, html)) {
+    if (!Eligible(host, url, request, document)) {
         Detach(host);
         return nil;
     }
@@ -237,8 +266,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
     request = [request copy];
     LSBindPolicy(host, page, request, authorized);
-    BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
-                        : [page loadRequest:request];
+    BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:request];
     if (!started) {
         NSLog(@"LegacySE: engine unavailable, using system navigation");
         Detach(host);
@@ -253,13 +281,9 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     __weak UIView *weakHost = host;
     void (^restore)(void) = ^{
         UIView *view = weakHost;
-        if ([view isKindOfClass:WKWebView.class]) {
-            if (html) [(WKWebView *)view loadHTMLString:html baseURL:url];
-            else [(WKWebView *)view loadRequest:request];
-        } else {
-            if (html) [(UIWebView *)view loadHTMLString:html baseURL:url];
-            else [(UIWebView *)view loadRequest:request];
-        }
+        if (document) [document restoreInView:view baseURL:url];
+        else if ([view isKindOfClass:WKWebView.class]) [(WKWebView *)view loadRequest:request];
+        else [(UIWebView *)view loadRequest:request];
     };
     // Restoring the native view must never submit a form a second time.
     if ([request.HTTPMethod isEqual:@"POST"]) restore = nil;
@@ -361,6 +385,15 @@ static void HookUIRequest(void) {
     }));
 }
 
+static LSEngineView *OpenHTML(UIView *host, NSString *source, NSURL *url) {
+    LSInlineDocument *document = nil;
+    if (enabled && source) {
+        document = [LSInlineDocument new];
+        document.html = source;
+    }
+    return Open(host, url, nil, document, NO);
+}
+
 static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) return;
@@ -369,7 +402,7 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     if (wk && html) {
         loadSystemHTML = (WKNavigation *(*)(WKWebView *, SEL, NSString *, NSURL *))original;
         block = ^WKNavigation *(WKWebView *host, NSString *source, NSURL *url) {
-            LSEngineView *page = Open(host, url, nil, source, NO);
+            LSEngineView *page = OpenHTML(host, source, url);
             if (page) return StartWK(host, page, nil);
             return ((id (*)(id, SEL, id, id))original)(host, selector, source, url);
         };
@@ -392,7 +425,7 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
         };
     } else if (html) {
         block = ^(UIWebView *host, NSString *source, NSURL *url) {
-            LSEngineView *page = Open(host, url, nil, source, NO);
+            LSEngineView *page = OpenHTML(host, source, url);
             if (page) StartUI(host, page);
             else ((void (*)(id, SEL, id, id))original)(host, selector, source, url);
         };
@@ -407,10 +440,16 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
 }
 
 static LSEngineView *OpenData(UIView *host, NSData *data, NSString *mime, NSString *encoding, NSURL *url) {
-    if (enabled && [mime.lowercaseString isEqualToString:@"text/html"] &&
-        [encoding.lowercaseString isEqualToString:@"utf-8"] && data.length <= (96u << 20)) {
-        NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if (html) return Open(host, url, nil, html, NO);
+    if (enabled && data && mime.length && encoding.length && data.length <= (96u << 20) &&
+        [@[@"text/html", @"text/plain", @"text/xml", @"application/xml", @"application/xhtml+xml"]
+         containsObject:mime.lowercaseString] &&
+        [@[@"utf-8", @"utf8", @"utf-16", @"utf-16le", @"utf-16be", @"us-ascii", @"iso-8859-1",
+           @"windows-1252", @"gbk", @"gb18030", @"big5", @"shift_jis"] containsObject:encoding.lowercaseString]) {
+        LSInlineDocument *document = [LSInlineDocument new];
+        document.bytes = data;
+        document.type = mime;
+        document.encoding = encoding;
+        return Open(host, url, nil, document, NO);
     }
     if (enabled) NSLog(@"LegacySE: using system document loader");
     Detach(host);
