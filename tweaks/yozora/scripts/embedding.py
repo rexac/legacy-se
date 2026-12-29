@@ -42,4 +42,13 @@ if target.count(anchor) != 1:
     raise SystemExit("Review the YozoraCore source list before updating the engine.")
 for name in ("PageScript.cpp", "PageScript.h", "HostNavigation.inc", "HostNavigation.h"):
     shutil.copyfile(engine / name, core / name)
+client = core / "YozoraPageClient.cpp"
+source = client.read_text()
+install = "        yozora_install_gamepad(m_frame, world);"
+if source.count(install) != 1 or source.count('#include "YozoraCoreInternal.h"') != 1:
+    raise SystemExit("Review the normal-world installation point in YozoraPageClient.cpp.")
+source = source.replace('#include "YozoraCoreInternal.h"', '#include "YozoraCoreInternal.h"\n#include "PageScript.h"')
+client.write_text(source.replace(install, """        if (auto* global = m_frame.script().globalObject(world))
+            LSInstallHandlers(&m_core, ::toRef(static_cast<JSC::JSGlobalObject*>(global)));
+""" + install))
 project.write_text(target.replace(anchor, anchor + '\n        "${yozora_root}/core/core/PageScript.cpp"'))

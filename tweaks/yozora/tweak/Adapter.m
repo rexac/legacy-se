@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#import "EngineView.h"
+#import "FrameMessages.h"
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -12,7 +12,6 @@ static WKNavigation *(*loadSystemHTML)(WKWebView *, SEL, NSString *, NSURL *);
 static BOOL enabled;
 static char engineKey;
 static char restoreKey;
-static char handlersKey;
 
 static LSEngineView *Engine(UIView *host) {
     return objc_getAssociatedObject(host, &engineKey);
@@ -22,6 +21,7 @@ static void Detach(UIView *host) {
     LSEngineView *page = Engine(host);
     if (!page) return;
     page.navigationEvent = nil;
+    page.scriptMessage = nil;
     [page stopLoading];
     [page removeFromSuperview];
     objc_setAssociatedObject(host, &engineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -76,8 +76,7 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
             NSLog(@"LegacySE: using system private data store");
             return NO;
         }
-        NSSet *handlers = objc_getAssociatedObject(config.userContentController, &handlersKey);
-        if (handlers.count) {
+        if (!LSCanBridge(config.userContentController)) {
             NSLog(@"LegacySE: using system frame message handlers");
             return NO;
         }
@@ -110,6 +109,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         }
         page = [[viewClass alloc] initWithFrame:host.bounds];
     }
+    if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
     BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
                         : [page loadURL:url];
     if (!started) {
@@ -334,34 +334,6 @@ static void HookState(Class cls, SEL selector) {
     }));
 }
 
-static void HookMessageRegistration(void) {
-    // WebKit retains the handlers. Track only their names so that WebKit also
-    // supplies the frame and security origin when an app requires native messages.
-    Class cls = WKUserContentController.class;
-    SEL add = @selector(addScriptMessageHandler:name:);
-    Method registration = class_getInstanceMethod(cls, add);
-    IMP originalAdd = method_getImplementation(registration);
-    method_setImplementation(registration, imp_implementationWithBlock(^(WKUserContentController *controller,
-                                                                  id handler, NSString *name) {
-        ((void (*)(id, SEL, id, id))originalAdd)(controller, add, handler, name);
-        NSMutableSet *names = objc_getAssociatedObject(controller, &handlersKey);
-        if (!names) {
-            names = [NSMutableSet set];
-            objc_setAssociatedObject(controller, &handlersKey, names, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        [names addObject:[name copy]];
-    }));
-    SEL remove = @selector(removeScriptMessageHandlerForName:);
-    Method removal = class_getInstanceMethod(cls, remove);
-    IMP originalRemove = method_getImplementation(removal);
-    method_setImplementation(removal, imp_implementationWithBlock(^(WKUserContentController *controller,
-                                                              NSString *name) {
-        ((void (*)(id, SEL, id))originalRemove)(controller, remove, name);
-        NSMutableSet *names = objc_getAssociatedObject(controller, &handlersKey);
-        [names removeObject:name];
-    }));
-}
-
 static void HookScripts(void) {
     SEL evaluate = @selector(evaluateJavaScript:completionHandler:);
     Method wk = class_getInstanceMethod(WKWebView.class, evaluate);
@@ -428,7 +400,7 @@ __attribute__((constructor)) static void Install(void) {
         HookWKProperties();
         HookUIRequest();
         HookDocuments();
-        HookMessageRegistration();
+        LSWatchHandlers();
         HookScripts();
     }
 }

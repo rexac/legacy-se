@@ -98,7 +98,7 @@ static void ServeRequest(int listener, NSString *state) {
     }
     NSString *state = NSUUID.UUID.UUIDString;
     _state = state;
-    NSString *base = [NSString stringWithFormat:@"http://127.0.0.1:%u/%@/", ntohs(address.sin_port), state];
+    NSString *base = [NSString stringWithFormat:@"http://localhost:%u/%@/", ntohs(address.sin_port), state];
     _start = [NSURL URLWithString:[base stringByAppendingString:@"start"]];
     _destination = [NSURL URLWithString:[base stringByAppendingString:@"return"]];
     dispatch_queue_t queue = dispatch_queue_create("com.rexac.legacy-se.fixture", DISPATCH_QUEUE_SERIAL);

@@ -126,6 +126,8 @@ static BOOL StartEngine(void) {
 - (void)drawFrame:(CADisplayLink *)link;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
            pageError:(yozora_page_error)error;
+- (void)receiveMessage:(id)body handler:(NSUInteger)index generation:(uint64_t)generation
+                address:(NSURL *)address origin:(NSURL *)origin mainFrame:(BOOL)mainFrame;
 @end
 
 @interface LSFrameTarget : NSObject
@@ -162,10 +164,29 @@ static NSInteger NetworkError(yozora_page_error error) {
     }
 }
 
+static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage *message) {
+    @autoreleasepool {
+        LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
+        NSUInteger index = message->handler;
+        BOOL mainFrame = message->mainFrame;
+        NSURL *origin = message->origin ? [NSURL URLWithString:[NSString stringWithUTF8String:message->origin]] : nil;
+        NSURL *address = message->address ? [NSURL URLWithString:[NSString stringWithUTF8String:message->address]] : nil;
+        NSString *json = [[NSString alloc] initWithCharacters:message->body length:message->length];
+        NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+        id value = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingAllowFragments error:nil] : nil;
+        if (!value) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [target.view receiveMessage:value handler:index generation:generation address:address
+                                 origin:origin mainFrame:mainFrame];
+        });
+    }
+}
+
 @implementation LSEngineView {
     yozora_core *_core;
     YZPageView *_page;
     CADisplayLink *_link;
+    LSFrameTarget *_target;
     BOOL _pending;
     uint64_t _generation;
     NSURL *_callbackURL;
@@ -204,10 +225,10 @@ static NSInteger NetworkError(yozora_page_error error) {
     _page.core = _core;
     _page.delegate = self;
     [self addSubview:_page];
-    LSFrameTarget *target = [LSFrameTarget new];
-    target.view = self;
-    LSObserve(_core, NavigationChanged, (__bridge_retained void *)target);
-    _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    _target = [LSFrameTarget new];
+    _target.view = self;
+    LSObserve(_core, NavigationChanged, (__bridge_retained void *)_target);
+    _link = [CADisplayLink displayLinkWithTarget:_target selector:@selector(tick:)];
     _link.paused = YES;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self layoutIfNeeded];
@@ -220,6 +241,7 @@ static NSInteger NetworkError(yozora_page_error error) {
     _page.delegate = nil;
     _page.core = NULL;
     if (_core) {
+        LSRemoveHandlers(_core);
         LSUnobserve(_core);
         yozora_core_destroy_async(_core);
     }
@@ -372,11 +394,29 @@ static NSInteger NetworkError(yozora_page_error error) {
     _callbackURL = nil;
 }
 
+- (void)receiveMessage:(id)body handler:(NSUInteger)index generation:(uint64_t)generation
+                address:(NSURL *)address origin:(NSURL *)origin mainFrame:(BOOL)mainFrame {
+    if (generation == _generation && index < self.handlerNames.count && self.scriptMessage)
+        self.scriptMessage(self.handlerNames[index], body, address, origin, mainFrame);
+}
+
+- (void)prepareLoad {
+    LSNextLoad(_core, _generation + 1);
+    if (self.handlerNames.count) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:self.handlerNames options:0 error:nil];
+        NSString *names = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        if (names.length)
+            LSSetHandlers(_core, (__bridge void *)_target, _generation + 1, names.UTF8String, MessagePosted);
+        else LSRemoveHandlers(_core);
+    } else LSRemoveHandlers(_core);
+}
+
 - (BOOL)loadURL:(NSURL *)URL {
     char error[256];
     [self closeControls];
     [_page resetZoom];
-    LSNextLoad(_core, ++_generation);
+    [self prepareLoad];
+    ++_generation;
     _pending = yozora_core_load(_core, URL.absoluteString.UTF8String, error, sizeof(error));
     return _pending;
 }
@@ -385,7 +425,8 @@ static NSInteger NetworkError(yozora_page_error error) {
     NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
     [self closeControls];
     [_page resetZoom];
-    LSNextLoad(_core, ++_generation);
+    [self prepareLoad];
+    ++_generation;
     _pending = data && yozora_core_load_html(_core, data.bytes, data.length, URL.absoluteString.UTF8String);
     return _pending;
 }
@@ -418,7 +459,7 @@ static NSInteger NetworkError(yozora_page_error error) {
 - (BOOL)goBack {
     if (!self.canGoBack) return NO;
     [self closeControls];
-    LSNextLoad(_core, _generation + 1);
+    [self prepareLoad];
     if (!yozora_core_back(_core)) return NO;
     ++_generation;
     _pending = YES;
@@ -427,7 +468,7 @@ static NSInteger NetworkError(yozora_page_error error) {
 - (BOOL)goForward {
     if (!self.canGoForward) return NO;
     [self closeControls];
-    LSNextLoad(_core, _generation + 1);
+    [self prepareLoad];
     if (!yozora_core_forward(_core)) return NO;
     ++_generation;
     _pending = YES;
@@ -435,7 +476,8 @@ static NSInteger NetworkError(yozora_page_error error) {
 }
 - (BOOL)reload {
     [self closeControls];
-    LSNextLoad(_core, ++_generation);
+    [self prepareLoad];
+    ++_generation;
     _pending = yozora_core_reload(_core);
     return _pending;
 }

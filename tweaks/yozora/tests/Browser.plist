@@ -16,6 +16,16 @@
     </dict>
   </array>
   <key>MinimumOSVersion</key><string>9.0</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>localhost</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+      </dict>
+    </dict>
+  </dict>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UILaunchImages</key>
   <array>

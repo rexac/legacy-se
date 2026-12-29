@@ -127,20 +127,24 @@
     _messages = view.configuration.userContentController;
     [_messages addScriptMessageHandler:self name:@"frameProbe"];
     NSString *source = @"<meta name=viewport content='width=device-width'><h2>Frame messages</h2>"
-        "<script>window.webkit.messageHandlers.frameProbe.postMessage('top')</script>"
+        "<script>window.webkit.messageHandlers.frameProbe.postMessage({source:'top',values:[42,true,null]})</script>"
         "<iframe sandbox='allow-scripts' srcdoc=\"<script>"
-        "window.webkit.messageHandlers.frameProbe.postMessage('child')</script>\"></iframe>";
+        "window.webkit.messageHandlers.frameProbe.postMessage({source:'child',host:'bridge.legacy-se.invalid'})"
+        "</script>\"></iframe><script>document.write(typeof BigInt==='function'?'BigInt':'Legacy JS')</script>";
     _status.text = @"Waiting for frames";
-    [view loadHTMLString:source baseURL:[NSURL URLWithString:@"https://bridge.legacy-se.invalid/"]];
+    [view loadHTMLString:source baseURL:[NSURL URLWithString:@"https://bridge.legacy-se.invalid:8443/"]];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (_messages != controller || message.webView != _page || ![message.name isEqualToString:@"frameProbe"]) return;
     WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
     BOOL trusted = [origin.protocol isEqualToString:@"https"] &&
-                   [origin.host isEqualToString:@"bridge.legacy-se.invalid"];
-    if (message.frameInfo.isMainFrame && trusted && [message.body isEqual:@"top"]) _mainReceived = YES;
-    else if (!message.frameInfo.isMainFrame && origin && !trusted && [message.body isEqual:@"child"]) _frameReceived = YES;
+                   [origin.host isEqualToString:@"bridge.legacy-se.invalid"] && origin.port == 8443;
+    NSDictionary *body = [message.body isKindOfClass:NSDictionary.class] ? message.body : nil;
+    if (message.frameInfo.isMainFrame && trusted && [body[@"source"] isEqual:@"top"] &&
+        [body[@"values"] isEqual:@[@42, @YES, NSNull.null]]) _mainReceived = YES;
+    else if (!message.frameInfo.isMainFrame && origin && !origin.host.length &&
+             [body[@"source"] isEqual:@"child"] && [body[@"host"] isEqual:@"bridge.legacy-se.invalid"]) _frameReceived = YES;
     else _wrongOrigin = YES;
     if (_wrongOrigin) _status.text = @"Wrong frame or origin";
     else if (_mainReceived && _frameReceived) _status.text = @"Frame origins OK";

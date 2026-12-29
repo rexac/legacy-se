@@ -10,6 +10,8 @@
 @property(nonatomic, readonly) BOOL loading;
 @property(nonatomic, readonly) double progress;
 @property(nonatomic, copy) void (^navigationEvent)(LSNavigationEvent event, NSError *error);
+@property(nonatomic, copy) NSArray<NSString *> *handlerNames;
+@property(nonatomic, copy) void (^scriptMessage)(NSString *name, id body, NSURL *address, NSURL *origin, BOOL mainFrame);
 - (BOOL)loadURL:(NSURL *)URL;
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
 - (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;

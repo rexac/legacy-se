@@ -20,6 +20,22 @@ typedef enum {
 typedef void (*LSScriptReply)(void *, LSScriptResult, const uint16_t *, size_t);
 void LSRunPageScript(yozora_core *, const uint16_t *, size_t, int synchronous, LSScriptReply, void *);
 
+typedef struct {
+    const char *origin;
+    const char *address;
+    int mainFrame;
+    size_t handler;
+    const uint16_t *body;
+    size_t length;
+} LSFrameMessage;
+
+// The bridge borrows the navigation observer's context until LSRemoveHandlers.
+typedef void (*LSMessageReply)(void *, uint64_t, const LSFrameMessage *);
+void LSSetHandlers(yozora_core *, void *, uint64_t, const char *names, LSMessageReply);
+void LSRemoveHandlers(yozora_core *);
+
 #ifdef __cplusplus
 }
+#include <JavaScriptCore/JavaScript.h>
+void LSInstallHandlers(yozora_core *, JSContextRef);
 #endif
