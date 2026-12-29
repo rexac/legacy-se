@@ -83,9 +83,9 @@ rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
 rm -f "$PREF/com.apple.carrier.plist"
 rm -f "$PREF/com.apple.carrier.default.plist"
 rm -f "$PREF/com.apple.operator.plist"
-/usr/bin/killall -9 CommCenter 2>/dev/null || true
-# Give CommCenter/helper/baseband time to settle on the stock bundle before
-# reinstalling the 50.0 bundle; this matches the proven manual recovery path.
+# Keep CommCenter running during the stock phase. Restarting it here makes
+# the status bar cycle through No Service/Searching an extra time; only the
+# final CommCenter restart after the 50.0 bundle is in place is needed.
 /bin/sleep 15
 
 # Step 2: reinstall the full 50.0 base bundle + carrier/override from the deb.
