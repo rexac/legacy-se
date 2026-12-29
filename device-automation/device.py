@@ -105,6 +105,17 @@ else
     status=$(package_status)
     [ -z "$status" ] || [ "$status" = 'purge ok not-installed' ] || fail 'The package remains in dpkg.'
 fi
+
+for file in /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \\
+            /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist \\
+            /Library/PreferenceLoader/Preferences/LegacyYozora.plist \\
+            "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"; do
+    if [ "$mode" = install ]; then
+        [ -s "$file" ] || fail "Missing installed file: $file"
+    elif [ -e "$file" ] || [ -L "$file" ]; then
+        fail "File remains after removal: $file"
+    fi
+done
 """
 
 

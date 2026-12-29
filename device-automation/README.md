@@ -94,6 +94,6 @@ python device.py fetch-arm64-cache /tmp/dyld_shared_cache_arm64
 python audit_system_imports.py /tmp/dyld_shared_cache_arm64 <Mach-O>
 ```
 
-安装命令自动传输文件，核对手机上的 SHA-256、包标识、依赖和 dpkg 状态。已有连接可将 `--ssh-usb` 换为 `--ssh-control <socket>` 或 `--ssh-host <alias>`。安装和卸载均用临时 USB 标记核对目标设备。
+安装命令自动传输文件，核对手机上的 SHA-256、包标识、依赖和 dpkg 状态。已有连接可将 `--ssh-usb` 换为 `--ssh-control <socket>` 或 `--ssh-host <alias>`。安装和卸载均用临时 USB 标记核对目标设备，并核对适配器、过滤清单、设置入口和引擎文件。更新或卸载后重新启动宿主和 SafariViewService，再运行页面检查。
 
 在 iOS 9.3.4 上，挂载开发者镜像后如果设置和测试应用都返回 `FBSOpenApplicationErrorDomain 3`，通过设备 SSH 执行 `launchctl stop com.apple.instruments.deviceservice`。再次运行 `python device.py launch browser` 会启动新的 Instruments 服务。
