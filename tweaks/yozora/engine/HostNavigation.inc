@@ -163,21 +163,26 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
     if (entry == pageObservers().end() || !entry->second.action)
         return false;
     auto url = request.url().string().utf8();
+    auto original = action.originalRequest().url().string().utf8();
     auto method = request.httpMethod().utf8();
     const auto& requester = action.requester();
     auto source = requester ? requester->url.string().utf8() : WTF::CString();
     auto origin = requester ? requester->securityOrigin->toString().utf8() : WTF::CString();
     LSPolicy info { };
     info.url = url.data();
+    info.requestURL = original.data();
     info.source = source.data();
     info.origin = origin.data();
     info.method = method.data();
     info.mainFrame = mainFrame;
-    info.sourceMainFrame = requester ? requester->frameID == requester->topFrameID : mainFrame;
-    info.type = action.type() == WebCore::NavigationType::Other ? -1 : static_cast<int>(action.type());
+    info.action.sourceMainFrame = requester ? requester->frameID == requester->topFrameID : mainFrame;
+    info.action.type = action.type() == WebCore::NavigationType::Other ? -1 : static_cast<int>(action.type());
+    info.action.userGesture = action.processingUserGesture();
+    info.action.appLink = isAppLink(action, request, mainFrame);
+    info.action.canHandle = allowed;
     auto result = allowed ? WebCore::PolicyAction::Use : WebCore::PolicyAction::Ignore;
     std::string link;
-    if (isAppLink(action, request, mainFrame))
+    if (info.action.appLink)
         link = url.data();
     askHost(entry->second, entry->second.action, info, request.httpHeaderFields(),
         { &core, result, WTF::move(decision), WTF::move(link) });
@@ -185,16 +190,21 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
 }
 
 bool LSDecideResponse(yozora_core& core, bool mainFrame, const WebCore::ResourceResponse& response,
-    bool supported, WebCore::PolicyAction allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
+    const WebCore::ResourceRequest& request, bool supported, WebCore::PolicyAction allowed,
+    WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
 {
     auto entry = pageObservers().find(&core);
     if (entry == pageObservers().end() || !entry->second.response)
         return false;
     auto url = response.url().string().utf8();
+    auto requestURL = request.url().string().utf8();
+    auto method = request.httpMethod().utf8();
     auto mime = response.mimeType().utf8();
     auto encoding = response.textEncodingName().utf8();
     LSPolicy info { };
     info.url = url.data();
+    info.requestURL = requestURL.data();
+    info.method = method.data();
     info.mainFrame = mainFrame;
     info.response = true;
     info.supported = supported;

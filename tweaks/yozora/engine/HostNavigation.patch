@@ -105,12 +105,15 @@
          if (!allowed)
              yozora_core_message(m_core, "Неподдерживаемый адрес страницы");
          decision(allowed ? PolicyAction::Use : PolicyAction::Ignore);
-@@ -480,6 +483,9 @@
+@@ -478,8 +481,11 @@
+-    void dispatchDecidePolicyForResponse(const ResourceResponse& response, const ResourceRequest&, const String&, FramePolicyFunction&& decision) final
++    void dispatchDecidePolicyForResponse(const ResourceResponse& response, const ResourceRequest& request, const String&, FramePolicyFunction&& decision) final
+     {
          bool supported = canShowMIMEType(response.mimeType());
          // a file the page offers as an attachment, or one that no viewer here can show, is saved. a frame inside a page only ignores it
          bool download = m_frame.isMainFrame() && (response.isAttachment() || !supported);
 +        auto policy = download ? PolicyAction::Download : (supported ? PolicyAction::Use : PolicyAction::Ignore);
-+        if (LSDecideResponse(m_core, m_frame.isMainFrame(), response, supported, policy, decision))
++        if (LSDecideResponse(m_core, m_frame.isMainFrame(), response, request, supported, policy, decision))
 +            return;
          if (download) {
              decision(PolicyAction::Download);

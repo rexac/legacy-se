@@ -4,8 +4,10 @@
 #import <SafariServices/SafariServices.h>
 #import "SessionCheck.h"
 #import "LoginCheck.h"
+#import "Loopback.h"
 
-@interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate, WKScriptMessageHandler>
+@interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
+                                       WKScriptMessageHandler, SFSafariViewControllerDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
 
@@ -19,6 +21,10 @@
     BOOL _mainReceived;
     BOOL _frameReceived;
     BOOL _wrongOrigin;
+    SELoopback *_safariFixture;
+    __weak SFSafariViewController *_safari;
+    BOOL _safariLoaded;
+    NSInteger _previousMode;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -33,7 +39,29 @@
 }
 
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary *)options {
+    if (_safariFixture) {
+        NSString *expected = [@"legacy-se-test://signin/return?state=" stringByAppendingString:_safariFixture.state];
+        if (!_safariFixture.cookieReturned || ![url.absoluteString isEqual:expected]) return NO;
+        _safariFixture = nil;
+        _api.selectedSegmentIndex = _previousMode;
+        _status.text = _safariLoaded ? @"Safari return OK · Load OK" : @"Safari return OK · Check load";
+        [_safari dismissViewControllerAnimated:YES completion:nil];
+        _safari = nil;
+        return YES;
+    }
     return [_page isKindOfClass:LoginCheck.class] && [(LoginCheck *)_page receiveURL:url];
+}
+
+- (void)safariViewController:(SFSafariViewController *)controller didCompleteInitialLoad:(BOOL)success {
+    if (controller == _safari) _safariLoaded = success;
+}
+
+- (void)safariViewControllerDidFinish:(SFSafariViewController *)controller {
+    if (controller != _safari) return;
+    _api.selectedSegmentIndex = _previousMode;
+    _status.text = _safariLoaded && _safariFixture.cookieReturned ? @"Safari closed · Load OK" : @"Check Safari load";
+    _safariFixture = nil;
+    _safari = nil;
 }
 
 - (void)viewDidLoad {
@@ -59,13 +87,23 @@
 
 - (void)loadPage {
     NSInteger mode = _api.selectedSegmentIndex;
-    [self removeBridge];
-    NSURL *URL = [NSURL URLWithString:@"https://example.org/"];
     if (mode == 4) {
-        SFSafariViewController *safari = [[SFSafariViewController alloc] initWithURL:URL];
+        _safariFixture = [SELoopback new];
+        if (!_safariFixture) {
+            _api.selectedSegmentIndex = _previousMode;
+            _status.text = @"Loopback unavailable";
+            return;
+        }
+        SFSafariViewController *safari = [[SFSafariViewController alloc] initWithURL:_safariFixture.start];
+        _safari = safari;
+        _safariLoaded = NO;
+        safari.delegate = self;
         [self presentViewController:safari animated:YES completion:nil];
         return;
     }
+    _previousMode = mode;
+    [self removeBridge];
+    NSURL *URL = [NSURL URLWithString:@"https://example.org/"];
     [_page removeFromSuperview];
     _document = 0;
     _test.hidden = mode >= 3;

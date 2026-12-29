@@ -24,6 +24,7 @@
 - [FrameMessages.m](tweak/FrameMessages.m) 用系统 WKScriptMessage 将正文、名称、宿主视图、frame 和来源传给注册的处理器。移除处理器后撤销排队的消息。每次宿主加载页面时按注册顺序同步 WKUserScript，由 WebCore 根据文档开始、结束和主框架范围执行。
 - [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。应用允许后由 Yozora 加载，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
+- [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
@@ -35,7 +36,7 @@
 
 ## 当前测试范围
 
-构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser 和 Alook。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
+构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser、Alook 及两者发起的 Safari 视图。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
 
 SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
 
@@ -43,7 +44,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 - WK 的 Bridge 检查文档开始和结束时的脚本顺序、主页面与沙盒 iframe 的脚本范围、来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器和脚本并重新加载。
 - Login 页检查 WK、UI 的导航许可。WK 还会先取消一次请求和一次响应，检查回环服务器收到的请求和页面提交记录。通过后显示 Policy OK。登录地址返回 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
 - Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage 和 sessionStorage。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie 和 localStorage，sessionStorage 初始为空。最后逐一回读并清理。
-- HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。跨应用登录和 Safari 服务接管仍在开发中。
+- HTTPS 发起普通 GET 请求。Safari 用 SFSafariViewController 打开本机登录页。点击完成可检查初始加载回调，点击 Return to app 可检查 Safari 服务向 SE Browser 回传的 state 和本轮 HttpOnly Cookie。
 
 ## 同步上游
 

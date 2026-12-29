@@ -190,7 +190,9 @@ static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info)
             if (name) headers[name] = PolicyText(info->headers[i].value) ?: @"";
         }
         NSURLResponse *response = nil;
-        NSMutableURLRequest *request = nil;
+        NSURL *requestURL = PolicyURL(info->requestURL) ?: url;
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:info->response ? requestURL : url];
+        request.HTTPMethod = PolicyText(info->method) ?: @"GET";
         if (info->response) {
             if (info->status) {
                 response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:info->status
@@ -200,21 +202,19 @@ static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info)
                                         expectedContentLength:info->length textEncodingName:PolicyText(info->encoding)];
             }
         } else {
-            request = [NSMutableURLRequest requestWithURL:url];
-            request.HTTPMethod = PolicyText(info->method) ?: @"GET";
             request.allHTTPHeaderFields = headers;
         }
-        BOOL main = info->mainFrame, sourceMain = info->sourceMainFrame, supported = info->supported;
-        NSInteger type = info->type;
+        BOOL main = info->mainFrame, supported = info->supported, isResponse = info->response;
+        LSActionDetails action = info->action;
         NSURL *source = PolicyURL(info->source);
         NSURL *origin = PolicyURL(info->origin);
         dispatch_async(dispatch_get_main_queue(), ^{
             LSEngineView *view = target.view;
-            if (request) request.mainDocumentURL = main ? url : view.URL;
+            request.mainDocumentURL = main ? url : view.URL;
             LSPolicyReply reply = ^(BOOL allow) { LSResolvePolicy(token, allow); };
             if (![view acceptsGeneration:generation]) reply(NO);
-            else if (request && view.requestPolicy) view.requestPolicy(request, type, main, source, origin, sourceMain, reply);
-            else if (response && view.responsePolicy) view.responsePolicy(response, main, supported, reply);
+            else if (!isResponse && view.requestPolicy) view.requestPolicy(request, action, main, source, origin, requestURL, reply);
+            else if (response && view.responsePolicy) view.responsePolicy(response, request, main, supported, reply);
             else reply(NO);
         });
     }

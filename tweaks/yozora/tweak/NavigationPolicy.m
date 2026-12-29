@@ -110,14 +110,24 @@ WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP loa
 @property(nonatomic) WKNavigationType navigationType;
 @property(nonatomic, strong) WKFrameInfo *sourceFrame;
 @property(nonatomic, strong) WKFrameInfo *targetFrame;
+@property(nonatomic, strong, getter=_originalURL) NSURL *originalURL;
+@property(nonatomic, getter=_isUserInitiated) BOOL userInitiated;
+@property(nonatomic, getter=_canHandleRequest) BOOL canHandle;
+@property(nonatomic, getter=_shouldOpenExternalSchemes) BOOL externalSchemes;
 @end
 @implementation LSAction
+- (BOOL)_shouldOpenExternalURLs { return self.externalSchemes; }
+- (BOOL)_shouldOpenAppLinks { return NO; }
+- (id)_userInitiatedAction { return nil; }
+- (NSInteger)_syntheticClickType { return 0; }
 @end
 
 @interface LSResponse : NSObject
 @property(nonatomic, getter=isForMainFrame) BOOL forMainFrame;
 @property(nonatomic) BOOL canShowMIMEType;
 @property(nonatomic, strong) NSURLResponse *response;
+@property(nonatomic, copy, getter=_request) NSURLRequest *request;
+@property(nonatomic, strong, getter=_frame) WKFrameInfo *frame;
 @end
 @implementation LSResponse
 @end
@@ -126,8 +136,8 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
     __weak WKWebView *weakView = view;
     if ([view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
         __block NSURL *initial = authorizedURL;
-        page.requestPolicy = ^(NSURLRequest *request, NSInteger type, BOOL main, NSURL *source,
-                               NSURL *origin, BOOL sourceMain, LSPolicyReply reply) {
+        page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
+                               NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
             if (main && initial) {
                 BOOL approved = [DocumentURL(request.URL) isEqual:DocumentURL(initial)] && [request.HTTPMethod isEqual:@"GET"];
                 initial = nil;
@@ -144,9 +154,13 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
             }
             LSAction *action = [LSAction new];
             action.request = request;
-            action.navigationType = type;
+            action.navigationType = details.type;
+            action.originalURL = originalURL;
+            action.userInitiated = details.userGesture;
+            action.canHandle = details.canHandle;
+            action.externalSchemes = details.appLink;
             NSURLRequest *from = source ? [NSURLRequest requestWithURL:source] : nil;
-            action.sourceFrame = LSFrameInfo(host, from, origin, sourceMain);
+            action.sourceFrame = LSFrameInfo(host, from, origin, details.sourceMainFrame);
             action.targetFrame = LSFrameInfo(host, request, origin, main);
             NSLog(@"LegacySE: WK navigation policy requested");
             [delegate webView:host decidePolicyForNavigationAction:(id)action decisionHandler:^(WKNavigationActionPolicy policy) {
@@ -164,7 +178,7 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
         };
     }
     if ([view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)]) {
-        page.responsePolicy = ^(NSURLResponse *response, BOOL main, BOOL supported, LSPolicyReply reply) {
+        page.responsePolicy = ^(NSURLResponse *response, NSURLRequest *request, BOOL main, BOOL supported, LSPolicyReply reply) {
             WKWebView *host = weakView;
             id<WKNavigationDelegate> delegate = host.navigationDelegate;
             if (![delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)]) {
@@ -173,6 +187,8 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
             }
             LSResponse *info = [LSResponse new];
             info.response = response;
+            info.request = request;
+            info.frame = LSFrameInfo(host, request, response.URL, main);
             info.forMainFrame = main;
             info.canShowMIMEType = supported;
             NSLog(@"LegacySE: WK response policy requested");
@@ -194,11 +210,11 @@ void LSBindPolicy(UIView *host, LSEngineView *page, NSURL *authorizedURL) {
     }
     __weak UIWebView *weakView = (UIWebView *)host;
     if (![weakView.delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) return;
-    page.requestPolicy = ^(NSURLRequest *request, NSInteger type, BOOL main, NSURL *source,
-                           NSURL *origin, BOOL sourceMain, LSPolicyReply reply) {
+    page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
+                           NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
         UIWebView *view = weakView;
         id<UIWebViewDelegate> delegate = view.delegate;
-        UIWebViewNavigationType kind = type < 0 ? UIWebViewNavigationTypeOther : type;
+        UIWebViewNavigationType kind = details.type < 0 ? UIWebViewNavigationTypeOther : details.type;
         BOOL needed = [delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)];
         reply(view && (!needed || [delegate webView:view shouldStartLoadWithRequest:request navigationType:kind]));
     };

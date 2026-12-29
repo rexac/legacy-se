@@ -8,6 +8,7 @@
     <array>
       <string>com.rexac.legacy-se.browser</string>
       <string>com.ld.TakeBrowser</string>
+      <string>com.apple.SafariViewService</string>
     </array>
   </dict>
 </dict>

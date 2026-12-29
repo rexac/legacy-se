@@ -23,7 +23,7 @@ Architecture: iphoneos-arm
 Maintainer: rexac
 Section: Tweaks
 Depends: firmware (>= 9.0), firmware (<< 11.0), mobilesubstrate, preferenceloader
-Description: Yozora for the Legacy SE browser test app and Alook on ARM64.
+Description: Yozora for SE Browser, Alook and their Safari views on ARM64.
 EOF
 "${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \

@@ -26,16 +26,24 @@ typedef struct {
 } LSHeader;
 
 typedef struct {
+    int type;
+    int sourceMainFrame;
+    int userGesture;
+    int appLink;
+    int canHandle;
+} LSActionDetails;
+
+typedef struct {
     uint64_t token;
     const char *url;
+    const char *requestURL;
     const char *source;
     const char *origin;
     const char *method;
     const LSHeader *headers;
     size_t count;
-    int type;
+    LSActionDetails action;
     int mainFrame;
-    int sourceMainFrame;
     int response;
     int status;
     int supported;
@@ -62,6 +70,6 @@ class ResourceResponse;
 }
 bool LSDecideAction(yozora_core&, bool mainFrame, const WebCore::NavigationAction&, const WebCore::ResourceRequest&,
     bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
-bool LSDecideResponse(yozora_core&, bool mainFrame, const WebCore::ResourceResponse&, bool supported,
+bool LSDecideResponse(yozora_core&, bool mainFrame, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&, bool supported,
     WebCore::PolicyAction, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
 #endif

@@ -8,6 +8,7 @@
 @interface SELoopback ()
 @property(atomic, readwrite) BOOL rejectedRequestArrived;
 @property(atomic, readwrite) BOOL responseRequested;
+@property(atomic, readwrite) BOOL cookieReturned;
 @end
 
 static NSString *Response(NSString *request, SELoopback *fixture) {
@@ -37,6 +38,7 @@ static NSString *Response(NSString *request, SELoopback *fixture) {
     if (![request hasPrefix:[NSString stringWithFormat:@"GET %@/return HTTP/", path]])
         return @"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
+    fixture.cookieReturned = received;
     NSString *html = received ? [NSString stringWithFormat:
         @"<meta name=viewport content='width=device-width'><title>Cookie OK</title>"
         "<a style='display:block;padding:20px' href='legacy-se-test://signin/return?state=%@'>Return to app</a>"

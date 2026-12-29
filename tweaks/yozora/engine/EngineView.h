@@ -3,9 +3,9 @@
 #import "HostNavigation.h"
 
 typedef void (^LSPolicyReply)(BOOL allow);
-typedef void (^LSRequestPolicy)(NSURLRequest *, NSInteger type, BOOL mainFrame,
-                               NSURL *source, NSURL *origin, BOOL sourceMainFrame, LSPolicyReply);
-typedef void (^LSResponsePolicy)(NSURLResponse *, BOOL mainFrame, BOOL supported, LSPolicyReply);
+typedef void (^LSRequestPolicy)(NSURLRequest *, LSActionDetails, BOOL mainFrame,
+                               NSURL *source, NSURL *origin, NSURL *originalURL, LSPolicyReply);
+typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame, BOOL supported, LSPolicyReply);
 
 @interface LSEngineView : UIView
 - (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store;

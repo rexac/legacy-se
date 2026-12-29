@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "FrameMessages.h"
 #import "NavigationPolicy.h"
+#import "SafariService.h"
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -96,6 +97,7 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
         NSLog(@"LegacySE: using system load context");
         return NO;
     }
+    if (!LSAllowsSafariClient(host)) return NO;
     // Report only fixed capability labels. One request can require several features.
     BOOL eligible = YES;
     NSString *scheme = url.scheme.lowercaseString;
@@ -463,6 +465,7 @@ static void HookWKProperties(void) {
 __attribute__((constructor)) static void Install(void) {
     @autoreleasepool {
         hosts = [NSHashTable weakObjectsHashTable];
+        LSWatchSafariService();
         Refresh();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), &engineKey,
             Changed, CFSTR("com.rexac.legacy-se.yozora/changed"), NULL,
