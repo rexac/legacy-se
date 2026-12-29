@@ -70,7 +70,7 @@ python alook.py /tmp/alook-on
 python alook.py /tmp/alook-off --system --reload --restart
 ```
 
-开启组应返回 load-modern 和 tap-modern。关闭开关或卸载后使用 `--system`，预期 load-legacy 和 tap-legacy。`--reload` 刷新已打开的测试标签，安装或卸载后用 `--restart` 重启 Alook。每轮回调使用独立路径。结束时程序撤销端口转发。
+开启组应返回 load-modern 和 tap-modern。关闭开关或卸载后使用 `--system`，预期 load-legacy 和 tap-legacy。`--reload` 等待自动恢复测试标签，缺少本轮回调时从地址栏输入测试页地址。安装或卸载后用 `--restart` 重启 Alook。每轮回调使用独立路径。结束时程序撤销端口转发。
 
 ## 包管理与诊断
 

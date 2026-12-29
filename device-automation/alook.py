@@ -4,11 +4,14 @@
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+from io import BytesIO
 import logging
 from pathlib import Path
 import secrets
 import sys
 from tempfile import TemporaryDirectory
+
+from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
 from ui import RunnerNotReady, interact
@@ -18,7 +21,8 @@ PORT = 18735
 ADDRESS = f"127.0.0.1:{PORT}"
 PAGE = b"""<!doctype html><meta name="viewport" content="width=device-width">
 <title>SE Browser Check</title>
-<style>body { margin: 0; text-align:center }button {font-size:26px;width:100%;height:100px}</style>
+<style>body { margin:0; text-align:center }
+button {-webkit-appearance:none;border:0;background:#127dad;color:white;font-size:26px;width:100%;height:100px}</style>
 <button onclick="this.textContent='Tapped';report('tap')">Tap</button>
 <h2 id="engine">Script pending</h2>
 <script>
@@ -85,22 +89,47 @@ async def fixture(device, control):
                 await ssh(*existing, "-O", *cleanup, "root@legacy-se-usb")
 
 
+def test_button(data):
+    # Alook can restore a background tab while its start page is still visible.
+    with Image.open(BytesIO(data)) as image:
+        if image.size != (640, 1136):
+            return None
+        pixels = image.convert("RGB")
+        rows = []
+        for y in range(50, 600, 10):
+            if all(max(abs(a - b) for a, b in zip(pixels.getpixel((x, y)), (18, 125, 173))) < 15
+                   for x in (50, 120, 520, 590)):
+                rows.append(y)
+        if len(rows) >= 12 and rows[-1] - rows[0] <= 220:
+            return [0.5, (rows[0] + rows[-1]) / (2 * image.height)]
+    return None
+
+
 async def exercise(device, args, events, observed):
-    async def capture(name):
-        await asyncio.sleep(0.7)
+    async def snapshot():
         async with ScreenshotService(device) as screen:
-            image = await screen.take_screenshot()
-        with private_file(args.directory / f"{name}.png") as output:
-            output.write(image)
+            return await screen.take_screenshot()
 
     if args.reload:
-        yield [0.935, 0.075]
-    else:
+        # Only a callback from this run confirms that Alook restored the page.
+        # The refresh button's position opens a scanner on the home screen.
+        await asyncio.sleep(1)
+    if events.empty() or not test_button(await snapshot()):
         # First-generation SE, portrait, Alook 17.7 home and iOS English keyboard.
+        with Image.open(BytesIO(await snapshot())) as image:
+            if image.size != (640, 1136) or image.convert("L").getpixel((15, 87)) < 210:
+                raise RuntimeError("Expected the light Alook address bar on a portrait SE.")
         yield [0.32, 0.074]
         await asyncio.sleep(0.8)
         yield [0.06, 0.96]
         await asyncio.sleep(0.5)
+        with Image.open(BytesIO(await snapshot())) as image:
+            keyboard = image.convert("L")
+            # The 1 key has a narrow vertical stem where the Q key is hollow.
+            stem = keyboard.crop((33, 762, 37, 774))
+            if (stem.getextrema()[1] > 150 or keyboard.getpixel((16, 743)) < 235
+                    or not 180 <= keyboard.getpixel((63, 764)) <= 230):
+                raise RuntimeError("Expected the English numeric keyboard.")
         for character in ADDRESS:
             if character == ".":
                 yield [0.22, 0.865]
@@ -109,11 +138,11 @@ async def exercise(device, args, events, observed):
             else:
                 yield [((int(character) or 10) - 0.5) / 10, 0.675]
             await asyncio.sleep(0.15)
+        while not events.empty():
+            events.get_nowait()
         yield [0.91, 0.96]
 
     for action in ("load", "tap"):
-        if action == "tap":
-            yield [0.50, 0.20]
         try:
             async with asyncio.timeout(15):
                 event = await events.get()
@@ -125,8 +154,17 @@ async def exercise(device, args, events, observed):
             print(f"No {action} callback from the Alook test page.")
             return
         print(event, flush=True)
+        await asyncio.sleep(0.7)
+        image = await snapshot()
+        point = test_button(image)
+        if not point:
+            print("Alook test button is not in the foreground.")
+            return
         observed.append(event)
-        await capture(action)
+        with private_file(args.directory / f"{action}.png") as output:
+            output.write(image)
+        if action == "load":
+            yield point
 
 
 async def run(args):
@@ -150,7 +188,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--ssh-control", type=Path, help="Use an existing OpenSSH control socket for the USB phone")
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
-    parser.add_argument("--reload", action="store_true", help="Start from the previously opened test page")
+    parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
     logging.disable(logging.CRITICAL)
     try:

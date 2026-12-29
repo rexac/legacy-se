@@ -93,6 +93,8 @@ if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     try:
         asyncio.run(run(options.directory, options.system))
+    except TimeoutError:
+        sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:
         sys.exit(f"SE Browser: {error}")
     except Exception as error:
