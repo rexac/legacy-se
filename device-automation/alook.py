@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import interact
+from ui import check_display, interact
 from usb_ssh import usb_options
 
 PORT = 18735
@@ -171,6 +171,7 @@ async def run(args):
     args.directory.mkdir(mode=0o700)
     async with asyncio.timeout(120), usb_device() as device, fixture(device, args.ssh_control) as events:
         if args.restart:
+            await check_display(device)
             await launch_app(device, "alook", True)
         observed = []
         actions = exercise(device, args, events, observed)

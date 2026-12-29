@@ -98,15 +98,17 @@ async def browser_actions(device, directory, system, safari_only=False):
 async def check_in_app(device, directory, check):
     apis = ("WK",) if check == "stores" else ("WK", "UI")
     script = Path(__file__).with_name("browser-results.js")
-    async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
-        for api in apis:
-            await check_display(device)
+    async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+        setup.reschedule(None)
+        for index, api in enumerate(apis):
+            if index:
+                await check_display(device)
             async with asyncio.timeout(12):
                 await processes.launch(APPS["browser"], environment={f"SE_{check.upper()}": api}, kill_existing=True)
             await asyncio.sleep(10 if check == "stores" else 7)
             name = "stores" if check == "stores" else f"{api.lower()}-{check}"
             path = directory / f"{name}.png"
-            async with ScreenshotService(device) as screen:
+            async with asyncio.timeout(5), ScreenshotService(device) as screen:
                 data = await screen.take_screenshot()
             check_window(data)
             with private_file(path) as output:
@@ -121,6 +123,7 @@ async def check_in_app(device, directory, check):
 async def run(directory, system, safari_only=False, in_app=None):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
+        await check_display(device)
         if in_app:
             await check_in_app(device, directory, in_app)
             return

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import interact
+from ui import check_display, interact
 
 
 def switch_state(image, y):
@@ -68,6 +68,7 @@ async def actions(device, path, enabled):
 
 async def run(enabled):
     async with asyncio.timeout(120), usb_device() as device:
+        await check_display(device)
         await launch_app(device, "settings", True)
         with TemporaryDirectory() as scratch:
             steps = actions(device, Path(scratch) / "settings.png", enabled)
