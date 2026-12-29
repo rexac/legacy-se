@@ -9,7 +9,7 @@ mkdir -p "$kit" "$base/objects"
 export YOZORA_TC="$kit/linux/iphone/bin"
 export YOZORA_SDK_V64="$kit/iPhoneOS16.5.sdk"
 export YOZORA_SDK_V7="$YOZORA_SDK_V64"
-export YOZORA_CORE_JOBS=4 YOZORA_SLICES=arm64 YOZORA_BUILD_APP=0 YOZORA_WEB_DEPS_ARCHES=arm64
+export YOZORA_FETCH_JOBS=2 YOZORA_CORE_JOBS=4 YOZORA_SLICES=arm64 YOZORA_BUILD_APP=0 YOZORA_WEB_DEPS_ARCHES=arm64
 export YOZORA_CORE_CC=clang-23 YOZORA_CORE_CXX=clang++-23
 export YOZORA_CORE_AR=llvm-ar-23 YOZORA_CORE_RANLIB=llvm-ranlib-23
 export YOZORA_WEBCORE_IOS_BUILD="$base/yozora/build/core/webcore-ios"
@@ -63,9 +63,6 @@ if [[ ! -s "$kit/link.rsp" ]]; then
         command -v "$tool"
     done
     python3 -B "$adapter/scripts/inputs.py" "$kit"
-    python3 -B scripts/fetch_core.py
-    python3 -B scripts/fetch_darwin_sources.py
-    python3 -B scripts/fetch_network_sources.py
     if [[ ! -f "$kit/runtime-ready" ]]; then
         python3 -B scripts/build_core_tools.py
         bash scripts/build_core_deps.sh

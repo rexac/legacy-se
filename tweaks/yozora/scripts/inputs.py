@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
+from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path("scripts").resolve()))
-from fetch_core import verify_archive
+from fetch_core import main as fetch_webkit, verify_archive
+from fetch_darwin_sources import fetch_sources
 
 
 def fetch(pair):
@@ -27,6 +30,21 @@ def fetch(pair):
     print("Verified", path.name, flush=True)
 
 
+def supplemental_sources(manifest, group):
+    # Each retry checks the files already downloaded and resumes with the missing ones.
+    for delay in (3, 10, 30, None):
+        try:
+            fetch_sources(Path("core") / manifest, group)
+            return
+        except (URLError, TimeoutError, ConnectionError) as error:
+            if delay is None:
+                raise
+            if isinstance(error, HTTPError) and error.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            print(f"Retrying {manifest} in {delay}s", flush=True)
+            time.sleep(delay)
+
+
 cache = Path("build/cache")
 archives = [(cache, json.loads(Path("core/source.json").read_text()))]
 kit = Path(sys.argv[1])
@@ -41,3 +59,7 @@ for manifest in manifests:
     archives.extend((directory, item) for item in entries.values() if "archive" in item)
 with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
     list(pool.map(fetch, archives))
+
+fetch_webkit()
+supplemental_sources("darwin-sources.json", "webkit-ios")
+supplemental_sources("network-sources.json", None)

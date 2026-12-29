@@ -6,29 +6,63 @@
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
 
+static NSURL *AppDirectory(NSSearchPathDirectory root, NSString *name) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *base = [files URLsForDirectory:root inDomains:NSUserDomainMask].firstObject;
+    NSURL *directory = [base URLByAppendingPathComponent:@"com.rexac.legacy-se.yozora" isDirectory:YES];
+    if (name) directory = [directory URLByAppendingPathComponent:name isDirectory:YES];
+    NSDictionary *permissions = @{NSFilePosixPermissions: @0700};
+    if (!directory || ![files createDirectoryAtURL:directory withIntermediateDirectories:YES
+                                        attributes:permissions error:nil]) return nil;
+    if (![files setAttributes:permissions ofItemAtPath:directory.path error:nil]) return nil;
+    return directory;
+}
+
+// Mirrors Yozora app/app_main.m. Only the main queue ends the background task.
+static void FlushInBackground(dispatch_queue_t queue) {
+    UIApplication *app = UIApplication.sharedApplication;
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    void (^finish)(void) = ^{
+        if (task == UIBackgroundTaskInvalid) return;
+        UIBackgroundTaskIdentifier current = task;
+        task = UIBackgroundTaskInvalid;
+        [app endBackgroundTask:current];
+    };
+    task = [app beginBackgroundTaskWithExpirationHandler:finish];
+    dispatch_async(queue, ^{
+        yozora_flush_http_cache();
+        yozora_flush_bytecode_cache();
+        yozora_flush_site_data();
+        dispatch_async(dispatch_get_main_queue(), finish);
+    });
+}
+
 static BOOL StartEngine(void) {
     static dispatch_once_t once;
     static BOOL ready;
     dispatch_once(&once, ^{
-        NSFileManager *files = NSFileManager.defaultManager;
-        NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory
-                                      inDomains:NSUserDomainMask].firstObject;
-        NSURL *profile = [support URLByAppendingPathComponent:@"com.rexac.legacy-se.yozora" isDirectory:YES];
-        if (!profile || ![files createDirectoryAtURL:profile withIntermediateDirectories:YES
-                                          attributes:@{NSFilePosixPermissions:@0700} error:nil]) return;
+        NSURL *profile = AppDirectory(NSApplicationSupportDirectory, nil);
+        if (!profile) return;
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
         yozora_set_jit_requested(0);
         yozora_initialize_javascript();
         if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) return;
+        NSURL *http = AppDirectory(NSCachesDirectory, @"HTTP");
+        NSURL *scripts = AppDirectory(NSCachesDirectory, @"Bytecode");
+        const size_t budget = 64 * 1024 * 1024;
+        if (http) yozora_set_http_cache(http.path.fileSystemRepresentation, budget, error, sizeof(error));
+        if (scripts) yozora_set_bytecode_cache(scripts.path.fileSystemRepresentation, budget, error, sizeof(error));
         yozora_options options = {
             .javascript = 1, .text_zoom_percent = 100, .block_third_party_cookies = 1,
             .web_fonts = 1, .webgl = 1, .reduce_motion = UIAccessibilityIsReduceMotionEnabled()
         };
         yozora_set_options(&options);
+        dispatch_queue_t queue = dispatch_queue_create("com.rexac.legacy-se.yozora.flush", DISPATCH_QUEUE_SERIAL);
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
                         usingBlock:^(NSNotification *note) {
+            FlushInBackground(queue);
             yozora_set_background(1);
             yozora_gl_set_allowed(0);
         }];

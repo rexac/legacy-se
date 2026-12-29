@@ -2,6 +2,8 @@
 
 本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/bfb3aacdfb6fdc6f2bdb66870955779846451308) v2.6.0-stable 的 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
 
+[上游嵌入指南](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。应用内使用解释器，站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
+
 ## 目录
 
 | 目录 | 内容 |
@@ -17,7 +19,7 @@
 
 - [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
-- [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。站点数据目录位于宿主应用容器的 Application Support 内。
+- [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。
 
 缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。缓存按运行库与 ICU、完整依赖、引擎静态库三个阶段保存。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
