@@ -28,6 +28,7 @@ EOF
 app="$base/Payload/Browser.app"
 mkdir -p "$app"
 cp app/launch/LaunchImage-Portrait-320x568@2x.png "$app/"
+cp "$adapter/tests/SessionCheck.js" "$app/"
 sed "s/BUILD_NUMBER/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT/" "$adapter/tests/Browser.plist" > "$app/Info.plist"
 "${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/"*.m -framework UIKit -framework Foundation \
     -framework WebKit -framework SafariServices -o "$app/Browser"

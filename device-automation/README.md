@@ -40,10 +40,16 @@ python ui.py uninstall
 
 ```sh
 python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
+python browser.py /tmp/yozora-on
+python browser.py /tmp/yozora-off --system
 python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 ```
 
-分别记录开关关闭、开启和卸载重启后的页面标题、脚本结果和输入响应。初代 SE 的窗口应占满 320 × 568 点。WK 与 UI 页显示 `Yozora · loaded`、`BigInt available` 且按钮可点击时，记录该容器完成新引擎渲染。Private 页预期显示系统容器。
+安装对应系统的界面运行器后，开启插件使用 `browser.py`。关闭开关或卸载后加上 `--system`，每次指定一个新目录。程序重启测试应用，检查 640 × 1136 像素截图和上下黑边，按页面保存交互结果。初代 SE 的窗口应占满 320 × 568 点。
+
+核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
+
+Private 页使用系统临时容器。stores.png 展示一个普通页面和两个临时页面的写入及回读结果，每行依次为 Cookie、localStorage、sessionStorage。`shared` 表示写入前已有同名值，`quota` 表示存储配额受限，`absent` 表示回读时缺少测试值。
 
 `JS OK` 表示宿主能读到网页脚本创建的变量。WK 还检查数组、数字、布尔值、空值、主线程回调和脚本异常，UI 检查同步返回的字符串。
 

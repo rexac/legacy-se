@@ -9,12 +9,21 @@
     NSMutableArray<WKWebView *> *_stores;
     UILabel *_report;
     NSString *_key;
+    NSString *_probe;
+    BOOL _passed;
     void (^_completion)(BOOL);
     NSUInteger _step;
 }
 
 - (void)start:(void (^)(BOOL))completion {
     _completion = [completion copy];
+    NSURL *file = [NSBundle.mainBundle URLForResource:@"SessionCheck" withExtension:@"js"];
+    _probe = file ? [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:nil] : nil;
+    if (!_probe.length) {
+        [self finish:NO];
+        return;
+    }
+    _passed = YES;
     _key = [@"SE" stringByAppendingString:NSUUID.UUID.UUIDString];
     _stores = [NSMutableArray array];
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -22,7 +31,8 @@
     _report.autoresizingMask = self.autoresizingMask;
     _report.numberOfLines = 0;
     _report.backgroundColor = UIColor.whiteColor;
-    _report.text = @"Cookie + localStorage\n";
+    _report.font = [UIFont systemFontOfSize:15];
+    _report.text = @"Cookie / localStorage / sessionStorage\n";
     [self addSubview:_report];
     __weak SessionCheck *weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -40,14 +50,14 @@
         [view removeFromSuperview];
     }
     [_stores removeAllObjects];
-    if (!passed) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
+    if (_step < 6) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
     completion(passed);
 }
 
 - (void)next {
     if (!_completion) return;
     if (_step == 6) {
-        [self finish:YES];
+        [self finish:_passed];
         return;
     }
     if (_step < 3) {
@@ -69,19 +79,8 @@
     NSString *name = @[@"Regular", @"Private A", @"Private B"][index];
     NSString *marker = @[@"regular", @"privateA", @"privateB"][index];
     BOOL write = _step < 3;
-    // Each store must start empty, retain its own value through the other
-    // stores' writes, then remove just this run's two test entries.
-    NSString *script = [NSString stringWithFormat:
-        @"(function(){var k='%@',v='%@',write=%@;"
-        "function matches(value){"
-        " var found=document.cookie.split(/;\\s*/).filter(function(p){return p.indexOf(k+'=')===0});"
-        " return localStorage.getItem(k)===value && (value===null ? found.length===0 :"
-        " found.length===1 && found[0]===k+'='+value);"
-        "}"
-        "var before=matches(write?null:v);"
-        "if(write){localStorage.setItem(k,v);document.cookie=k+'='+v+';path=/;max-age=60'}"
-        "else{localStorage.removeItem(k);document.cookie=k+'=;path=/;max-age=0'}"
-        "return before && matches(write?v:null)})()", _key, marker, write ? @"true" : @"false"];
+    NSString *script = [NSString stringWithFormat:@"%@('%@','%@',%@)", _probe, _key, marker,
+                        write ? @"true" : @"false"];
     NSString *engine = @"System";
     for (UIView *child in view.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
@@ -90,13 +89,12 @@
     [view evaluateJavaScript:script completionHandler:^(id result, NSError *error) {
         SessionCheck *check = weakSelf;
         if (!check || !check->_completion) return;
-        BOOL passed = !error && [result isEqual:@YES];
-        check->_report.text = [check->_report.text stringByAppendingFormat:@"\n%@ · %@ · %@ %@", name, engine,
-                              write ? @"write" : @"read", passed ? @"OK" : @"failed"];
-        if (!passed) {
-            [check finish:NO];
-            return;
-        }
+        BOOL valid = !error && [result isKindOfClass:NSArray.class] && [result count] == 3;
+        NSString *outcome = valid ? [result componentsJoinedByString:@" / "] : @"script failed";
+        if (![result isEqual:@[@"ok", @"ok", @"ok"]] || !valid) check->_passed = NO;
+        check->_report.text = [check->_report.text stringByAppendingFormat:@"\n%@ · %@ · %@\n%@", name, engine,
+                               write ? @"write" : @"read", outcome];
+        // Keep probing other stores and remove the test entries even after a failed write.
         ++check->_step;
         [check next];
     }];

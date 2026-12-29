@@ -4,7 +4,7 @@
 #import <SafariServices/SafariServices.h>
 #import "SessionCheck.h"
 
-@interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate>
+@interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate, WKScriptMessageHandler>
 @property(nonatomic, strong) UIWindow *window;
 @end
 
@@ -14,6 +14,10 @@
     UIButton *_test;
     UIView *_page;
     NSUInteger _document;
+    WKUserContentController *_messages;
+    BOOL _mainReceived;
+    BOOL _frameReceived;
+    BOOL _wrongOrigin;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -50,6 +54,7 @@
 
 - (void)loadPage {
     NSInteger mode = _api.selectedSegmentIndex;
+    [self removeBridge];
     NSURL *URL = [NSURL URLWithString:@"https://example.org/"];
     if (mode == 4) {
         SFSafariViewController *safari = [[SFSafariViewController alloc] initWithURL:URL];
@@ -107,6 +112,35 @@
     [self.view addSubview:_page];
 }
 
+- (void)removeBridge {
+    [_messages removeScriptMessageHandlerForName:@"frameProbe"];
+    _messages = nil;
+}
+
+- (void)loadBridge:(WKWebView *)view {
+    _mainReceived = _frameReceived = _wrongOrigin = NO;
+    _messages = view.configuration.userContentController;
+    [_messages addScriptMessageHandler:self name:@"frameProbe"];
+    NSString *source = @"<meta name=viewport content='width=device-width'><h2>Frame messages</h2>"
+        "<script>window.webkit.messageHandlers.frameProbe.postMessage('top')</script>"
+        "<iframe sandbox='allow-scripts' srcdoc=\"<script>"
+        "window.webkit.messageHandlers.frameProbe.postMessage('child')</script>\"></iframe>";
+    _status.text = @"Waiting for frames";
+    [view loadHTMLString:source baseURL:[NSURL URLWithString:@"https://bridge.legacy-se.invalid/"]];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (_messages != controller || message.webView != _page || ![message.name isEqualToString:@"frameProbe"]) return;
+    WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
+    BOOL trusted = [origin.protocol isEqualToString:@"https"] &&
+                   [origin.host isEqualToString:@"bridge.legacy-se.invalid"];
+    if (message.frameInfo.isMainFrame && trusted && [message.body isEqual:@"top"]) _mainReceived = YES;
+    else if (!message.frameInfo.isMainFrame && origin && !trusted && [message.body isEqual:@"child"]) _frameReceived = YES;
+    else _wrongOrigin = YES;
+    if (_wrongOrigin) _status.text = @"Wrong frame or origin";
+    else if (_mainReceived && _frameReceived) _status.text = @"Frame origins OK";
+}
+
 - (void)runTest {
     if (_api.selectedSegmentIndex == 2) {
         SessionCheck *check = [[SessionCheck alloc] initWithFrame:_page.frame];
@@ -123,9 +157,15 @@
     BOOL wk = [_page isKindOfClass:WKWebView.class];
     WKWebView *web = (WKWebView *)_page;
     UIWebView *ui = (UIWebView *)_page;
+    [self removeBridge];
     _status.text = @"Loading";
-    _document = _document % 3 + 1;
-    [_test setTitle:@[@"HTML", @"Data", @"File"][_document % 3] forState:UIControlStateNormal];
+    NSArray *choices = wk ? @[@"HTML", @"Data", @"File", @"Bridge"] : @[@"HTML", @"Data", @"File"];
+    _document = _document % choices.count + 1;
+    [_test setTitle:choices[_document % choices.count] forState:UIControlStateNormal];
+    if (_document == 4) {
+        [self loadBridge:web];
+        return;
+    }
     if (_document == 3) {
         NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
                                                                inDomains:NSUserDomainMask].firstObject;
@@ -148,7 +188,7 @@
 }
 
 - (void)finished:(UIView *)host {
-    if (host != _page) return;
+    if (host != _page || _messages) return;
     NSString *engine = @"System";
     for (UIView *child in host.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";

@@ -214,6 +214,7 @@ async def watch_log(device, duration):
                                   "using system navigation for request or configuration",
                                   "using system file access scope", "using system document loader",
                                   "using system private data store",
+                                  "using system frame message handlers",
                                   "engine unavailable, using system navigation", "page attached"}:
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:

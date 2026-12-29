@@ -1,1 +1,2 @@
 pymobiledevice3==11.84.0
+Pillow==13.0.0

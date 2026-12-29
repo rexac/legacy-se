@@ -148,7 +148,7 @@ async def session_actions(device, directory):
         transport.close()
 
 
-async def execute(device, processes, main, target, session, version, result, points, directory):
+async def execute(device, processes, main, target, session, version, result, points, actions):
     path = f"/Documents/{session}.plist"
     async with ProxyIdeToDriverService(main) as driver:
         # iOS 10 backgrounds the runner with a Home event during UI initialization.
@@ -178,8 +178,8 @@ async def execute(device, processes, main, target, session, version, result, poi
 
             try:
                 await perform(points)
-                if directory is not None:
-                    async for offsets in session_actions(device, directory):
+                if actions is not None:
+                    async for offsets in actions:
                         await perform(offsets)
                 await send_command(files, path, result, {"target": target, "finish": True})
                 await asyncio.wait_for(result.done.wait(), 15)
@@ -191,7 +191,9 @@ async def execute(device, processes, main, target, session, version, result, poi
             raise RuntimeError("XCTest did not confirm the interaction.")
 
 
-async def interact(device, target, points, directory=None):
+async def interact(device, target, points, directory=None, *, actions=None):
+    if directory is not None:
+        actions = session_actions(device, directory)
     async with InstallationProxyService(device) as installer:
         apps = await installer.get_apps(bundle_identifiers=[RUNNER, target])
     target_path = apps.get(target, {}).get("Path")
@@ -233,7 +235,7 @@ async def interact(device, target, points, directory=None):
                     raise RuntimeError("Device declined the XCTest control session.")
                 print(f"Waiting for XCTest driver, protocol {version}.", flush=True)
                 await execute(device, processes, main, target, environment["XCTestSessionIdentifier"],
-                              version, result, points, directory)
+                              version, result, points, actions)
             finally:
                 if await processes.process_identifier_for_bundle_identifier(RUNNER) == pid:
                     # iOS 10 implements killPid: but lacks sendSignal:toPid:.
