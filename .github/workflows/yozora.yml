@@ -19,8 +19,9 @@ jobs:
       - uses: actions/cache/restore@v4
         id: cache
         with:
-          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-${{ hashFiles('tweaks/yozora/engine/CPURaster.cpp') }}
           restore-keys: |
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
           path: &libraries |
@@ -35,6 +36,8 @@ jobs:
             build/yozora/build/core/webcore-ios/arm64/**/*.a
       - name: Build Yozora for iOS 9 and 10
         id: engine
+        env:
+          RASTER_REV: ${{ hashFiles('tweaks/yozora/engine/CPURaster.cpp') }}
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.engine.outputs.stage != '' }}

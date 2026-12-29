@@ -47,6 +47,10 @@ def supplemental_sources(manifest, group):
 
 cache = Path("build/cache")
 archives = [(cache, json.loads(Path("core/source.json").read_text()))]
+if sys.argv[2:] == ["--webkit-only"]:
+    fetch(archives[0])
+    fetch_webkit()
+    sys.exit(0)
 kit = Path(sys.argv[1])
 manifests = ["deps"]
 if not (kit / "runtime-ready").exists():

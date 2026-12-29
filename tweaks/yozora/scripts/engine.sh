@@ -51,7 +51,8 @@ for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
     "${cc[@]}" -fno-objc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
 done
 
-if [[ ! -s "$kit/link.rsp" ]]; then
+raster="$kit/cpu-${RASTER_REV:?Missing CPU renderer revision}.o"
+if [[ ! -s "$kit/link.rsp" || ! -s "$raster" ]]; then
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
@@ -59,6 +60,8 @@ if [[ ! -s "$kit/link.rsp" ]]; then
         sudo tee /etc/apt/sources.list.d/yozora-llvm.list
     sudo apt-get -qq update
     sudo apt-get -qq install --no-install-recommends clang-23 llvm-23 bison flex ninja-build ruby libsqlite3-dev
+fi
+if [[ ! -s "$kit/link.rsp" ]]; then
     python3 -m venv "$base/tools"
     "$base/tools/bin/pip" install -q cmake==3.31.6
     export PATH="$base/tools/bin:/usr/lib/llvm-23/bin:$PATH"
@@ -98,10 +101,24 @@ fi
 test -s build/core/deps/arm64/icu/lib/libicuuc.a
 grep -q 'libWebCore.a' "$kit/link.rsp"
 grep -q 'libJavaScriptCore.a' "$kit/link.rsp"
+if [[ ! -s "$raster" ]]; then
+    source_dir=$(python3 -c 'import json; print(json.load(open("core/source.json"))["directory"])')
+    skia="$base/yozora/build/sources/$source_dir/Source/ThirdParty/skia"
+    if [[ ! -f "$skia/include/core/SkImage.h" ]]; then
+        python3 -B "$adapter/scripts/inputs.py" "$kit" --webkit-only
+    fi
+    test -f "$skia/include/core/SkImage.h"
+    ln -s "$skia/include" "$base/skia"
+    "$YOZORA_CORE_CXX" -target arm64-apple-ios9.0 -mcpu=apple-a7 -isysroot "$YOZORA_SDK_V64" \
+        -std=c++23 -O2 -DNDEBUG -DSK_RELEASE -fno-exceptions -fno-rtti -nostdinc++ \
+        -isystem build/core/deps/arm64/runtime/include/c++/v1 -Icore/core -I"$base" -I"$skia" \
+        -c "$adapter/engine/CPURaster.cpp" -o "$raster"
+    echo "stage=cpu-$RASTER_REV" >> "$GITHUB_OUTPUT"
+fi
 dylib="$out/LegacyEngine.dylib"
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o -framework UIKit -framework QuartzCore -framework AVFoundation \
+    "$base"/objects/*.o "$raster" -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 "$YOZORA_TC/strip" -x "$dylib"
