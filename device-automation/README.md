@@ -85,6 +85,8 @@ python browser.py /tmp/se-window --native --report
 python browser.py /tmp/se-page --page --report
 python browser.py /tmp/se-edit --editing --report
 python browser.py /tmp/se-login --login --report
+python browser.py /tmp/se-safari --safari --report
+python browser.py /tmp/se-https --https --report --ssh-usb
 ```
 
 `--native` 只显示 UIKit 窗口。`--page` 分别核对 WK 和 UI 的容器、脚本运算及 BigInt 结果，关闭插件后加 `--system`。这两项使用 `--report`。编辑、POST、存储、文档及前台卸载也支持 `--report`。每次选一项，首次失败即停止。
@@ -92,6 +94,8 @@ python browser.py /tmp/se-login --login --report
 报告模式检查背光和显示控制器供电。SE Browser 在窗口激活后核对 320 × 568 点的视图大小，经 USB 文件共享回传本次运行编号、进程号、前台状态、步骤和结果。Mac 核对运行编号、进程和预期步骤，保存 plist。启动超过 20 秒才激活的窗口结束本次检查。
 
 - `--login --report` 在同一进程中先核对 WK 主框架和沙盒 iframe 消息，再让 WK 和 UI 依次完成回环登录。页面的轻点处理方法把点击交给 WebCore，应用收到本轮 scheme 和 state 后确认回跳。
+- `--safari --report` 打开 Safari 登录页。页面在渲染时将脚本引擎结果回传到本轮地址，回环服务核对 HttpOnly Cookie。宿主核对初始加载回调，关闭面板后保存报告。系统组加 `--system`。完成按钮和回跳链接的点击使用上方 `--safari` 交互流程。
+- `--https --report --ssh-usb` 依次检查 WK 和 UI 的 HTTPS。每个视图先加载 example.org，核对页面来源、标题和 BigInt，再通过 USB 回环端口 18736 访问临时自签证书。Mac 使用支持 `req -addext` 的 OpenSSL，临时文件在服务启动前清理。两次握手都返回 unknown CA 且两个视图都上报 TLS 错误后保存报告。
 
 - `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
 - `--post` 分别在 WK 和 UI 中提交二进制正文，检查请求策略、导航回调与跳转结果。
@@ -130,8 +134,11 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 ```sh
 python alook.py /tmp/alook-on
+python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart
 ```
+
+`--scheme url` 由 SE Browser 调用 Alook 的注册入口，传入完整的回环 URL。`--scheme host` 传入主机、端口和路径。服务端只接收本轮地址。第一页脚本在渲染后请求本轮回环资源，再导航到第二页。两页的脚本结果和 Alook 运行状态均符合预期时写入 navigation.txt。按钮点击由地址栏交互流程检查。
 
 开启组应返回 load-modern 和 tap-modern。关闭开关或卸载后使用 `--system`，预期 load-legacy 和 tap-legacy。默认从地址栏输入主机和端口，检查浏览器自动补齐根路径。`--reload` 优先使用自动恢复的前台测试标签，缺少本轮回调时再输入地址。安装或卸载后用 `--restart` 重启 Alook。每轮回调使用独立路径。结束时程序撤销端口转发。
 

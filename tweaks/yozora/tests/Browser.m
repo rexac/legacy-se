@@ -9,6 +9,7 @@
 #import "DocumentCheck.h"
 #import "CheckResult.h"
 #import "RestoreCheck.h"
+#import "HTTPSCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
@@ -77,7 +78,28 @@
 }
 
 - (void)safariViewController:(SFSafariViewController *)controller didCompleteInitialLoad:(BOOL)success {
-    if (controller == _safari) _safariLoaded = success;
+    if (controller != _safari) return;
+    _safariLoaded = success;
+    if (NSProcessInfo.processInfo.environment[@"SE_SAFARI"]) [self checkSafari:60];
+}
+
+- (void)checkSafari:(NSUInteger)remaining {
+    if (!_safari || !_safariFixture) return;
+    NSString *engine = _safariFixture.reportedEngine;
+    if (_safariLoaded && !engine && remaining) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self checkSafari:remaining - 1];
+        });
+        return;
+    }
+    BOOL valid = _safariLoaded && _safariFixture.cookieReturned && engine && _safari.presentingViewController;
+    NSString *stage = valid ? [@"safari-" stringByAppendingString:engine] : @"safari";
+    _status.text = stage;
+    _safariFixture = nil;
+    [_safari dismissViewControllerAnimated:YES completion:^{
+        SEReport(stage, valid && !self.presentedViewController ? @"passed" : @"failed");
+    }];
+    _safari = nil;
 }
 
 - (void)safariViewControllerDidFinish:(SFSafariViewController *)controller {
@@ -148,6 +170,23 @@
 
 - (void)startPage {
     NSDictionary *environment = NSProcessInfo.processInfo.environment;
+    if (environment[@"SE_HTTPS"] && environment[@"SE_REPORT"]) {
+        HTTPSCheck *check = [[HTTPSCheck alloc] initWithFrame:self.view.bounds];
+        [self.view addSubview:check];
+        [check start];
+        return;
+    }
+    if (environment[@"SE_ALOOK"] && environment[@"SE_REPORT"]) {
+        // Open a per-run loopback URL through the installed browser's registered scheme.
+        NSString *run = environment[@"SE_REPORT"];
+        if (![[NSUUID alloc] initWithUUIDString:run]) return;
+        NSString *prefix = [environment[@"SE_ALOOK"] isEqual:@"host"] ?
+            @"alook://127.0.0.1:18735/" : @"alook://http://127.0.0.1:18735/";
+        NSURL *url = [NSURL URLWithString:[prefix stringByAppendingString:run]];
+        SEReport(@"alook", @"running");
+        if (!url || ![UIApplication.sharedApplication openURL:url]) SEReport(@"alook", @"failed");
+        return;
+    }
     if ([environment[@"SE_RESTORE"] isEqual:@"1"] || [environment[@"SE_RESTORE"] isEqual:@"cycle"]) {
         RestoreCheck *check = [[RestoreCheck alloc] initWithFrame:self.view.bounds];
         [self.view addSubview:check];
@@ -180,7 +219,11 @@
     _test.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [_test addTarget:self action:@selector(runTest) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:_test];
-    if ([environment[@"SE_LOGIN"] isEqual:@"WK"]) {
+    if (environment[@"SE_SAFARI"]) {
+        SEReport(@"safari", @"running");
+        _api.selectedSegmentIndex = 4;
+        [self loadPage];
+    } else if ([environment[@"SE_LOGIN"] isEqual:@"WK"]) {
         SEReport(@"bridge", @"running");
         WKWebView *wk = [[WKWebView alloc] initWithFrame:[self pageFrame] configuration:[WKWebViewConfiguration new]];
         _page = wk;
@@ -210,13 +253,14 @@
         if (!_safariFixture) {
             _api.selectedSegmentIndex = _previousMode;
             _status.text = @"Loopback unavailable";
+            SEReport(@"loopback", @"failed");
             return;
         }
         SFSafariViewController *safari = [[SFSafariViewController alloc] initWithURL:_safariFixture.start];
         _safari = safari;
         _safariLoaded = NO;
         safari.delegate = self;
-        [self presentViewController:safari animated:YES completion:nil];
+        [self presentViewController:safari animated:!NSProcessInfo.processInfo.environment[@"SE_SAFARI"] completion:nil];
         return;
     }
     _previousMode = mode;

@@ -9,13 +9,14 @@ import logging
 from pathlib import Path
 import secrets
 import sys
-from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from PIL import Image
 
-from device import APPS, ScreenshotService, launch_app, private_file, usb_device
+from browser import check_previous_window, preflight
+from device import APPS, DvtProvider, ProcessControl, ScreenshotService, launch_app, private_file, usb_device
 from ui import check_display, interact
-from usb_ssh import usb_options
+from usb_ssh import forward_loopback
 
 PORT = 18735
 ADDRESS = f"127.0.0.1:{PORT}"
@@ -35,11 +36,24 @@ function report(action) {
 report('load');
 </script>"""
 
+NAVIGATE = b"""<script>
+requestAnimationFrame(function() {
+ var ready = new XMLHttpRequest();
+ ready.open('GET', '/SESSION/ready');
+ ready.onload = function() {
+  if (ready.status === 204) location.assign('/SESSION/next');
+ };
+ ready.send();
+});
+</script>"""
+
 
 @asynccontextmanager
-async def fixture(device, control):
+async def fixture(device, control, run_id=None):
     session = secrets.token_hex(16)
-    page = PAGE.replace(b"SESSION", session.encode("ascii"))
+    page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
+    destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
+    start = f"/{run_id}" if run_id else "/"
     events = asyncio.Queue()
 
     async def respond(reader, writer):
@@ -52,12 +66,14 @@ async def fixture(device, control):
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
                     return
-                if path == "/":
+                if path == start or (run_id and path == f"/{session}/next"):
+                    content = page if path == start else destination
                     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                                  b"Cache-Control: no-store\r\nConnection: close\r\n"
-                                 + f"Content-Length: {len(page)}\r\n\r\n".encode() + page)
+                                 + f"Content-Length: {len(content)}\r\n\r\n".encode() + content)
                 else:
-                    for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy"):
+                    for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy",
+                                  "navigated-modern", "navigated-legacy"):
                         if path == f"/{session}/{event}":
                             events.put_nowait(event)
                     writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
@@ -67,26 +83,8 @@ async def fixture(device, control):
         finally:
             writer.close()
 
-    async def ssh(*arguments):
-        proc = await asyncio.create_subprocess_exec("ssh", *arguments)
-        if await proc.wait():
-            raise RuntimeError("Could not configure the USB loopback connection.")
-
-    async with await asyncio.start_server(respond, "127.0.0.1", PORT):
-        with TemporaryDirectory(prefix="alook-", dir="/tmp") as scratch:
-            channel = ["-S", str(control or Path(scratch) / "usb")]
-            tunnel = ["-R", f"{ADDRESS}:{ADDRESS}"]
-            existing = ["-F", "/dev/null", *channel, "-o", "ProxyCommand=false"]
-            if control:
-                await ssh(*existing, "-O", "forward", *tunnel, "root@legacy-se-usb")
-            else:
-                await ssh("-fNM", *channel, "-o", "ExitOnForwardFailure=yes", "-o",
-                          "NumberOfPasswordPrompts=1", *tunnel, *usb_options(device.udid))
-            try:
-                yield events
-            finally:
-                cleanup = ["cancel", *tunnel] if control else ["exit"]
-                await ssh(*existing, "-O", *cleanup, "root@legacy-se-usb")
+    async with await asyncio.start_server(respond, "127.0.0.1", PORT), forward_loopback(device, control, PORT):
+        yield events
 
 
 def test_button(data):
@@ -167,8 +165,41 @@ async def exercise(device, args, events, observed):
             yield point
 
 
+async def open_scheme(device, args):
+    run_id = str(uuid4())
+    engine = "legacy" if args.system else "modern"
+    expected = {f"load-{engine}", f"navigated-{engine}"}
+    async with fixture(device, args.ssh_control, run_id) as events:
+        await preflight(device, True)
+        async with asyncio.timeout(35), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+            await check_previous_window(device, processes)
+            environment = {"SE_REPORT": run_id, "SE_ALOOK": args.scheme}
+            async with asyncio.timeout(12):
+                await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
+            received = set()
+            try:
+                async with asyncio.timeout(18):
+                    while received != expected:
+                        event = await events.get()
+                        if event not in expected:
+                            raise RuntimeError(f"Expected {engine}, received {event}.")
+                        received.add(event)
+            except TimeoutError:
+                raise RuntimeError(f"Missing Alook events: {sorted(expected - received)}.") from None
+            pid = await processes.process_identifier_for_bundle_identifier(APPS["alook"])
+            if not pid:
+                raise RuntimeError("Alook exited before the result check.")
+            with private_file(args.directory / "navigation.txt") as output:
+                output.write(("\n".join(sorted(received)) + "\n").encode("ascii"))
+            print(f"Alook load and navigation OK ({engine}).")
+
+
 async def run(args):
     args.directory.mkdir(mode=0o700)
+    if args.scheme:
+        async with asyncio.timeout(90), usb_device() as device:
+            await open_scheme(device, args)
+        return
     async with asyncio.timeout(120), usb_device() as device, fixture(device, args.ssh_control) as events:
         if args.restart:
             await check_display(device)
@@ -188,9 +219,13 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
+    parser.add_argument("--scheme", choices=("url", "host"), help="Check Alook URL opening and page navigation")
+    options = parser.parse_args()
+    if options.scheme and (options.reload or options.restart):
+        parser.error("Use --scheme for a running or newly opened host with the selected plugin version.")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(parser.parse_args()))
+        asyncio.run(run(options))
     except TimeoutError:
         sys.exit("Alook: timed out running the USB test.")
     except (OSError, RuntimeError, ValueError) as error:

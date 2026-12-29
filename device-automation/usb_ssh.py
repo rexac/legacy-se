@@ -2,11 +2,13 @@
 
 from array import array
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 from pathlib import Path
 import shlex
 import socket
 import sys
+from tempfile import TemporaryDirectory
 
 from pymobiledevice3 import usbmux
 
@@ -30,6 +32,31 @@ def usb_options(udid):
         "-o", "LogLevel=ERROR",
         "root@legacy-se-usb",
     ]
+
+
+@asynccontextmanager
+async def forward_loopback(device, control, port):
+    address = f"127.0.0.1:{port}"
+
+    async def ssh(*arguments):
+        proc = await asyncio.create_subprocess_exec("ssh", *arguments)
+        if await proc.wait():
+            raise RuntimeError("Could not configure the USB loopback connection.")
+
+    with TemporaryDirectory(prefix="se-usb-", dir="/tmp") as scratch:
+        channel = ["-S", str(control or Path(scratch) / "usb")]
+        tunnel = ["-R", f"{address}:{address}"]
+        existing = ["-F", "/dev/null", *channel, "-o", "ProxyCommand=false"]
+        if control:
+            await ssh(*existing, "-O", "forward", *tunnel, "root@legacy-se-usb")
+        else:
+            await ssh("-fNM", *channel, "-o", "ExitOnForwardFailure=yes", "-o",
+                      "NumberOfPasswordPrompts=1", *tunnel, *usb_options(device.udid))
+        try:
+            yield
+        finally:
+            cleanup = ["cancel", *tunnel] if control else ["exit"]
+            await ssh(*existing, "-O", *cleanup, "root@legacy-se-usb")
 
 
 async def pass_socket(alias):

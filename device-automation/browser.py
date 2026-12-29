@@ -9,6 +9,7 @@ from pathlib import Path
 import plistlib
 import re
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from PIL import Image
@@ -18,6 +19,7 @@ from device import (
     display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
+from https_check import certificate_check
 from yozora_preference import set_preference
 
 
@@ -136,7 +138,8 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
                         if record.get("pid") != pid or not isinstance(stage, str) or not re.fullmatch(
                             r"window|inactive|background|no-key-window|active|native|System|Yozora|"
                             r"runtime|before|after|disabled|enabled|"
-                            r"bridge|login|(?:wk|ui)-(?:login|return)|loaded|input|copy|username|"
+                            r"bridge|login|safari(?:-modern|-legacy)?|https|tls-reject|tls-trusted|"
+                            r"(?:wk|ui)-(?:login|return)|loaded|input|copy|username|"
                             r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
                         ):
                             raise RuntimeError("Unexpected SE Browser report.")
@@ -228,7 +231,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
             await check_removal(device, processes, directory, transport, report)
             return
         apis = ("UIKit",) if check == "native" else ("WK", "UI")
-        if check in {"stores", "login"}:
+        if check in {"stores", "login", "safari", "https"}:
             apis = ("WK",)
         for index, api in enumerate(apis):
             if index:
@@ -238,23 +241,36 @@ async def check_in_app(device, directory, check, transport, report=False, system
                 environment["SE_REPORT"] = str(uuid4())
             async with asyncio.timeout(12):
                 pid = await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
-            name = check if check in {"native", "stores", "login"} else f"{api.lower()}-{check}"
+            name = check if len(apis) == 1 else f"{api.lower()}-{check}"
             if report:
                 expected = check
                 if check == "page":
                     expected = "System" if system else "Yozora"
+                elif check == "safari":
+                    expected = "safari-legacy" if system else "safari-modern"
                 await read_report(device, processes, directory, name, environment["SE_REPORT"], pid, expected)
             else:
                 await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
                 await check_result(device, directory / f"{name}.png", check, api.lower())
-            label = "Frame bridge, WK and UI login return" if check == "login" else f"{api} {check}"
-            print(f"{label} OK", flush=True)
+            if check != "https":
+                labels = {"login": "Frame bridge, WK and UI login return", "safari": "Safari load and cookie"}
+                print(labels.get(check, f"{api} {check}"), "OK", flush=True)
 
 
 async def run(directory, system, safari_only=False, in_app=None, transport=None, report=False):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
         await preflight(device, report)
+        if in_app == "https":
+            with TemporaryDirectory(dir=directory) as scratch:
+                try:
+                    async with certificate_check(device, transport.ssh_control):
+                        await check_in_app(device, Path(scratch), in_app, transport, report, system)
+                except ExceptionGroup as errors:
+                    raise errors.exceptions[0] from None
+                (Path(scratch) / "https.plist").rename(directory / "https.plist")
+            print("WK and UI HTTPS load and certificate rejection OK.")
+            return
         if in_app:
             await check_in_app(device, directory, in_app, transport, report, system)
             return
@@ -276,20 +292,25 @@ if __name__ == "__main__":
                               ("editing", "Text and password edit menus"), ("post", "Binary POST and redirect"),
                               ("stores", "Private WK store isolation"),
                               ("login", "Check frame origins and return from WK and UI sign-in"),
+                              ("https", "Check trusted HTTPS and rejection of a local self-signed certificate"),
                               ("documents", "Document encodings, reload and back/forward history"),
                               ("uninstall", "Remove Yozora and check both active views in SE Browser")):
         modes.add_argument(f"--{name}", dest="in_app", action="store_const", const=name, help=description)
     add_ssh_options(parser, required=False)
     options = parser.parse_args()
-    if (options.in_app == "uninstall") != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
-        parser.error("Use --uninstall together with one SSH transport.")
+    if options.safari and options.report:
+        options.in_app = "safari"
+    if options.in_app == "https" and options.ssh_host:
+        parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
+    if (options.in_app in {"uninstall", "https"}) != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
+        parser.error("Choose one SSH transport with --uninstall or --https.")
     if options.report and not options.in_app:
         parser.error("Select an application check with --report.")
-    if options.in_app in {"native", "page", "login"} and not options.report:
+    if options.in_app in {"native", "page", "login", "https"} and not options.report:
         parser.error(f"Use --report for --{options.in_app}.")
     if options.cycle and (not options.report or options.in_app != "uninstall"):
         parser.error("Use --cycle with --uninstall --report.")
-    if options.in_app and options.in_app != "page" and options.system:
+    if options.in_app and options.in_app not in {"page", "safari"} and options.system:
         parser.error(f"Run --{options.in_app} on its own.")
     logging.disable(logging.CRITICAL)
     try:

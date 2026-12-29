@@ -226,9 +226,7 @@ async def watch_log(device, duration):
             async for entry in log.watch():
                 if not isinstance(entry, str):
                     continue
-                if "[LegacySE]" in entry:
-                    print(entry.strip(), flush=True)
-                elif "LegacySE: " in entry:
+                if "LegacySE: " in entry:
                     reason = entry.partition("LegacySE: ")[2].strip()
                     if reason in {"preferences unavailable", "switch off", "switch on",
                                   "engine file unavailable", "engine load failed", "engine class unavailable",

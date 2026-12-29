@@ -10,4 +10,5 @@
 @property(atomic, readonly) BOOL rejectedRequestArrived;
 @property(atomic, readonly) BOOL responseRequested;
 @property(atomic, readonly) BOOL cookieReturned;
+@property(atomic, copy, readonly) NSString *reportedEngine;
 @end

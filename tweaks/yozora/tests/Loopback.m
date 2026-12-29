@@ -9,6 +9,7 @@
 @property(atomic, readwrite) BOOL rejectedRequestArrived;
 @property(atomic, readwrite) BOOL responseRequested;
 @property(atomic, readwrite) BOOL cookieReturned;
+@property(atomic, copy, readwrite) NSString *reportedEngine;
 @property(atomic, readwrite) NSUInteger submissions;
 @end
 
@@ -29,6 +30,14 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
         for (NSString *pair in [[line substringFromIndex:7] componentsSeparatedByString:@";"]) {
             if ([[pair stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] isEqual:cookie])
                 received = YES;
+        }
+    }
+    if (fixture.cookieReturned && received) {
+        for (NSString *engine in @[@"modern", @"legacy"]) {
+            if ([request hasPrefix:[NSString stringWithFormat:@"GET %@/runtime/%@ HTTP/", path, engine]]) {
+                fixture.reportedEngine = engine;
+                return @"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+            }
         }
     }
     BOOL get = [request hasPrefix:[NSString stringWithFormat:@"GET %@/start HTTP/", path]];
@@ -53,6 +62,13 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
         "<a style='display:block;padding:20px' href='legacy-se-test://signin/return?state=%@'>Return to app</a>"
         "<script>document.write(typeof BigInt==='function'?'BigInt':'Legacy JS')</script>", state]
         : @"<title>Missing cookie</title>Missing cookie";
+    if (received && NSProcessInfo.processInfo.environment[@"SE_SAFARI"]) {
+        html = [html stringByAppendingString:
+            @"<script>requestAnimationFrame(function(){"
+            "var beacon=new Image();window.runtimeBeacon=beacon;"
+            "beacon.src='runtime/'+(typeof BigInt==='function'?'modern':'legacy');"
+            "})</script>"];
+    }
     return [NSString stringWithFormat:@"HTTP/1.1 200 OK\r\n%@Content-Type: text/html; charset=utf-8\r\n"
             "Content-Length: %lu\r\n\r\n%@", headers, (unsigned long)[html lengthOfBytesUsingEncoding:NSUTF8StringEncoding], html];
 }
