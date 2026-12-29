@@ -13,6 +13,12 @@
     UIView *_host;
     NSMutableArray<NSString *> *_events;
     BOOL _ready;
+    WKWebView *_probe;
+    BOOL _actionCancelled;
+    BOOL _responseCancelled;
+    BOOL _unexpectedCommit;
+    BOOL _allowedRequest;
+    BOOL _allowedResponse;
 }
 
 - (void)startWithWK:(BOOL)wk {
@@ -35,7 +41,10 @@
         WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
         view.navigationDelegate = self;
-        _navigation = [view loadRequest:request];
+        _probe = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
+        _probe.navigationDelegate = self;
+        NSURL *url = [_fixture.start.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"reject-action"];
+        [_probe loadRequest:[NSURLRequest requestWithURL:url]];
     } else {
         UIWebView *view = [[UIWebView alloc] initWithFrame:frame];
         _host = view;
@@ -44,6 +53,48 @@
     }
     _host.autoresizingMask = self.autoresizingMask;
     [self addSubview:_host];
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSURLRequest *request = action.request;
+    BOOL valid = action.targetFrame.isMainFrame && [request.HTTPMethod isEqual:@"GET"];
+    if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            _actionCancelled = valid;
+            decide(WKNavigationActionPolicyCancel);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
+                NSURL *url = [_fixture.start.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"reject-response"];
+                [view loadRequest:[NSURLRequest requestWithURL:url]];
+            });
+        });
+        return;
+    }
+    if (view == _host && [request.URL isEqual:_fixture.start]) _allowedRequest = valid;
+    decide(WKNavigationActionPolicyAllow);
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)info
+    decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    NSHTTPURLResponse *response = (id)info.response;
+    BOOL valid = info.isForMainFrame && info.canShowMIMEType && [response isKindOfClass:NSHTTPURLResponse.class]
+        && response.statusCode == 200 && [response.MIMEType isEqual:@"text/html"];
+    if (view == _probe) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            _responseCancelled = valid && [response.URL.lastPathComponent isEqual:@"reject-response"];
+            decide(WKNavigationResponsePolicyCancel);
+            _navigation = [(WKWebView *)_host loadRequest:[NSURLRequest requestWithURL:_fixture.start]];
+        });
+        return;
+    }
+    if ([response.URL isEqual:_fixture.destination]) _allowedResponse = valid;
+    decide(WKNavigationResponsePolicyAllow);
+}
+
+- (BOOL)webView:(UIWebView *)view shouldStartLoadWithRequest:(NSURLRequest *)request
+    navigationType:(UIWebViewNavigationType)type {
+    if ([request.URL isEqual:_fixture.start]) _allowedRequest = [request.HTTPMethod isEqual:@"GET"];
+    return YES;
 }
 
 - (void)record:(NSString *)event navigation:(WKNavigation *)navigation {
@@ -55,12 +106,16 @@
 - (void)complete:(NSURL *)url title:(NSString *)title {
     BOOL wk = [_host isKindOfClass:WKWebView.class];
     NSArray *expected = wk ? @[@"start", @"302", @"commit", @"finish"] : @[@"start", @"finish"];
-    _ready = [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"];
+    BOOL policy = _allowedRequest && (!wk || (_actionCancelled && _responseCancelled && _allowedResponse &&
+                  !_fixture.rejectedRequestArrived && _fixture.responseRequested && !_unexpectedCommit));
+    _ready = policy && [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"];
     NSString *engine = @"System";
     for (UIView *child in _host.subviews) {
         if ([child isKindOfClass:NSClassFromString(@"LSEngineView")]) engine = @"Yozora";
     }
-    _report.text = [NSString stringWithFormat:@"%@ · %@\n%@", engine, _ready ? @"Cookie OK" : @"Check failed",
+    _report.text = [NSString stringWithFormat:@"%@ · %@ · %@", engine, _ready ? @"Cookie OK" : @"Check failed",
+                    policy ? @"Policy OK" : @"Policy failed"];
+    _report.text = [_report.text stringByAppendingFormat:@"\n%@",
                     [_events componentsJoinedByString:@" → "]];
 }
 
@@ -74,15 +129,23 @@
 }
 
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if (view == _probe) return;
     [self record:@"start" navigation:navigation];
 }
 - (void)webView:(WKWebView *)view didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
     [self record:[view.URL isEqual:_fixture.destination] ? @"302" : @"wrong redirect" navigation:navigation];
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if (view == _probe) {
+        _unexpectedCommit = YES;
+        _ready = NO;
+        _report.text = @"Rejected response committed";
+        return;
+    }
     [self record:@"commit" navigation:navigation];
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
+    if (view == _probe) return;
     [self record:@"finish" navigation:navigation];
     NSURL *url = view.URL;
     NSString *script = @"document.title";
@@ -91,6 +154,7 @@
     }];
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (view == _probe) return;
     [self record:[NSString stringWithFormat:@"failure %ld", (long)error.code] navigation:navigation];
 }
 - (void)webViewDidStartLoad:(UIWebView *)view { [self record:@"start" navigation:nil]; }

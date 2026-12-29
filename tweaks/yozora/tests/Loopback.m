@@ -5,10 +5,20 @@
 #import <sys/socket.h>
 #import <unistd.h>
 
-// A single loopback origin provides a 302 and a short-lived test cookie.
-// Only the per-run URL, cookie and result are used. No request is logged.
-static NSString *Response(NSString *request, NSString *state) {
+@interface SELoopback ()
+@property(atomic, readwrite) BOOL rejectedRequestArrived;
+@property(atomic, readwrite) BOOL responseRequested;
+@end
+
+static NSString *Response(NSString *request, SELoopback *fixture) {
+    NSString *state = fixture.state;
     NSString *path = [@"/" stringByAppendingString:state];
+    if ([request hasPrefix:[NSString stringWithFormat:@"GET %@/reject-action HTTP/", path]])
+        fixture.rejectedRequestArrived = YES;
+    if ([request hasPrefix:[NSString stringWithFormat:@"GET %@/reject-response HTTP/", path]]) {
+        fixture.responseRequested = YES;
+        return @"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<title>Unexpected commit</title>";
+    }
     NSString *cookie = [@"se_" stringByAppendingFormat:@"%@=present", state];
     NSString *headers = @"Cache-Control: no-store\r\nConnection: close\r\n";
     BOOL received = NO;
@@ -36,7 +46,7 @@ static NSString *Response(NSString *request, NSString *state) {
             "Content-Length: %lu\r\n\r\n%@", headers, (unsigned long)[html lengthOfBytesUsingEncoding:NSUTF8StringEncoding], html];
 }
 
-static void ServeRequest(int listener, NSString *state) {
+static void ServeRequest(int listener, SELoopback *fixture) {
     int client = accept(listener, NULL, NULL);
     if (client < 0) return;
     fcntl(client, F_SETFL, 0);
@@ -53,7 +63,7 @@ static void ServeRequest(int listener, NSString *state) {
         count += length;
         NSString *request = [[NSString alloc] initWithBytes:bytes length:count encoding:NSISOLatin1StringEncoding];
         if (![request containsString:@"\r\n\r\n"]) continue;
-        NSData *response = [Response(request, state) dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *response = [Response(request, fixture) dataUsingEncoding:NSUTF8StringEncoding];
         size_t sent = 0;
         while (sent < response.length) {
             ssize_t written = send(client, (const char *)response.bytes + sent, response.length - sent, 0);
@@ -97,7 +107,8 @@ static void ServeRequest(int listener, NSString *state) {
         close(fd);
         return nil;
     }
-    dispatch_source_set_event_handler(_listener, ^{ @autoreleasepool { ServeRequest(fd, state); } });
+    __weak SELoopback *weakSelf = self;
+    dispatch_source_set_event_handler(_listener, ^{ @autoreleasepool { ServeRequest(fd, weakSelf); } });
     dispatch_source_set_cancel_handler(_listener, ^{ close(fd); });
     dispatch_resume(_listener);
     return self;

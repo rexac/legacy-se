@@ -5,4 +5,6 @@
 @property(nonatomic, readonly) NSString *state;
 @property(nonatomic, readonly) NSURL *start;
 @property(nonatomic, readonly) NSURL *destination;
+@property(atomic, readonly) BOOL rejectedRequestArrived;
+@property(atomic, readonly) BOOL responseRequested;
 @end

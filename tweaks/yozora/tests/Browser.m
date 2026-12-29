@@ -147,6 +147,7 @@
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message isKindOfClass:WKScriptMessage.class]) return;
     if (_messages != controller || message.webView != _page || ![message.name isEqualToString:@"frameProbe"]) return;
     WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
     BOOL trusted = [origin.protocol isEqualToString:@"https"] &&

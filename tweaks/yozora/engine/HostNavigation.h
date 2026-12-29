@@ -20,10 +20,48 @@ typedef enum {
 
 // All notifications, including the final release of the context, run on the core thread.
 typedef void (*LSObserver)(void *, uint64_t, LSNavigationEvent, const char *, yozora_page_error);
+typedef struct {
+    const char *name;
+    const char *value;
+} LSHeader;
+
+typedef struct {
+    uint64_t token;
+    const char *url;
+    const char *source;
+    const char *origin;
+    const char *method;
+    const LSHeader *headers;
+    size_t count;
+    int type;
+    int mainFrame;
+    int sourceMainFrame;
+    int response;
+    int status;
+    int supported;
+    const char *mime;
+    const char *encoding;
+    long long length;
+} LSPolicy;
+
+typedef void (*LSPolicyObserver)(void *, uint64_t, const LSPolicy *);
 void LSObserve(yozora_core *, LSObserver, void *);
-void LSNextLoad(yozora_core *, uint64_t);
+void LSNextLoad(yozora_core *, uint64_t, LSPolicyObserver, LSPolicyObserver);
+void LSResolvePolicy(uint64_t, int allow);
+void LSCancelPolicies(yozora_core *);
 void LSUnobserve(yozora_core *);
 
 #ifdef __cplusplus
 }
+#include "FrameLoaderTypes.h"
+#include <wtf/CompletionHandler.h>
+namespace WebCore {
+class NavigationAction;
+class ResourceRequest;
+class ResourceResponse;
+}
+bool LSDecideAction(yozora_core&, bool mainFrame, const WebCore::NavigationAction&, const WebCore::ResourceRequest&,
+    bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
+bool LSDecideResponse(yozora_core&, bool mainFrame, const WebCore::ResourceResponse&, bool supported,
+    WebCore::PolicyAction, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
 #endif

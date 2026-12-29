@@ -136,6 +136,7 @@ static BOOL StartEngine(void) {
 @interface LSEngineView () <YZPageViewDelegate>
 - (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
+- (BOOL)acceptsGeneration:(uint64_t)generation;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
            pageError:(yozora_page_error)error;
 - (void)receiveMessage:(id)body handler:(NSUInteger)index generation:(uint64_t)generation
@@ -161,6 +162,59 @@ static void NavigationChanged(void *owner, uint64_t generation, LSNavigationEven
         NSURL *url = text.length ? [NSURL URLWithString:text] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             [target.view receiveEvent:event generation:generation URL:url pageError:error];
+        });
+    }
+}
+
+static NSString *PolicyText(const char *bytes) {
+    return bytes && *bytes ? [NSString stringWithUTF8String:bytes] : nil;
+}
+
+static NSURL *PolicyURL(const char *bytes) {
+    NSString *text = PolicyText(bytes);
+    return text ? [NSURL URLWithString:text] : nil;
+}
+
+static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info) {
+    @autoreleasepool {
+        LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
+        uint64_t token = info->token;
+        NSURL *url = PolicyURL(info->url);
+        if (!url) {
+            LSResolvePolicy(token, NO);
+            return;
+        }
+        NSMutableDictionary *headers = [NSMutableDictionary dictionary];
+        for (size_t i = 0; i < info->count; ++i) {
+            NSString *name = PolicyText(info->headers[i].name);
+            if (name) headers[name] = PolicyText(info->headers[i].value) ?: @"";
+        }
+        NSURLResponse *response = nil;
+        NSMutableURLRequest *request = nil;
+        if (info->response) {
+            if (info->status) {
+                response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:info->status
+                                                      HTTPVersion:nil headerFields:headers];
+            } else {
+                response = [[NSURLResponse alloc] initWithURL:url MIMEType:PolicyText(info->mime)
+                                        expectedContentLength:info->length textEncodingName:PolicyText(info->encoding)];
+            }
+        } else {
+            request = [NSMutableURLRequest requestWithURL:url];
+            request.HTTPMethod = PolicyText(info->method) ?: @"GET";
+            request.allHTTPHeaderFields = headers;
+        }
+        BOOL main = info->mainFrame, sourceMain = info->sourceMainFrame, supported = info->supported;
+        NSInteger type = info->type;
+        NSURL *source = PolicyURL(info->source);
+        NSURL *origin = PolicyURL(info->origin);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LSEngineView *view = target.view;
+            LSPolicyReply reply = ^(BOOL allow) { LSResolvePolicy(token, allow); };
+            if (![view acceptsGeneration:generation]) reply(NO);
+            else if (request && view.requestPolicy) view.requestPolicy(request, type, main, source, origin, sourceMain, reply);
+            else if (response && view.responsePolicy) view.responsePolicy(response, main, supported, reply);
+            else reply(NO);
         });
     }
 }
@@ -435,8 +489,11 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     if (bytes.length) LSAddUserScript(_core, bytes.bytes, bytes.length, atEnd, mainOnly);
 }
 
+- (BOOL)acceptsGeneration:(uint64_t)generation { return _generation == generation; }
+
 - (void)prepareLoad {
-    LSNextLoad(_core, _generation + 1);
+    LSNextLoad(_core, _generation + 1, self.requestPolicy ? DecidePolicy : NULL,
+               self.responsePolicy ? DecidePolicy : NULL);
     if (self.handlerNames.count) {
         NSData *json = [NSJSONSerialization dataWithJSONObject:self.handlerNames options:0 error:nil];
         NSString *names = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
@@ -518,6 +575,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 - (void)stopLoading {
     [self closeControls];
+    LSCancelPolicies(_core);
     _pending = NO;
     yozora_core_stop(_core);
 }

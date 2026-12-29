@@ -2,14 +2,51 @@
 // Included in yozora_core.cpp. The table belongs to the WebCore thread, so a
 // warm build can use the upstream core layout in every other translation unit.
 #include "HostNavigation.h"
+#include "SecurityOrigin.h"
 #include <unordered_map>
+#include <vector>
 
 struct LSPageObserver {
     LSObserver callback;
     void* owner;
     uint64_t requested { 0 };
     uint64_t current { 0 };
+    LSPolicyObserver action { nullptr };
+    LSPolicyObserver response { nullptr };
 };
+
+struct PendingPolicy {
+    yozora_core* core;
+    WebCore::PolicyAction allowed;
+    WTF::CompletionHandler<void(WebCore::PolicyAction)> decision;
+    std::string link;
+};
+
+static auto& pendingPolicies()
+{
+    static auto* policies = new std::unordered_map<uint64_t, PendingPolicy>;
+    return *policies;
+}
+
+static void cancelPolicies(yozora_core* core)
+{
+    // Invoking a decision can re-enter WebCore. Remove it before calling out.
+    std::vector<uint64_t> tokens;
+    for (const auto& [token, policy] : pendingPolicies()) {
+        if (policy.core == core)
+            tokens.push_back(token);
+    }
+    for (auto token : tokens) {
+        auto node = pendingPolicies().extract(token);
+        if (!node.empty())
+            node.mapped().decision(WebCore::PolicyAction::Ignore);
+    }
+}
+
+extern "C" void LSCancelPolicies(yozora_core* core)
+{
+    YozoraCoreThread::post([core] { cancelPolicies(core); });
+}
 
 static auto& pageObservers()
 {
@@ -33,16 +70,21 @@ extern "C" void LSUnobserve(yozora_core* core)
             return;
         auto observer = entry->second;
         observers.erase(entry);
+        cancelPolicies(core);
         observer.callback(observer.owner, 0, LSObserverClosed, nullptr, YOZORA_PAGE_ERROR_OTHER);
     });
 }
 
-extern "C" void LSNextLoad(yozora_core* core, uint64_t generation)
+extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObserver action, LSPolicyObserver response)
 {
-    YozoraCoreThread::post([core, generation] {
+    YozoraCoreThread::post([core, generation, action, response] {
+        cancelPolicies(core);
         auto entry = pageObservers().find(core);
-        if (entry != pageObservers().end())
+        if (entry != pageObservers().end()) {
             entry->second.requested = generation;
+            entry->second.action = action;
+            entry->second.response = response;
+        }
     });
 }
 
@@ -59,7 +101,7 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
     observer.callback(observer.owner, observer.current, event, url, core.page_error);
 }
 
-static bool offerAppLink(yozora_core& core, const WebCore::NavigationAction& action,
+static bool isAppLink(const WebCore::NavigationAction& action,
     const WebCore::ResourceRequest& request, bool mainFrame)
 {
     const auto& requester = action.requester();
@@ -72,6 +114,95 @@ static bool offerAppLink(yozora_core& core, const WebCore::NavigationAction& act
     auto text = url.string().utf8();
     if (text.length() >= 4096 || yozora_address_external(text.data(), nullptr) != YOZORA_EXTERNAL_SCHEME)
         return false;
-    reportNavigation(core, LSAppLink, text.data());
+    return true;
+}
+
+static bool offerAppLink(yozora_core& core, const WebCore::NavigationAction& action,
+    const WebCore::ResourceRequest& request, bool mainFrame)
+{
+    if (!isAppLink(action, request, mainFrame))
+        return false;
+    reportNavigation(core, LSAppLink, request.url().string().utf8().data());
+    return true;
+}
+
+extern "C" void LSResolvePolicy(uint64_t token, int allow)
+{
+    YozoraCoreThread::post([token, allow] {
+        auto node = pendingPolicies().extract(token);
+        if (node.empty())
+            return;
+        auto& pending = node.mapped();
+        if (allow && !pending.link.empty())
+            reportNavigation(*pending.core, LSAppLink, pending.link.c_str());
+        pending.decision(allow ? pending.allowed : WebCore::PolicyAction::Ignore);
+    });
+}
+
+static void askHost(const LSPageObserver& observer, LSPolicyObserver callback, LSPolicy& info,
+    const WebCore::HTTPHeaderMap& headers, PendingPolicy&& pending)
+{
+    static uint64_t nextToken = 0;
+    info.token = ++nextToken;
+    pendingPolicies().emplace(info.token, WTF::move(pending));
+    std::vector<std::pair<WTF::CString, WTF::CString>> strings;
+    for (const auto& header : headers)
+        strings.emplace_back(header.key.utf8(), header.value.utf8());
+    std::vector<LSHeader> fields;
+    for (const auto& [name, value] : strings)
+        fields.push_back({ name.data(), value.data() });
+    info.headers = fields.data();
+    info.count = fields.size();
+    callback(observer.owner, observer.requested, &info);
+}
+
+bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::NavigationAction& action,
+    const WebCore::ResourceRequest& request, bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
+{
+    auto entry = pageObservers().find(&core);
+    if (entry == pageObservers().end() || !entry->second.action)
+        return false;
+    auto url = request.url().string().utf8();
+    auto method = request.httpMethod().utf8();
+    const auto& requester = action.requester();
+    auto source = requester ? requester->url.string().utf8() : WTF::CString();
+    auto origin = requester ? requester->securityOrigin->toString().utf8() : WTF::CString();
+    LSPolicy info { };
+    info.url = url.data();
+    info.source = source.data();
+    info.origin = origin.data();
+    info.method = method.data();
+    info.mainFrame = mainFrame;
+    info.sourceMainFrame = requester ? requester->frameID == requester->topFrameID : mainFrame;
+    info.type = action.type() == WebCore::NavigationType::Other ? -1 : static_cast<int>(action.type());
+    auto result = allowed ? WebCore::PolicyAction::Use : WebCore::PolicyAction::Ignore;
+    std::string link;
+    if (isAppLink(action, request, mainFrame))
+        link = url.data();
+    askHost(entry->second, entry->second.action, info, request.httpHeaderFields(),
+        { &core, result, WTF::move(decision), WTF::move(link) });
+    return true;
+}
+
+bool LSDecideResponse(yozora_core& core, bool mainFrame, const WebCore::ResourceResponse& response,
+    bool supported, WebCore::PolicyAction allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
+{
+    auto entry = pageObservers().find(&core);
+    if (entry == pageObservers().end() || !entry->second.response)
+        return false;
+    auto url = response.url().string().utf8();
+    auto mime = response.mimeType().utf8();
+    auto encoding = response.textEncodingName().utf8();
+    LSPolicy info { };
+    info.url = url.data();
+    info.mainFrame = mainFrame;
+    info.response = true;
+    info.supported = supported;
+    info.status = response.httpStatusCode();
+    info.mime = mime.data();
+    info.encoding = encoding.data();
+    info.length = response.expectedContentLength();
+    askHost(entry->second, entry->second.response, info, response.httpHeaderFields(),
+        { &core, allowed, WTF::move(decision), { } });
     return true;
 }

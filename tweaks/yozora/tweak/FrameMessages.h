@@ -5,3 +5,4 @@
 void LSWatchHandlers(void);
 BOOL LSCanBridge(WKUserContentController *controller);
 void LSBindHandlers(WKWebView *view, LSEngineView *page);
+WKFrameInfo *LSFrameInfo(WKWebView *, NSURLRequest *, NSURL *origin, BOOL mainFrame);

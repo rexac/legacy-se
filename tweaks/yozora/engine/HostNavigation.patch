@@ -82,3 +82,36 @@
      if (cancelled)
          yozora_navigation_cancel(core.navigation, core.token);
      else {
+--- a/core/core/YozoraPageClient.cpp
++++ b/core/core/YozoraPageClient.cpp
+@@ -8,6 +8,7 @@
+ #include "YozoraScene.h"
+ #include "YozoraCookies.h"
+ #include "YozoraDownloads.h"
++#include "HostNavigation.h"
+ #include "YozoraIDB.h"
+ #include "DatabaseProvider.h"
+ #include "YozoraStorage.h"
+@@ -468,9 +469,11 @@
+             decision(PolicyAction::Ignore);
+             return;
+         }
++        bool allowed = canHandleRequest(request) && request.url().user().isEmpty() && request.url().password().isEmpty() && request.url().string().length() < 4096;
++        if (LSDecideAction(m_core, m_frame.isMainFrame(), action, request, allowed, decision))
++            return;
+         if (core_offer_external(m_core, action, request, m_frame.isMainFrame(), decision))
+             return;
+-        bool allowed = canHandleRequest(request) && request.url().user().isEmpty() && request.url().password().isEmpty() && request.url().string().length() < 4096;
+         if (!allowed)
+             yozora_core_message(m_core, "Неподдерживаемый адрес страницы");
+         decision(allowed ? PolicyAction::Use : PolicyAction::Ignore);
+@@ -480,6 +483,9 @@
+         bool supported = canShowMIMEType(response.mimeType());
+         // a file the page offers as an attachment, or one that no viewer here can show, is saved. a frame inside a page only ignores it
+         bool download = m_frame.isMainFrame() && (response.isAttachment() || !supported);
++        auto policy = download ? PolicyAction::Download : (supported ? PolicyAction::Use : PolicyAction::Ignore);
++        if (LSDecideResponse(m_core, m_frame.isMainFrame(), response, supported, policy, decision))
++            return;
+         if (download) {
+             decision(PolicyAction::Download);
+             return;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import "FrameMessages.h"
+#import "NavigationPolicy.h"
 #import <WebKit/WebKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -22,6 +23,8 @@ static void Detach(UIView *host) {
     if (!page) return;
     page.navigationEvent = nil;
     page.scriptMessage = nil;
+    page.requestPolicy = nil;
+    page.responsePolicy = nil;
     [page stopLoading];
     [page removeFromSuperview];
     objc_setAssociatedObject(host, &engineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -85,15 +88,6 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
     }
     if ([host isKindOfClass:WKWebView.class]) {
         WKWebViewConfiguration *config = ((WKWebView *)host).configuration;
-        id<WKNavigationDelegate> delegate = ((WKWebView *)host).navigationDelegate;
-        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
-            NSLog(@"LegacySE: using system WK navigation policy");
-            eligible = NO;
-        }
-        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)]) {
-            NSLog(@"LegacySE: using system WK response policy");
-            eligible = NO;
-        }
         if (!LSCanBridge(config.userContentController)) {
             NSLog(@"LegacySE: using system frame message handlers");
             eligible = NO;
@@ -103,9 +97,6 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *
             eligible = NO;
         }
         if (config.userContentController.userScripts.count) NSLog(@"LegacySE: WK user scripts configured");
-    } else if ([((UIWebView *)host).delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) {
-        NSLog(@"LegacySE: using system UI navigation policy");
-        eligible = NO;
     }
     return eligible;
 }
@@ -138,6 +129,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         page = [[viewClass alloc] initWithFrame:host.bounds privateStore:store];
     }
     if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
+    LSBindPolicy(host, page);
     BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
                         : [page loadURL:url];
     if (!started) {

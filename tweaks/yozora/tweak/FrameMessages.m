@@ -22,14 +22,23 @@
 - (id)copyWithZone:(NSZone *)zone { return self; }
 @end
 
-@interface LSMessage : NSObject
-@property(nonatomic, strong) id body;
-@property(nonatomic, copy) NSString *name;
-@property(nonatomic, weak) WKWebView *webView;
-@property(nonatomic, strong) LSMessageFrame *frameInfo;
+@interface WKScriptMessage (LegacySE)
+- (instancetype)_initWithBody:(id)body webView:(WKWebView *)view frameInfo:(WKFrameInfo *)frame
+                         name:(NSString *)name __attribute__((objc_method_family(init)));
 @end
-@implementation LSMessage
-@end
+
+WKFrameInfo *LSFrameInfo(WKWebView *view, NSURLRequest *request, NSURL *origin, BOOL mainFrame) {
+    LSMessageOrigin *source = [LSMessageOrigin new];
+    source.protocol = origin.scheme ?: @"";
+    source.host = origin.host ?: @"";
+    source.port = origin.port.integerValue;
+    LSMessageFrame *frame = [LSMessageFrame new];
+    frame.mainFrame = mainFrame;
+    frame.webView = view;
+    frame.request = request;
+    frame.securityOrigin = source;
+    return (id)frame;
+}
 
 // Only the user content controller owns the handler. Removing and registering
 // the same name again must also invalidate any already queued messages.
@@ -72,13 +81,10 @@ void LSWatchHandlers(void) {
 }
 
 BOOL LSCanBridge(WKUserContentController *controller) {
-    // Swift callbacks may require a concrete system WKScriptMessage.
-    for (LSRegistration *record in Registrations(controller).allValues) {
-        id handler = record.handler;
-        if (!handler) return NO;
-        NSString *name = NSStringFromClass([handler class]);
-        if ([name containsString:@"."] || [name hasPrefix:@"_Tt"]) return NO;
-    }
+    if (Registrations(controller).count &&
+        ![WKScriptMessage instancesRespondToSelector:@selector(_initWithBody:webView:frameInfo:name:)]) return NO;
+    for (LSRegistration *record in Registrations(controller).allValues)
+        if (!record.handler) return NO;
     return YES;
 }
 
@@ -100,20 +106,9 @@ void LSBindHandlers(WKWebView *view, LSEngineView *page) {
         WKUserContentController *sender = weakController;
         LSRegistration *record = registered[name];
         if (!host || !sender || !record || record != Registrations(sender)[name]) return;
-        LSMessageOrigin *source = [LSMessageOrigin new];
-        source.protocol = origin.scheme ?: @"";
-        source.host = origin.host ?: @"";
-        source.port = origin.port.integerValue;
-        LSMessageFrame *frame = [LSMessageFrame new];
-        frame.mainFrame = mainFrame;
-        frame.webView = host;
-        frame.request = address ? [NSURLRequest requestWithURL:address] : nil;
-        frame.securityOrigin = source;
-        LSMessage *message = [LSMessage new];
-        message.name = name;
-        message.webView = host;
-        message.body = body;
-        message.frameInfo = frame;
-        [record.handler userContentController:sender didReceiveScriptMessage:(id)message];
+        NSURLRequest *request = address ? [NSURLRequest requestWithURL:address] : nil;
+        WKFrameInfo *frame = LSFrameInfo(host, request, origin, mainFrame);
+        WKScriptMessage *message = [[WKScriptMessage alloc] _initWithBody:body webView:host frameInfo:frame name:name];
+        if (message) [record.handler userContentController:sender didReceiveScriptMessage:message];
     };
 }

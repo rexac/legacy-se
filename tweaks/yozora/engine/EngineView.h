@@ -2,6 +2,11 @@
 #import <UIKit/UIKit.h>
 #import "HostNavigation.h"
 
+typedef void (^LSPolicyReply)(BOOL allow);
+typedef void (^LSRequestPolicy)(NSURLRequest *, NSInteger type, BOOL mainFrame,
+                               NSURL *source, NSURL *origin, BOOL sourceMainFrame, LSPolicyReply);
+typedef void (^LSResponsePolicy)(NSURLResponse *, BOOL mainFrame, BOOL supported, LSPolicyReply);
+
 @interface LSEngineView : UIView
 - (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store;
 - (void)resetUserScripts;
@@ -13,6 +18,8 @@
 @property(nonatomic, readonly) BOOL loading;
 @property(nonatomic, readonly) double progress;
 @property(nonatomic, copy) void (^navigationEvent)(LSNavigationEvent event, NSError *error);
+@property(nonatomic, copy) LSRequestPolicy requestPolicy;
+@property(nonatomic, copy) LSResponsePolicy responsePolicy;
 @property(nonatomic, copy) NSArray<NSString *> *handlerNames;
 @property(nonatomic, copy) void (^scriptMessage)(NSString *name, id body, NSURL *address, NSURL *origin, BOOL mainFrame);
 - (BOOL)loadURL:(NSURL *)URL;

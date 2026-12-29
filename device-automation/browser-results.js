@@ -41,7 +41,7 @@ function run(args) {
         for (const format of ["html", "data"])
             inspect(tab + "-" + format, [engine, "js ok", base, script]);
         inspect(tab + "-file", ["system", "loaded", "browser"]);
-        const login = [engine, "cookie ok", "start", "finish", script];
+        const login = [engine, "cookie ok", "policy ok", "start", "finish", script];
         if (tab === "wk") login.push("302", "commit");
         inspect(tab + "-login", login);
         if (!system) inspect(tab + "-return", login.concat("app return ok"));
