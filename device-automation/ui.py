@@ -22,7 +22,7 @@ from retro import select_phone
 
 from device import (
     APPS, DvtProvider, HouseArrestService, InstallationProxyService, ProcessControl, ScreenshotService,
-    create_using_usbmux, private_file, usb_device, verify_artifact,
+    create_using_usbmux, display_power, private_file, usb_device, verify_artifact,
 )
 
 
@@ -31,7 +31,7 @@ RUNNER = TEST_ID + ".xctrunner"
 SPRINGBOARD = "com.apple.springboard"
 
 
-async def check_display(device):
+async def check_screen_content(device):
     # The iOS 9 status bar may still be visible over an otherwise black screen.
     async with asyncio.timeout(5), ScreenshotService(device) as screen:
         data = await screen.take_screenshot()
@@ -40,6 +40,14 @@ async def check_display(device):
         content = image.crop((0, top, image.width, image.height - top)).convert("L")
         if sum(content.histogram()[18:]) < content.width * content.height * 0.001:
             raise RuntimeError("Display appears black. Stopping the USB session.")
+
+
+async def check_display(device):
+    # Screenshots can still show the last rendered frame while the backlight is off.
+    power = await display_power(device)
+    if 0 in power.values():
+        raise RuntimeError("Display power is off. Stopping before launch.")
+    await check_screen_content(device)
 
 
 class InteractionResult(XCUITestListener):
@@ -186,7 +194,7 @@ async def execute(device, processes, main, target, session, version, result, poi
             async def perform(offsets):
                 if await processes.process_identifier_for_bundle_identifier(target) != pid:
                     raise RuntimeError("Test target exited.")
-                await check_display(device)
+                await check_screen_content(device)
                 await send_command(files, path, result, {"pid": int(pid), "target": target, "points": offsets})
 
             try:

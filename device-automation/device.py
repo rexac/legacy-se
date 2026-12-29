@@ -20,6 +20,7 @@ from pymobiledevice3.exceptions import PyMobileDevice3Exception
 from pymobiledevice3.service_connection import ServiceConnection
 from pymobiledevice3.services.afc import AfcService
 from pymobiledevice3.services.crash_reports import CrashReportsManager
+from pymobiledevice3.services.diagnostics import DiagnosticsService
 from pymobiledevice3.services.dtfetchsymbols import DtFetchSymbols
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
@@ -245,6 +246,32 @@ async def watch_log(device, duration):
         pass
 
 
+async def display_power(device):
+    power = {}
+    async with asyncio.timeout(5), DiagnosticsService(device) as diagnostics:
+        for name in ("AppleARMBacklight", "AppleCLCD"):
+            try:
+                entry = await diagnostics.ioregistry(ioclass=name)
+            except PyMobileDevice3Exception:
+                entry = None
+            state = (entry or {}).get("IOPowerManagement", {}).get("CurrentPowerState")
+            power[name] = state if isinstance(state, int) else None
+    return power
+
+
+async def display_status(device):
+    power = await display_power(device)
+    print(json.dumps({"ios": device.product_version, "power": power}), flush=True)
+    async with asyncio.timeout(10), CrashReportsManager(device) as reports:
+        paths = await reports.ls()
+    # Print timestamps only. Report filenames can contain the owner's device name.
+    for category in ("ResetCounter", "panic", "SpringBoard", "backboardd", "JetsamEvent"):
+        pattern = re.compile(rf"/?{category}[^0-9/]*(\d{{4}}-\d{{2}}-\d{{2}}[-_]\d{{6}})", re.I)
+        stamps = sorted({match[1] for path in paths if (match := pattern.match(path))})
+        if stamps:
+            print(category, *stamps[-3:])
+
+
 async def launch_app(device, app, restart):
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         try:
@@ -386,6 +413,8 @@ async def run(args):
             product = await device.get_value(key="ProductType")
             version = device.product_version
             print(json.dumps({"product": product, "ios": version, "apps": await app_info(device)}, indent=2))
+        elif args.command == "display":
+            await display_status(device)
         elif args.command == "launch":
             pid = await launch_app(device, args.app, restart=args.restart)
             print(f"{args.app} launched with PID {pid}.")
@@ -422,6 +451,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("info")
+    commands.add_parser("display", help="Read display power and recent system report times")
     launch = commands.add_parser("launch")
     launch.add_argument("app", choices=APPS)
     launch.add_argument("--restart", action="store_true")
