@@ -57,8 +57,12 @@ if [[ ! -s "$kit/link.rsp" ]]; then
     sudo apt-get -qq install --no-install-recommends clang-23 llvm-23 bison flex ninja-build ruby libsqlite3-dev
     python3 -m venv "$base/tools"
     "$base/tools/bin/pip" install -q cmake==3.31.6
-    export PATH="$base/tools/bin:$PATH"
-    python3 -B "$adapter/scripts/inputs.py"
+    export PATH="$base/tools/bin:/usr/lib/llvm-23/bin:$PATH"
+    export YOZORA_TEXT_NM=llvm-nm-23
+    for tool in "$YOZORA_CORE_CC" "$YOZORA_CORE_CXX" "$YOZORA_CORE_AR" "$YOZORA_CORE_RANLIB" "$YOZORA_TEXT_NM"; do
+        command -v "$tool"
+    done
+    python3 -B "$adapter/scripts/inputs.py" "$kit"
     python3 -B scripts/fetch_core.py
     python3 -B scripts/fetch_darwin_sources.py
     python3 -B scripts/fetch_network_sources.py

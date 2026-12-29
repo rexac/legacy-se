@@ -29,7 +29,13 @@ def fetch(pair):
 
 cache = Path("build/cache")
 archives = [(cache, json.loads(Path("core/source.json").read_text()))]
-for manifest in ("deps", "build-tools", "web-deps", "text-deps"):
+kit = Path(sys.argv[1])
+manifests = ["deps"]
+if not (kit / "runtime-ready").exists():
+    manifests.append("build-tools")
+if not (kit / "deps-ready").exists():
+    manifests.extend(["web-deps", "text-deps"])
+for manifest in manifests:
     entries = json.loads(Path(f"core/{manifest}.json").read_text())
     directory = cache / "webcore" if manifest == "web-deps" else cache
     archives.extend((directory, item) for item in entries.values() if "archive" in item)
