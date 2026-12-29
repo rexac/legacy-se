@@ -54,7 +54,8 @@ done
 objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
 raster="$objects/YozoraRaster.cpp.o"
 page_script="$objects/PageScript.cpp.o"
-if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" ]]; then
+loader="$objects/yozora_core.cpp.o"
+if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$loader" ]]; then
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
@@ -104,10 +105,10 @@ if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" ]]; then
         python3 -B scripts/export_link_line.py "$tree" "$kit/link.rsp"
         echo 'stage=full' >> "$GITHUB_OUTPUT"
     fi
-    # A warm archive needs only these two objects and their generated dependencies.
+    # Rebuild only the embedded sources and their generated dependencies.
     ninja -C "$tree" -t targets all > "$base/targets"
-    mapfile -t targets < <(sed -nE 's@^(.*YozoraCore\.dir/.*/(YozoraRaster|PageScript)\.cpp\.o): .*@\1@p' "$base/targets")
-    test "${#targets[@]}" = 2
+    mapfile -t targets < <(sed -nE 's@^(.*YozoraCore\.dir/.*/(YozoraRaster|PageScript|yozora_core)\.cpp\.o): .*@\1@p' "$base/targets")
+    test "${#targets[@]}" = 3
     ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}"
     mkdir -p "$objects"
     for target in "${targets[@]}"; do
@@ -115,6 +116,7 @@ if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" ]]; then
     done
     test -s "$raster"
     test -s "$page_script"
+    test -s "$loader"
     llvm-nm-23 -u "$raster" > "$base/raster-imports"
     if grep -q yozora_metal_tile "$base/raster-imports"; then
         echo "Unexpected Metal dependency in the iOS 9/10 renderer" >&2
@@ -131,7 +133,7 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -Wl,-exported_symbols_list,"$base/exports" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o "$raster" "$page_script" -framework UIKit -framework QuartzCore -framework AVFoundation \
+    "$base"/objects/*.o "$raster" "$page_script" "$loader" -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 "$YOZORA_TC/strip" -x "$dylib"

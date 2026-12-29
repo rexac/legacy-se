@@ -212,6 +212,8 @@ async def watch_log(device, duration):
                                   "engine file unavailable", "engine load failed", "engine class unavailable",
                                   "profile directory unavailable", "site storage unavailable", "core creation failed",
                                   "using system navigation for request or configuration",
+                                  "using system file access scope", "using system document loader",
+                                  "using system private data store",
                                   "engine unavailable, using system navigation", "page attached"}:
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
@@ -221,7 +223,10 @@ async def watch_log(device, duration):
 async def launch_app(device, app, restart):
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         try:
-            return await processes.launch(APPS[app], kill_existing=restart)
+            async with asyncio.timeout(25):
+                return await processes.launch(APPS[app], kill_existing=restart)
+        except TimeoutError:
+            raise RuntimeError(f"Timed out waiting for SpringBoard to launch {app}.") from None
         except DTXProtocolError as error:
             # iOS 9 can wrap a SpringBoard refusal in an archived NSException.
             code = re.search(r"FBSOpenApplicationErrorDomain error (\d+)", str(error))

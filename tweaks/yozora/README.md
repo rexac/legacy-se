@@ -24,13 +24,17 @@
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存，CPU 绘制和页面脚本接口共用一组缓存。更新任一项时，使用上游 CMake 生成的编译参数和头文件构建两个 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。CPU 绘制、页面脚本和 HTML 加载共用一组缓存。更新任一项时，使用上游 CMake 生成的编译参数和头文件构建三个 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 
 构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。当前加载范围为 SE Browser 和 Alook。设置里的 Yozora 开关默认关闭。更改开关后重新打开目标页面。卸载软件包后重新启动宿主应用。
 
-测试应用的 WK 和 UI 页加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。Private 页使用系统的临时数据存储，HTTPS 页发起网络请求，Safari 页打开系统 Safari 服务。当前适配入口为普通 GET 请求及带 HTTP(S) 基址的 HTML。原生消息桥、跨应用登录回跳和 Safari 服务接管仍在开发中。
+SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
+
+- WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项以 `about:blank` 加载，最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
+- Private → Stores 在相同来源下同时保留一个普通页面和两个独立临时页面。每个页面先检查空值，再写入各自的 Cookie 和 localStorage，最后逐一回读并清理。结果列出每页使用的引擎。上游私密开关作用于整个进程，适配器将临时页面交给各自的 WKWebsiteDataStore。
+- HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。原生消息桥、跨应用登录回跳和 Safari 服务接管仍在开发中。
 
 ## 同步上游
 

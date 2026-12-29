@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
+#import "SessionCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -10,7 +11,9 @@
 @implementation Browser {
     UISegmentedControl *_api;
     UILabel *_status;
+    UIButton *_test;
     UIView *_page;
+    NSUInteger _document;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -33,9 +36,15 @@
     _api.selectedSegmentIndex = 0;
     [_api addTarget:self action:@selector(loadPage) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_api];
-    _status = [[UILabel alloc] initWithFrame:CGRectMake(10, 64, self.view.bounds.size.width - 20, 32)];
+    _status = [[UILabel alloc] initWithFrame:CGRectMake(10, 64, self.view.bounds.size.width - 86, 32)];
     _status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _status.adjustsFontSizeToFitWidth = YES;
     [self.view addSubview:_status];
+    _test = [UIButton buttonWithType:UIButtonTypeSystem];
+    _test.frame = CGRectMake(self.view.bounds.size.width - 76, 60, 74, 40);
+    _test.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [_test addTarget:self action:@selector(runTest) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_test];
     [self loadPage];
 }
 
@@ -48,6 +57,9 @@
         return;
     }
     [_page removeFromSuperview];
+    _document = 0;
+    _test.hidden = mode >= 3;
+    [_test setTitle:mode == 2 ? @"Stores" : @"HTML" forState:UIControlStateNormal];
     _status.text = @"Loading";
     CGRect frame = UIEdgeInsetsInsetRect(self.view.bounds, UIEdgeInsetsMake(100, 0, 0, 0));
     NSString *html = @"<meta name='viewport' content='width=device-width'>"
@@ -95,6 +107,46 @@
     [self.view addSubview:_page];
 }
 
+- (void)runTest {
+    if (_api.selectedSegmentIndex == 2) {
+        SessionCheck *check = [[SessionCheck alloc] initWithFrame:_page.frame];
+        [_page removeFromSuperview];
+        _page = check;
+        [self.view addSubview:check];
+        _status.text = @"Checking stores";
+        __weak SessionCheck *current = check;
+        [check start:^(BOOL passed) {
+            if (current == self->_page) self->_status.text = passed ? @"Stores isolated" : @"Store check failed";
+        }];
+        return;
+    }
+    BOOL wk = [_page isKindOfClass:WKWebView.class];
+    WKWebView *web = (WKWebView *)_page;
+    UIWebView *ui = (UIWebView *)_page;
+    _status.text = @"Loading";
+    _document = _document % 3 + 1;
+    [_test setTitle:@[@"HTML", @"Data", @"File"][_document % 3] forState:UIControlStateNormal];
+    if (_document == 3) {
+        NSURL *documents = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                               inDomains:NSUserDomainMask].firstObject;
+        NSURL *file = [documents URLByAppendingPathComponent:@"Browser.txt"];
+        if (wk) [web loadFileURL:file allowingReadAccessToURL:file];
+        else [ui loadRequest:[NSURLRequest requestWithURL:file]];
+        return;
+    }
+    NSString *source = @"<meta name=viewport content='width=device-width'><h2 id='local'></h2>"
+        "<script>window.pageToken='原页';document.getElementById('local').textContent="
+        "location.href+' · '+(typeof BigInt==='function'?'BigInt':'Legacy JS');</script>";
+    if (_document == 1) {
+        if (wk) [web loadHTMLString:source baseURL:nil];
+        else [ui loadHTMLString:source baseURL:nil];
+    } else {
+        NSData *data = [source dataUsingEncoding:NSUTF8StringEncoding];
+        if (wk) [web loadData:data MIMEType:@"text/html" characterEncodingName:@"UTF-8" baseURL:nil];
+        else [ui loadData:data MIMEType:@"text/html" textEncodingName:@"UTF-8" baseURL:nil];
+    }
+}
+
 - (void)finished:(UIView *)host {
     if (host != _page) return;
     NSString *engine = @"System";
@@ -103,7 +155,7 @@
     }
     NSString *loaded = [engine stringByAppendingString:@" · loaded"];
     _status.text = loaded;
-    if (_api.selectedSegmentIndex >= 3) return;
+    if (_api.selectedSegmentIndex >= 3 || _document == 3) return;
     void (^report)(BOOL) = ^(BOOL ok) {
         if (host == self->_page)
             self->_status.text = [loaded stringByAppendingString:ok ? @" · JS OK" : @" · JS failed"];

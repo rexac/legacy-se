@@ -18,6 +18,21 @@ if "yozora_metal" in cpu or "SkSurfaces::Raster(" not in cpu:
     raise SystemExit("Expected the upstream Skia CPU renderer.")
 raster.write_text(cpu)
 
+# HTML supplied by an app can have no base URL. Only accept the exact blank
+# document here. Network loads continue to use the upstream HTTP(S) checks.
+loader = core / "yozora_core.cpp"
+source = loader.read_text()
+address = "URL url({ }, String::fromUTF8(address.c_str()));\n    if (!url.isValid() || !url.protocolIsInHTTPFamily()"
+prefix = "|| !has_http_prefix(base_url))"
+for before, after in (
+    (address, address.replace("!url.protocolIsInHTTPFamily()", "(!url.protocolIsInHTTPFamily() && !url.isAboutBlank())")),
+    (prefix, '|| (!has_http_prefix(base_url) && std::strcmp(base_url, "about:blank")))'),
+):
+    if source.count(before) != 1:
+        raise SystemExit("Review inline HTML handling in yozora_core.cpp before updating the engine.")
+    source = source.replace(before, after)
+loader.write_text(source)
+
 project = Path("core/Core.cmake")
 target = project.read_text()
 anchor = '"${yozora_root}/core/core/YozoraTranslate.cpp"'

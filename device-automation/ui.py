@@ -164,10 +164,11 @@ async def execute(device, processes, main, target, session, version, result, poi
             await result.started.wait()
             if result.failed:
                 raise RuntimeError("XCTest initialization failed.")
-        if target == SPRINGBOARD:
-            pid = await processes.process_identifier_for_bundle_identifier(target)
-        else:
-            pid = await processes.launch(target, kill_existing=False)
+        async with asyncio.timeout(25):
+            if target == SPRINGBOARD:
+                pid = await processes.process_identifier_for_bundle_identifier(target)
+            else:
+                pid = await processes.launch(target, kill_existing=False)
         await asyncio.sleep(1)
         async with await HouseArrestService.create(device, RUNNER, documents_only=True) as files:
             async def perform(offsets):
@@ -220,11 +221,14 @@ async def interact(device, target, points, directory=None):
                 sid, "LegacySEDeviceTests", "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild", 36)
             if type(version) is not int or version <= 0:
                 raise RuntimeError("XCTest session negotiation failed.")
-            pid = await processes.launch(RUNNER, environment=environment, kill_existing=True)
+            # A stalled SpringBoard launch must not consume the interactive session budget.
+            async with asyncio.timeout(25):
+                pid = await processes.launch(RUNNER, environment=environment, kill_existing=True)
             try:
                 # Register control before the iOS 10 runner opens its reverse channel.
                 service = controller.service.remote_service
-                response = await service._IDE_initiateControlSessionForTestProcessID_protocolVersion_(pid, version)
+                async with asyncio.timeout(15):
+                    response = await service._IDE_initiateControlSessionForTestProcessID_protocolVersion_(pid, version)
                 if not response:
                     raise RuntimeError("Device declined the XCTest control session.")
                 print(f"Waiting for XCTest driver, protocol {version}.", flush=True)

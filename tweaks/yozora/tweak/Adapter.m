@@ -53,11 +53,12 @@ static void Changed(CFNotificationCenterRef center, void *observer, CFStringRef 
     dispatch_async(dispatch_get_main_queue(), ^{ Refresh(); });
 }
 
-static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request) {
-    if (!enabled || !NSThread.isMainThread) return NO;
+static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
+    if (!enabled || !NSThread.isMainThread || (!request && !html)) return NO;
     NSString *scheme = url.scheme.lowercaseString;
-    if ((![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) ||
-        !url.host.length || url.user || url.password) return NO;
+    BOOL blank = html && (!url || [url.absoluteString isEqualToString:@"about:blank"]);
+    BOOL web = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+    if (!blank && (!web || !url.host.length || url.user || url.password)) return NO;
     if (request && (![request.HTTPMethod isEqualToString:@"GET"] ||
         request.allHTTPHeaderFields.count || request.HTTPBody || request.HTTPBodyStream ||
         !request.HTTPShouldHandleCookies || request.cachePolicy != NSURLRequestUseProtocolCachePolicy))
@@ -68,8 +69,13 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request) {
         if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)] ||
             [delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)])
             return NO;
-        if (!config.websiteDataStore.persistent || !config.preferences.javaScriptEnabled ||
-            config.userContentController.userScripts.count) return NO;
+        if (!config.websiteDataStore.persistent) {
+            // Yozora's private mode applies to the entire process. Keep concurrent
+            // WK stores isolated even when a persistent page is still loading.
+            NSLog(@"LegacySE: using system private data store");
+            return NO;
+        }
+        if (!config.preferences.javaScriptEnabled || config.userContentController.userScripts.count) return NO;
     } else if ([((UIWebView *)host).delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) {
         return NO;
     }
@@ -77,7 +83,7 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request) {
 }
 
 static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
-    if (!Eligible(host, url, request)) {
+    if (!Eligible(host, url, request, html)) {
         if (enabled) NSLog(@"LegacySE: using system navigation for request or configuration");
         Detach(host);
         return nil;
@@ -98,7 +104,8 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
         }
         page = [[viewClass alloc] initWithFrame:host.bounds];
     }
-    BOOL started = html ? [page loadHTML:html baseURL:url] : [page loadURL:url];
+    BOOL started = html ? [page loadHTML:html baseURL:url ?: [NSURL URLWithString:@"about:blank"]]
+                        : [page loadURL:url];
     if (!started) {
         NSLog(@"LegacySE: engine unavailable, using system navigation");
         Detach(host);
@@ -211,6 +218,49 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     method_setImplementation(method, imp_implementationWithBlock(block));
 }
 
+static LSEngineView *OpenData(UIView *host, NSData *data, NSString *mime, NSString *encoding, NSURL *url) {
+    if (enabled && [mime.lowercaseString isEqualToString:@"text/html"] &&
+        [encoding.lowercaseString isEqualToString:@"utf-8"] && data.length <= (96u << 20)) {
+        NSString *html = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        if (html) return Open(host, url, nil, html);
+    }
+    if (enabled) NSLog(@"LegacySE: using system document loader");
+    Detach(host);
+    return nil;
+}
+
+static void HookDocuments(void) {
+    SEL data = @selector(loadData:MIMEType:characterEncodingName:baseURL:);
+    Method wk = class_getInstanceMethod(WKWebView.class, data);
+    IMP originalWK = method_getImplementation(wk);
+    method_setImplementation(wk, imp_implementationWithBlock(^WKNavigation *(WKWebView *host, NSData *bytes,
+                                                      NSString *type, NSString *encoding, NSURL *url) {
+        LSEngineView *page = OpenData(host, bytes, type, encoding, url);
+        if (page) return StartWK(host, page);
+        return ((id (*)(id, SEL, id, id, id, id))originalWK)(host, data, bytes, type, encoding, url);
+    }));
+
+    SEL uiData = @selector(loadData:MIMEType:textEncodingName:baseURL:);
+    Method ui = class_getInstanceMethod(UIWebView.class, uiData);
+    IMP originalUI = method_getImplementation(ui);
+    method_setImplementation(ui, imp_implementationWithBlock(^(UIWebView *host, NSData *bytes,
+                                                        NSString *type, NSString *encoding, NSURL *url) {
+        LSEngineView *page = OpenData(host, bytes, type, encoding, url);
+        if (page) StartUI(host, page);
+        else ((void (*)(id, SEL, id, id, id, id))originalUI)(host, uiData, bytes, type, encoding, url);
+    }));
+
+    SEL file = @selector(loadFileURL:allowingReadAccessToURL:);
+    Method local = class_getInstanceMethod(WKWebView.class, file);
+    IMP originalFile = method_getImplementation(local);
+    method_setImplementation(local, imp_implementationWithBlock(^WKNavigation *(WKWebView *host, NSURL *url,
+                                                                         NSURL *access) {
+        if (enabled) NSLog(@"LegacySE: using system file access scope");
+        Detach(host);
+        return ((id (*)(id, SEL, id, id))originalFile)(host, file, url, access);
+    }));
+}
+
 static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) return;
@@ -314,6 +364,7 @@ __attribute__((constructor)) static void Install(void) {
             HookState(cls, @selector(isLoading));
         }
         HookWKProperties();
+        HookDocuments();
         HookScripts();
     }
 }
