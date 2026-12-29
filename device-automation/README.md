@@ -61,6 +61,17 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 登录用例在手机本机运行，每轮使用独立地址。对照 wk-login、ui-login 和相应的 return 截图，检查 Cookie OK 和 App return OK。WK 的回调顺序为 start → 302 → commit → finish，四次回调应使用同一个 WKNavigation 对象。UI 检查 start → finish 和最终的 request.URL。
 
+## Alook
+
+初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
+
+```sh
+python alook.py /tmp/alook-on
+python alook.py /tmp/alook-off --system --reload --restart
+```
+
+开启组应返回 load-modern 和 tap-modern。关闭开关或卸载后使用 `--system`，预期 load-legacy 和 tap-legacy。`--reload` 刷新已打开的测试标签，安装或卸载后用 `--restart` 重启 Alook。每轮回调使用独立路径。结束时程序撤销端口转发。
+
 ## 包管理与诊断
 
 手机安装 OpenSSH、MobileSubstrate 和 PreferenceLoader 后，可用 Mac 自带的 OpenSSH 直连配对设备。首次连接按设备记录主机密钥。交互终端可在 SSH 提示时输入设备密码，也可以在本机 SSH 配置中为 `legacy-se-usb` 指定身份。

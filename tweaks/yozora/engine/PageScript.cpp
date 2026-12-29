@@ -14,6 +14,8 @@
 #include "Page.h"
 #include "ScriptController.h"
 #include "SecurityOrigin.h"
+#include "UserContentController.h"
+#include "UserScript.h"
 #include <JavaScriptCore/APICast.h>
 #include <JavaScriptCore/JavaScript.h>
 #include <algorithm>
@@ -23,6 +25,31 @@
 #include <vector>
 
 using namespace WebCore;
+
+extern "C" void LSResetUserScripts(yozora_core* core)
+{
+    YozoraCoreThread::post([core] {
+        if (!yozora_core_is_live(core) || !core->page)
+            return;
+        auto& controller = static_cast<UserContentController&>(core->page->userContentProviderForFrame());
+        controller.removeUserScripts(mainThreadNormalWorldSingleton());
+    });
+}
+
+extern "C" void LSAddUserScript(yozora_core* core, const char* bytes, size_t length, int atEnd, int mainOnly)
+{
+    std::string source(bytes, length);
+    YozoraCoreThread::post([core, source = std::move(source), atEnd, mainOnly] {
+        if (!yozora_core_is_live(core) || !core->page)
+            return;
+        auto& controller = static_cast<UserContentController&>(core->page->userContentProviderForFrame());
+        auto time = atEnd ? UserScriptInjectionTime::DocumentEnd : UserScriptInjectionTime::DocumentStart;
+        auto frames = mainOnly ? UserContentInjectedFrames::InjectInTopFrameOnly : UserContentInjectedFrames::InjectInAllFrames;
+        auto script = makeUnique<UserScript>(String::fromUTF8(std::span<const char> { source.data(), source.size() }),
+            URL { }, Vector<String> { }, Vector<String> { }, time, frames);
+        controller.addUserScript(mainThreadNormalWorldSingleton(), WTF::move(script));
+    });
+}
 
 extern "C" void LSRunPageScript(yozora_core* core, const uint16_t* characters, size_t length,
     int synchronous, LSScriptReply reply, void* user)

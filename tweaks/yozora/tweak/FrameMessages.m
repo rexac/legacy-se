@@ -84,6 +84,11 @@ BOOL LSCanBridge(WKUserContentController *controller) {
 
 void LSBindHandlers(WKWebView *view, LSEngineView *page) {
     WKUserContentController *controller = view.configuration.userContentController;
+    [page resetUserScripts];
+    for (WKUserScript *script in controller.userScripts) {
+        [page addUserScript:script.source atEnd:script.injectionTime == WKUserScriptInjectionTimeAtDocumentEnd
+              mainFrameOnly:script.isForMainFrameOnly];
+    }
     NSDictionary *registered = [Registrations(controller) copy];
     page.handlerNames = registered.allKeys;
     page.scriptMessage = nil;

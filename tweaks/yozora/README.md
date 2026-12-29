@@ -21,7 +21,7 @@
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
 - [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。弹窗沿用 WebCore 创建的子页面，保留 opener 关系和脚本上下文。
 - [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。每个 frame 在页面脚本运行前安装注册的消息接口，发送时由当前文档提供来源和主框架信息。
-- [FrameMessages.m](tweak/FrameMessages.m) 通过 Objective-C 属性传递消息正文、名称、宿主视图、frame 和来源。加载前注册的处理器在本页生效，移除后撤销排队的消息。Swift 类型检查及用户脚本配置交给系统 WebKit。
+- [FrameMessages.m](tweak/FrameMessages.m) 通过 Objective-C 属性传递消息正文、名称、宿主视图、frame 和来源。加载前注册的处理器在本页生效，移除后撤销排队的消息。Swift 消息处理器交给系统 WebKit。每次宿主加载页面时按注册顺序同步 WKUserScript，由 WebCore 根据文档开始、结束和主框架范围执行。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
@@ -38,7 +38,7 @@
 SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
 
 - WK 和 UI 加载同一份 HTML，观察加载回调、BigInt 脚本、点击、键盘、文件读取和弹窗回传。依次点击 HTML、Data、File，在同一容器切换字符串、UTF-8 数据和文稿。前两项在 Yozora 中以 `about:blank` 加载，iOS 9.3.4 系统 UIWebView 显示 `applewebdata://`。最后一项由系统按应用指定的文件访问范围打开 Browser.txt。
-- WK 的 Bridge 使用原生消息处理器，分别核对主页面和沙盒 iframe 的来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器并重新加载。
+- WK 的 Bridge 检查文档开始和结束时的脚本顺序、主页面与沙盒 iframe 的脚本范围、来源、端口、frame 信息与嵌套消息正文。页面显示 BigInt 或 Legacy JS。再点 HTML 移除处理器和脚本并重新加载。
 - WK、UI 的 Login 页在设备回环地址发出 302 和临时 HttpOnly Cookie。跳转页收到 Cookie 后显示 Return to app。回跳进入测试应用的 URL 处理器，核对本轮 state 后显示 App return OK。
 - Private → Stores 让普通页和两个独立私密容器访问同一回环地址，检查 302 和 HttpOnly Cookie。各页写入自己的 Cookie、localStorage 和 sessionStorage。Peer A 复用 Private A 的数据容器，应读到同一份 Cookie 和 localStorage，sessionStorage 初始为空。最后逐一回读并清理。
 - HTTPS 发起普通 GET 请求，Safari 打开系统 Safari 服务。跨应用登录和 Safari 服务接管仍在开发中。

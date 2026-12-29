@@ -55,35 +55,63 @@ static void Changed(CFNotificationCenterRef center, void *observer, CFStringRef 
 }
 
 static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
-    if (!enabled || !NSThread.isMainThread || (!request && !html)) return NO;
+    if (!enabled) return NO;
+    if (!NSThread.isMainThread || (!request && !html)) {
+        NSLog(@"LegacySE: using system load context");
+        return NO;
+    }
+    // Report only fixed capability labels. One request can require several features.
+    BOOL eligible = YES;
     NSString *scheme = url.scheme.lowercaseString;
     BOOL blank = html && (!url || [url.absoluteString isEqualToString:@"about:blank"]);
     BOOL web = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
-    if (!blank && (!web || !url.host.length || url.user || url.password)) return NO;
-    if (request && (![request.HTTPMethod isEqualToString:@"GET"] ||
-        request.allHTTPHeaderFields.count || request.HTTPBody || request.HTTPBodyStream ||
-        !request.HTTPShouldHandleCookies || request.cachePolicy != NSURLRequestUseProtocolCachePolicy))
-        return NO;
+    if (!blank && (!web || !url.host.length || url.user || url.password)) {
+        NSLog(@"LegacySE: using system URL handler");
+        eligible = NO;
+    }
+    if (request) {
+        if (![request.HTTPMethod isEqualToString:@"GET"] || request.HTTPBody || request.HTTPBodyStream) {
+            NSLog(@"LegacySE: using system request body or method");
+            eligible = NO;
+        }
+        if (request.allHTTPHeaderFields.count) {
+            NSLog(@"LegacySE: using system request headers");
+            eligible = NO;
+        }
+        if (!request.HTTPShouldHandleCookies || request.cachePolicy != NSURLRequestUseProtocolCachePolicy) {
+            NSLog(@"LegacySE: using system request policy");
+            eligible = NO;
+        }
+    }
     if ([host isKindOfClass:WKWebView.class]) {
         WKWebViewConfiguration *config = ((WKWebView *)host).configuration;
         id<WKNavigationDelegate> delegate = ((WKWebView *)host).navigationDelegate;
-        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)] ||
-            [delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)])
-            return NO;
+        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
+            NSLog(@"LegacySE: using system WK navigation policy");
+            eligible = NO;
+        }
+        if ([delegate respondsToSelector:@selector(webView:decidePolicyForNavigationResponse:decisionHandler:)]) {
+            NSLog(@"LegacySE: using system WK response policy");
+            eligible = NO;
+        }
         if (!LSCanBridge(config.userContentController)) {
             NSLog(@"LegacySE: using system frame message handlers");
-            return NO;
+            eligible = NO;
         }
-        if (!config.preferences.javaScriptEnabled || config.userContentController.userScripts.count) return NO;
+        if (!config.preferences.javaScriptEnabled) {
+            NSLog(@"LegacySE: using system script preferences");
+            eligible = NO;
+        }
+        if (config.userContentController.userScripts.count) NSLog(@"LegacySE: WK user scripts configured");
     } else if ([((UIWebView *)host).delegate respondsToSelector:@selector(webView:shouldStartLoadWithRequest:navigationType:)]) {
-        return NO;
+        NSLog(@"LegacySE: using system UI navigation policy");
+        eligible = NO;
     }
-    return YES;
+    return eligible;
 }
 
 static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSString *html) {
     if (!Eligible(host, url, request, html)) {
-        if (enabled) NSLog(@"LegacySE: using system navigation for request or configuration");
         Detach(host);
         return nil;
     }

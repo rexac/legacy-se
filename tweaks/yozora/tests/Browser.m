@@ -119,6 +119,7 @@
 
 - (void)removeBridge {
     [_messages removeScriptMessageHandlerForName:@"frameProbe"];
+    [_messages removeAllUserScripts];
     _messages = nil;
 }
 
@@ -126,11 +127,21 @@
     _mainReceived = _frameReceived = _wrongOrigin = NO;
     _messages = view.configuration.userContentController;
     [_messages addScriptMessageHandler:self name:@"frameProbe"];
+    [_messages addUserScript:[[WKUserScript alloc] initWithSource:@"window.hostStart='ready'"
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:NO]];
+    [_messages addUserScript:[[WKUserScript alloc] initWithSource:@"window.hostTop=window.hostStart==='ready'"
+        injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+    NSString *end = @"window.webkit.messageHandlers.frameProbe.postMessage({source:'top',"
+        "values:[42,true,null],scripts:window.startOK===true && !!document.getElementById('tail')})";
+    [_messages addUserScript:[[WKUserScript alloc] initWithSource:end
+        injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES]];
     NSString *source = @"<meta name=viewport content='width=device-width'><h2>Frame messages</h2>"
-        "<script>window.webkit.messageHandlers.frameProbe.postMessage({source:'top',values:[42,true,null]})</script>"
+        "<script>window.startOK=window.hostTop</script>"
         "<iframe sandbox='allow-scripts' srcdoc=\"<script>"
-        "window.webkit.messageHandlers.frameProbe.postMessage({source:'child',host:'bridge.legacy-se.invalid'})"
-        "</script>\"></iframe><script>document.write(typeof BigInt==='function'?'BigInt':'Legacy JS')</script>";
+        "window.webkit.messageHandlers.frameProbe.postMessage({source:'child',host:'bridge.legacy-se.invalid',"
+        "scripts:window.hostStart==='ready' && typeof window.hostTop==='undefined'})"
+        "</script>\"></iframe><span id=tail></span>"
+        "<script>document.write(typeof BigInt==='function'?'BigInt':'Legacy JS')</script>";
     _status.text = @"Waiting for frames";
     [view loadHTMLString:source baseURL:[NSURL URLWithString:@"https://bridge.legacy-se.invalid:8443/"]];
 }
@@ -141,7 +152,8 @@
     BOOL trusted = [origin.protocol isEqualToString:@"https"] &&
                    [origin.host isEqualToString:@"bridge.legacy-se.invalid"] && origin.port == 8443;
     NSDictionary *body = [message.body isKindOfClass:NSDictionary.class] ? message.body : nil;
-    if (message.frameInfo.isMainFrame && trusted && [body[@"source"] isEqual:@"top"] &&
+    if (![body[@"scripts"] isEqual:@YES]) _wrongOrigin = YES;
+    else if (message.frameInfo.isMainFrame && trusted && [body[@"source"] isEqual:@"top"] &&
         [body[@"values"] isEqual:@[@42, @YES, NSNull.null]]) _mainReceived = YES;
     else if (!message.frameInfo.isMainFrame && origin && !origin.host.length &&
              [body[@"source"] isEqual:@"child"] && [body[@"host"] isEqual:@"bridge.legacy-se.invalid"]) _frameReceived = YES;
@@ -199,7 +211,7 @@
         return;
     }
     NSString *source = @"<meta name=viewport content='width=device-width'><h2 id='local'></h2>"
-        "<script>window.pageToken='原页';document.getElementById('local').textContent="
+        "<script>window.pageToken=typeof window.hostStart==='undefined'?'原页':'stale';document.getElementById('local').textContent="
         "location.href+' · '+(typeof BigInt==='function'?'BigInt':'Legacy JS');</script>";
     if (_document == 1 || _document == 5) {
         if (wk) [web loadHTMLString:source baseURL:nil];

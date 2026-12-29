@@ -19,6 +19,8 @@ typedef enum {
 // Runs once on the core thread. Characters are valid only during the callback.
 typedef void (*LSScriptReply)(void *, LSScriptResult, const uint16_t *, size_t);
 void LSRunPageScript(yozora_core *, const uint16_t *, size_t, int synchronous, LSScriptReply, void *);
+void LSResetUserScripts(yozora_core *);
+void LSAddUserScript(yozora_core *, const char *, size_t, int atEnd, int mainOnly);
 
 typedef struct {
     const char *origin;

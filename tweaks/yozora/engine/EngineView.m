@@ -426,6 +426,15 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         self.scriptMessage(self.handlerNames[index], body, address, origin, mainFrame);
 }
 
+- (void)resetUserScripts {
+    LSResetUserScripts(_core);
+}
+
+- (void)addUserScript:(NSString *)source atEnd:(BOOL)atEnd mainFrameOnly:(BOOL)mainOnly {
+    NSData *bytes = [source dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes.length) LSAddUserScript(_core, bytes.bytes, bytes.length, atEnd, mainOnly);
+}
+
 - (void)prepareLoad {
     LSNextLoad(_core, _generation + 1);
     if (self.handlerNames.count) {
