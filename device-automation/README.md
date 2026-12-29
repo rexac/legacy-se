@@ -34,6 +34,8 @@ python ui.py uninstall
 
 `session` 支持 retro、browser、safari、alook、settings、filza 和 zebra。坐标以窗口左上角为原点，范围为 0 到 1。每次操作后保存一张截图，`check` 重新截图，`done` 退出。iOS 10 使用目标 10.0 和对应的运行器。
 
+运行器启动前和每次发送触控命令前检查屏幕。画面全黑、驱动连接超时或测试初始化超过 20 秒时结束本次操作。确认锁屏唤醒、Home 键和前台应用响应正常后再手动启动下一轮。
+
 ## Yozora 测试应用
 
 解压本次构建的 `yozora-arm64` 归档到独立目录。用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号。`--install-browser` 会在检查通过后安装 SE Browser，插件由下方的包管理命令安装。

@@ -4,11 +4,14 @@
 import argparse
 from contextlib import asynccontextmanager
 import asyncio
+from io import BytesIO
 import logging
 from pathlib import Path
 import plistlib
 import sys
 from zipfile import ZipFile
+
+from PIL import Image
 
 from pymobiledevice3.dtx import NSUUID
 from pymobiledevice3.services.dvt.testmanaged.xcuitest import (
@@ -28,8 +31,15 @@ RUNNER = TEST_ID + ".xctrunner"
 SPRINGBOARD = "com.apple.springboard"
 
 
-class RunnerNotReady(RuntimeError):
-    """The test bundle has not started a plan or received a command."""
+async def check_display(device):
+    # The iOS 9 status bar may still be visible over an otherwise black screen.
+    async with asyncio.timeout(5), ScreenshotService(device) as screen:
+        data = await screen.take_screenshot()
+    with Image.open(BytesIO(data)) as image:
+        top = image.height // 16
+        content = image.crop((0, top, image.width, image.height - top)).convert("L")
+        if sum(content.histogram()[18:]) < content.width * content.height * 0.001:
+            raise RuntimeError("Display appears black. Stopping the USB session.")
 
 
 class InteractionResult(XCUITestListener):
@@ -155,20 +165,17 @@ def gesture(action, points):
 
 async def execute(device, processes, main, target, session, version, result, points, actions):
     path = f"/Documents/{session}.plist"
-    async with ProxyIdeToDriverService(main) as driver:
+    async with asyncio.timeout(20) as startup, ProxyIdeToDriverService(main) as driver:
         # iOS 10 backgrounds the runner with a Home event during UI initialization.
         # Launch the target once, after that event, so it keeps its state across taps.
-        try:
-            await asyncio.wait_for(result.ready.wait(), 8)
-        except TimeoutError as error:
-            raise RunnerNotReady("XCTest did not report a ready test bundle.") from error
-        async with asyncio.timeout(35):
-            if result.failed:
-                raise RuntimeError("Test bundle unavailable.")
-            await driver.remote_service.start_executing_test_plan(version)
-            await result.started.wait()
-            if result.failed:
-                raise RuntimeError("XCTest initialization failed.")
+        await asyncio.wait_for(result.ready.wait(), 8)
+        if result.failed:
+            raise RuntimeError("Test bundle unavailable.")
+        await driver.remote_service.start_executing_test_plan(version)
+        await result.started.wait()
+        if result.failed:
+            raise RuntimeError("XCTest initialization failed.")
+        startup.reschedule(None)
         async with asyncio.timeout(25):
             if target == SPRINGBOARD:
                 pid = await processes.process_identifier_for_bundle_identifier(target)
@@ -179,6 +186,7 @@ async def execute(device, processes, main, target, session, version, result, poi
             async def perform(offsets):
                 if await processes.process_identifier_for_bundle_identifier(target) != pid:
                     raise RuntimeError("Test target exited.")
+                await check_display(device)
                 await send_command(files, path, result, {"pid": int(pid), "target": target, "points": offsets})
 
             try:
@@ -197,6 +205,7 @@ async def execute(device, processes, main, target, session, version, result, poi
 
 
 async def interact(device, target, points, directory=None, *, actions=None):
+    await check_display(device)
     if directory is not None:
         actions = session_actions(device, directory)
     async with InstallationProxyService(device) as installer:
@@ -242,10 +251,12 @@ async def interact(device, target, points, directory=None, *, actions=None):
                 await execute(device, processes, main, target, environment["XCTestSessionIdentifier"],
                               version, result, points, actions)
             finally:
-                if await processes.process_identifier_for_bundle_identifier(RUNNER) == pid:
-                    # iOS 10 implements killPid: but lacks sendSignal:toPid:.
-                    await processes.service.kill_pid_(pid)
-                    await processes.process_identifier_for_bundle_identifier(RUNNER)
+                async with asyncio.timeout(5):
+                    if await processes.process_identifier_for_bundle_identifier(RUNNER) == pid:
+                        # iOS 10 implements killPid: but lacks sendSignal:toPid:.
+                        await processes.service.kill_pid_(pid)
+                        while await processes.process_identifier_for_bundle_identifier(RUNNER) == pid:
+                            await asyncio.sleep(0.2)
 
 
 def coordinate(value):
@@ -273,11 +284,7 @@ async def run(args):
         else:
             target = SPRINGBOARD if args.command == "prompt" else APPS[args.app]
             points = gesture(args.command, args.points)
-            try:
-                await interact(device, target, points, args.directory)
-            except RunnerNotReady:
-                print("Retrying the initial XCTest connection.", flush=True)
-                await interact(device, target, points, args.directory)
+            await interact(device, target, points, args.directory)
             print(f"{args.app} {args.command} passed.")
 
 

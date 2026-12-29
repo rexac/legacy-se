@@ -11,7 +11,7 @@ import sys
 from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import RunnerNotReady, interact
+from ui import interact
 
 
 def check_window(data):
@@ -100,11 +100,7 @@ async def run(directory, system, safari_only=False):
     async with asyncio.timeout(240), usb_device() as device:
         await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
-        try:
-            await interact(device, APPS["browser"], [], actions=actions)
-        except RunnerNotReady:
-            # The driver failed before it could consume the first action.
-            await interact(device, APPS["browser"], [], actions=actions)
+        await interact(device, APPS["browser"], [], actions=actions)
     print(f"Review the page results in {directory}.")
 
 

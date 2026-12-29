@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import RunnerNotReady, interact
+from ui import interact
 from usb_ssh import usb_options
 
 PORT = 18735
@@ -174,10 +174,7 @@ async def run(args):
             await launch_app(device, "alook", True)
         observed = []
         actions = exercise(device, args, events, observed)
-        try:
-            await interact(device, APPS["alook"], [], actions=actions)
-        except RunnerNotReady:
-            await interact(device, APPS["alook"], [], actions=actions)
+        await interact(device, APPS["alook"], [], actions=actions)
     expected = "legacy" if args.system else "modern"
     if observed != [f"load-{expected}", f"tap-{expected}"]:
         raise RuntimeError(f"Expected {expected} on load and tap, received {observed}.")

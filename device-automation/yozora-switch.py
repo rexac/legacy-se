@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from PIL import Image
 
 from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import RunnerNotReady, interact
+from ui import interact
 
 
 def switch_state(image, y):
@@ -71,10 +71,7 @@ async def run(enabled):
         await launch_app(device, "settings", True)
         with TemporaryDirectory() as scratch:
             steps = actions(device, Path(scratch) / "settings.png", enabled)
-            try:
-                await interact(device, APPS["settings"], [], actions=steps)
-            except RunnerNotReady:
-                await interact(device, APPS["settings"], [], actions=steps)
+            await interact(device, APPS["settings"], [], actions=steps)
 
 
 if __name__ == "__main__":
