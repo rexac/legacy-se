@@ -55,6 +55,8 @@ Private 页使用系统临时容器。stores.png 展示一个普通页面和两�
 
 在 WK 和 UI 页分别选择 Second，检查旁边出现相同文本。选择测试应用创建的 Browser.txt，点击完成后检查 File OK。点 Open popup 再点 Return，检查子窗口关闭、原按钮显示 Popup OK。页面同时检查消息来源窗口和来源域。
 
+登录用例在手机本机运行，每轮使用独立地址。对照 wk-login、ui-login 和相应的 return 截图，检查 Cookie OK 和 App return OK。WK 的回调顺序为 start → 302 → commit → finish，四次回调应使用同一个 WKNavigation 对象。UI 检查 start → finish 和最终的 request.URL。
+
 ## 包管理与诊断
 
 手机安装 OpenSSH、MobileSubstrate 和 PreferenceLoader 后，可用 Mac 自带的 OpenSSH 直连配对设备。首次连接按设备记录主机密钥。交互终端可在 SSH 提示时输入设备密码，也可以在本机 SSH 配置中为 `legacy-se-usb` 指定身份。

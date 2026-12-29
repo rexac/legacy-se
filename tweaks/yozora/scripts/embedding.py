@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import shutil
+import subprocess
 
 engine = Path(__file__).resolve().parents[1] / "engine"
 core = Path("core/core")
@@ -21,6 +22,7 @@ raster.write_text(cpu)
 # HTML supplied by an app can have no base URL. Only accept the exact blank
 # document here. Network loads continue to use the upstream HTTP(S) checks.
 loader = core / "yozora_core.cpp"
+subprocess.run(["git", "apply", "--no-index", engine / "HostNavigation.patch"], check=True)
 source = loader.read_text()
 address = "URL url({ }, String::fromUTF8(address.c_str()));\n    if (!url.isValid() || !url.protocolIsInHTTPFamily()"
 prefix = "|| !has_http_prefix(base_url))"
@@ -38,6 +40,6 @@ target = project.read_text()
 anchor = '"${yozora_root}/core/core/YozoraTranslate.cpp"'
 if target.count(anchor) != 1:
     raise SystemExit("Review the YozoraCore source list before updating the engine.")
-for name in ("PageScript.cpp", "PageScript.h"):
+for name in ("PageScript.cpp", "PageScript.h", "HostNavigation.inc", "HostNavigation.h"):
     shutil.copyfile(engine / name, core / name)
 project.write_text(target.replace(anchor, anchor + '\n        "${yozora_root}/core/core/PageScript.cpp"'))

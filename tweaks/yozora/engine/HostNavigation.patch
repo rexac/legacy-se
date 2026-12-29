@@ -1,0 +1,84 @@
+--- a/core/core/yozora_core.cpp
++++ b/core/core/yozora_core.cpp
+@@ -98,6 +98,7 @@
+ #include <sys/sysctl.h>
+ #endif
+ #include <unistd.h>
++#include "HostNavigation.inc"
+
+ using namespace WebCore;
+ using namespace WTF::StringLiterals;
+@@ -614,6 +615,10 @@
+
+ bool core_offer_external(yozora_core& core, const NavigationAction& action, const ResourceRequest& request, bool main_frame, CompletionHandler<void(PolicyAction)>& decision)
+ {
++    if (offerAppLink(core, action, request, main_frame)) {
++        decision(PolicyAction::Ignore);
++        return true;
++    }
+     if (!current_options().external_links)
+         return false;
+     // a script that navigates on its own, a history step or a reload is not a person following a link; a button
+@@ -857,6 +862,8 @@
+
+ static void fail_load(yozora_core& core, const char* message)
+ {
++    reportNavigation(core, LSHostStart, nullptr);
++    reportNavigation(core, LSFailure, nullptr);
+     yozora_core_message(core, message);
+     core.page_error = YOZORA_PAGE_ERROR_OTHER;
+     core.state = YOZORA_LOAD_FAILED;
+@@ -1024,10 +1031,12 @@
+     core.progress = 0.05f;
+     if (core.begun) {
+         core.begun = false;
++        reportNavigation(core, LSHostStart, url.string().utf8().data());
+         return;
+     }
+     // the page started this navigation itself, by a link, a form or a script
+     auto text = url.string().utf8();
++    reportNavigation(core, LSPageStart, text.data());
+     if (yozora_navigation_begin(core.navigation, text.data(), &core.token) != YOZORA_OK) {
+         core.token = 0;
+         return;
+@@ -1044,8 +1053,10 @@
+         frame.loader().stopAllLoaders();
+         return;
+     }
+-    if (status == YOZORA_OK)
++    if (status == YOZORA_OK) {
+         core.url = text;
++        reportNavigation(core, LSRedirect, text.data());
++    }
+ }
+
+ // the desktop mode lays the page out 980 points wide where the zoom floor allows: a 390 point view reaches 50
+@@ -1096,6 +1107,7 @@
+     core.url = text;
+     core.committed = true;
+     core.document_shown = true;
++    reportNavigation(core, LSCommit, text.data());
+     core.title = CString();
+     core.secure = url.protocolIs("https"_s);
+     refresh_history_flags(core);
+@@ -1116,10 +1128,12 @@
+     snprintf(core.visit.title, sizeof(core.visit.title), "%s", core.title.data() ? core.title.data() : "");
+     core.visit.time_ms = now_ms();
+     core.visit_ready = true;
++    reportNavigation(core, LSFinish, core.url.data());
+ }
+
+ void core_nav_downloaded(yozora_core& core)
+ {
++    reportNavigation(core, LSCancel, core.url.data());
+     core.download_handoff = true;
+     core.download_navigation = true;
+     yozora_navigation_cancel(core.navigation, core.token);
+@@ -1136,6 +1150,7 @@
+
+ void core_nav_failed(yozora_core& core, bool cancelled)
+ {
++    reportNavigation(core, cancelled ? LSCancel : LSFailure, core.url.data());
+     if (cancelled)
+         yozora_navigation_cancel(core.navigation, core.token);
+     else {

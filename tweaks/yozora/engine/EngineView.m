@@ -124,6 +124,8 @@ static BOOL StartEngine(void) {
 @interface LSEngineView () <YZPageViewDelegate>
 - (instancetype)initWithFrame:(CGRect)frame popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
+- (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
+           pageError:(yozora_page_error)error;
 @end
 
 @interface LSFrameTarget : NSObject
@@ -133,11 +135,40 @@ static BOOL StartEngine(void) {
 - (void)tick:(CADisplayLink *)link { [self.view drawFrame:link]; }
 @end
 
+static void NavigationChanged(void *owner, uint64_t generation, LSNavigationEvent event,
+                              const char *address, yozora_page_error error) {
+    @autoreleasepool {
+        if (event == LSObserverClosed) {
+            (void)CFBridgingRelease(owner);
+            return;
+        }
+        LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
+        NSString *text = address ? [NSString stringWithUTF8String:address] : nil;
+        NSURL *url = text.length ? [NSURL URLWithString:text] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [target.view receiveEvent:event generation:generation URL:url pageError:error];
+        });
+    }
+}
+
+static NSInteger NetworkError(yozora_page_error error) {
+    switch (error) {
+        case YOZORA_PAGE_ERROR_DNS: return NSURLErrorCannotFindHost;
+        case YOZORA_PAGE_ERROR_CONNECTION: return NSURLErrorCannotConnectToHost;
+        case YOZORA_PAGE_ERROR_TIMEOUT: return NSURLErrorTimedOut;
+        case YOZORA_PAGE_ERROR_TLS: return NSURLErrorSecureConnectionFailed;
+        case YOZORA_PAGE_ERROR_INTERRUPTED: return NSURLErrorNetworkConnectionLost;
+        default: return NSURLErrorCannotLoadFromNetwork;
+    }
+}
+
 @implementation LSEngineView {
     yozora_core *_core;
     YZPageView *_page;
     CADisplayLink *_link;
     BOOL _pending;
+    uint64_t _generation;
+    NSURL *_callbackURL;
     CGSize _viewport;
     LSEngineView *_popup;
     UINavigationBar *_popupBar;
@@ -175,6 +206,7 @@ static BOOL StartEngine(void) {
     [self addSubview:_page];
     LSFrameTarget *target = [LSFrameTarget new];
     target.view = self;
+    LSObserve(_core, NavigationChanged, (__bridge_retained void *)target);
     _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
     _link.paused = YES;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -187,7 +219,10 @@ static BOOL StartEngine(void) {
     [_picker cancel];
     _page.delegate = nil;
     _page.core = NULL;
-    if (_core) yozora_core_destroy_async(_core);
+    if (_core) {
+        LSUnobserve(_core);
+        yozora_core_destroy_async(_core);
+    }
 }
 
 - (void)didMoveToWindow {
@@ -284,18 +319,64 @@ static BOOL StartEngine(void) {
         [_page updateInput];
         _picker = [LSPagePicker takeRequestFrom:_core inView:self];
     }
-    yozora_load_state state = yozora_core_state(_core);
-    if (state == YOZORA_LOAD_LOADING) _pending = YES;
-    if (_pending && (state == YOZORA_LOAD_COMPLETE || state == YOZORA_LOAD_FAILED)) {
-        _pending = NO;
-        if (self.navigationFinished) self.navigationFinished(state == YOZORA_LOAD_COMPLETE);
+}
+
+- (void)openAppLink:(NSURL *)url {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (!self.window || app.applicationState != UIApplicationStateActive || !url.scheme.length) return;
+    for (NSDictionary *entry in [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleURLTypes"]) {
+        for (NSString *scheme in entry[@"CFBundleURLSchemes"]) {
+            if ([scheme caseInsensitiveCompare:url.scheme] != NSOrderedSame) continue;
+            // The host owns this scheme. Deliver the original URL only to that
+            // app and let its existing handler validate the sign-in state.
+            id<UIApplicationDelegate> delegate = app.delegate;
+            if ([delegate respondsToSelector:@selector(application:openURL:options:)])
+                [delegate application:app openURL:url options:@{}];
+            else if ([delegate respondsToSelector:@selector(application:openURL:sourceApplication:annotation:)])
+                [delegate application:app openURL:url sourceApplication:nil annotation:nil];
+            else if ([delegate respondsToSelector:@selector(application:handleOpenURL:)])
+                [delegate application:app handleOpenURL:url];
+            return;
+        }
     }
+    UIResponder *parent = self;
+    while (parent && ![parent isKindOfClass:UIViewController.class]) parent = parent.nextResponder;
+    UIViewController *controller = (UIViewController *)parent;
+    if (!controller || controller.presentedViewController) return;
+    NSString *title = [NSString stringWithFormat:@"打开 %@ 链接？", url.scheme];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:nil
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"打开" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [app openURL:url];
+    }]];
+    [controller presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
+           pageError:(yozora_page_error)error {
+    if (generation != _generation) return;
+    if (event == LSAppLink) {
+        [self openAppLink:url];
+        return;
+    }
+    NSError *failure = nil;
+    if (event == LSFailure || event == LSCancel) {
+        NSInteger code = event == LSCancel ? NSURLErrorCancelled : NetworkError(error);
+        failure = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
+    }
+    if (event == LSHostStart || event == LSPageStart) _pending = YES;
+    if (failure || event == LSFinish) _pending = NO;
+    _callbackURL = url;
+    if (self.navigationEvent) self.navigationEvent(event, failure);
+    _callbackURL = nil;
 }
 
 - (BOOL)loadURL:(NSURL *)URL {
     char error[256];
     [self closeControls];
     [_page resetZoom];
+    LSNextLoad(_core, ++_generation);
     _pending = yozora_core_load(_core, URL.absoluteString.UTF8String, error, sizeof(error));
     return _pending;
 }
@@ -304,11 +385,13 @@ static BOOL StartEngine(void) {
     NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
     [self closeControls];
     [_page resetZoom];
+    LSNextLoad(_core, ++_generation);
     _pending = data && yozora_core_load_html(_core, data.bytes, data.length, URL.absoluteString.UTF8String);
     return _pending;
 }
 
 - (NSURL *)URL {
+    if (_callbackURL) return _callbackURL;
     const char *value = yozora_core_url(_core);
     return value && *value ? [NSURL URLWithString:[NSString stringWithUTF8String:value]] : nil;
 }
@@ -330,19 +413,31 @@ static BOOL StartEngine(void) {
 }
 - (BOOL)canGoBack { return yozora_core_can_go_back(_core); }
 - (BOOL)canGoForward { return yozora_core_can_go_forward(_core); }
-- (BOOL)loading { return _pending || yozora_core_state(_core) == YOZORA_LOAD_LOADING; }
+- (BOOL)loading { return _pending; }
 - (double)progress { return yozora_core_progress(_core); }
 - (BOOL)goBack {
+    if (!self.canGoBack) return NO;
     [self closeControls];
-    return yozora_core_back(_core);
+    LSNextLoad(_core, _generation + 1);
+    if (!yozora_core_back(_core)) return NO;
+    ++_generation;
+    _pending = YES;
+    return YES;
 }
 - (BOOL)goForward {
+    if (!self.canGoForward) return NO;
     [self closeControls];
-    return yozora_core_forward(_core);
+    LSNextLoad(_core, _generation + 1);
+    if (!yozora_core_forward(_core)) return NO;
+    ++_generation;
+    _pending = YES;
+    return YES;
 }
 - (BOOL)reload {
     [self closeControls];
-    return yozora_core_reload(_core);
+    LSNextLoad(_core, ++_generation);
+    _pending = yozora_core_reload(_core);
+    return _pending;
 }
 - (void)stopLoading {
     [self closeControls];

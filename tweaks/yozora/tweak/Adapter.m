@@ -21,7 +21,7 @@ static LSEngineView *Engine(UIView *host) {
 static void Detach(UIView *host) {
     LSEngineView *page = Engine(host);
     if (!page) return;
-    page.navigationFinished = nil;
+    page.navigationEvent = nil;
     [page stopLoading];
     [page removeFromSuperview];
     objc_setAssociatedObject(host, &engineKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -140,10 +140,6 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, NSStr
     return page;
 }
 
-static NSError *LoadError(void) {
-    return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotLoadFromNetwork userInfo:nil];
-}
-
 static WKNavigation *NewNavigation(void) {
     // WKNavigation owns a WebKit C++ object initialized only by WebKit. Obtain
     // a real identity without loading the caller's content a second time.
@@ -160,34 +156,66 @@ static WKNavigation *NewNavigation(void) {
 }
 
 static WKNavigation *StartWK(WKWebView *host, LSEngineView *page) {
-    WKNavigation *navigation = NewNavigation();
+    __block WKNavigation *navigation = NewNavigation();
+    __block BOOL committed = NO;
     __weak WKWebView *weakHost = host;
-    page.navigationFinished = ^(BOOL success) {
+    page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
         WKWebView *view = weakHost;
         id<WKNavigationDelegate> delegate = view.navigationDelegate;
-        if (success && [delegate respondsToSelector:@selector(webView:didFinishNavigation:)])
-            [delegate webView:view didFinishNavigation:navigation];
-        if (!success && [delegate respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)])
-            [delegate webView:view didFailProvisionalNavigation:navigation withError:LoadError()];
+        if (event == LSPageStart) navigation = NewNavigation();
+        if (!navigation) return;
+        if (event == LSHostStart || event == LSPageStart) {
+            committed = NO;
+            if ([delegate respondsToSelector:@selector(webView:didStartProvisionalNavigation:)])
+                [delegate webView:view didStartProvisionalNavigation:navigation];
+        } else if (event == LSRedirect) {
+            if ([delegate respondsToSelector:@selector(webView:didReceiveServerRedirectForProvisionalNavigation:)])
+                [delegate webView:view didReceiveServerRedirectForProvisionalNavigation:navigation];
+        } else if (event == LSCommit) {
+            committed = YES;
+            if ([delegate respondsToSelector:@selector(webView:didCommitNavigation:)])
+                [delegate webView:view didCommitNavigation:navigation];
+        } else if (event == LSFinish || error) {
+            WKNavigation *finished = navigation;
+            navigation = nil;
+            if (!error) {
+                if ([delegate respondsToSelector:@selector(webView:didFinishNavigation:)])
+                    [delegate webView:view didFinishNavigation:finished];
+            } else if (committed) {
+                if ([delegate respondsToSelector:@selector(webView:didFailNavigation:withError:)])
+                    [delegate webView:view didFailNavigation:finished withError:error];
+            } else if ([delegate respondsToSelector:@selector(webView:didFailProvisionalNavigation:withError:)]) {
+                [delegate webView:view didFailProvisionalNavigation:finished withError:error];
+            }
+        }
     };
-    id<WKNavigationDelegate> delegate = host.navigationDelegate;
-    if ([delegate respondsToSelector:@selector(webView:didStartProvisionalNavigation:)])
-        [delegate webView:host didStartProvisionalNavigation:navigation];
     return navigation;
 }
 
 static void StartUI(UIWebView *host, LSEngineView *page) {
     __weak UIWebView *weakHost = host;
-    page.navigationFinished = ^(BOOL success) {
+    page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
         UIWebView *view = weakHost;
         id<UIWebViewDelegate> delegate = view.delegate;
-        if (success && [delegate respondsToSelector:@selector(webViewDidFinishLoad:)])
+        if ((event == LSHostStart || event == LSPageStart) && [delegate respondsToSelector:@selector(webViewDidStartLoad:)])
+            [delegate webViewDidStartLoad:view];
+        if (event == LSFinish && [delegate respondsToSelector:@selector(webViewDidFinishLoad:)])
             [delegate webViewDidFinishLoad:view];
-        if (!success && [delegate respondsToSelector:@selector(webView:didFailLoadWithError:)])
-            [delegate webView:view didFailLoadWithError:LoadError()];
+        if (error && [delegate respondsToSelector:@selector(webView:didFailLoadWithError:)])
+            [delegate webView:view didFailLoadWithError:error];
     };
-    if ([host.delegate respondsToSelector:@selector(webViewDidStartLoad:)])
-        [host.delegate webViewDidStartLoad:host];
+}
+
+static void HookUIRequest(void) {
+    SEL selector = @selector(request);
+    Method method = class_getInstanceMethod(UIWebView.class, selector);
+    IMP original = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^NSURLRequest *(UIWebView *host) {
+        LSEngineView *page = Engine(host);
+        if (!page) return ((id (*)(id, SEL))original)(host, selector);
+        NSURL *url = page.URL;
+        return url ? [NSURLRequest requestWithURL:url] : nil;
+    }));
 }
 
 static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
@@ -398,6 +426,7 @@ __attribute__((constructor)) static void Install(void) {
             HookState(cls, @selector(isLoading));
         }
         HookWKProperties();
+        HookUIRequest();
         HookDocuments();
         HookMessageRegistration();
         HookScripts();

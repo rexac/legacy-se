@@ -58,6 +58,11 @@ async def browser_actions(device, directory, system):
             await capture("bridge", 2)
             yield test_button
             await capture("after-bridge")
+        yield test_button
+        await capture(f"{tab}-login", 2)
+        if not system:
+            yield [0.21, 0.39]
+            await capture(f"{tab}-return", 2)
 
     yield [0.5, 0.077]
     await capture("private", 2)

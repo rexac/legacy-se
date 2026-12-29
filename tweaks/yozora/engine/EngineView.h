@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <UIKit/UIKit.h>
+#import "HostNavigation.h"
 
 @interface LSEngineView : UIView
 @property(nonatomic, readonly) NSURL *URL;
@@ -8,7 +9,7 @@
 @property(nonatomic, readonly) BOOL canGoForward;
 @property(nonatomic, readonly) BOOL loading;
 @property(nonatomic, readonly) double progress;
-@property(nonatomic, copy) void (^navigationFinished)(BOOL success);
+@property(nonatomic, copy) void (^navigationEvent)(LSNavigationEvent event, NSError *error);
 - (BOOL)loadURL:(NSURL *)URL;
 - (BOOL)loadHTML:(NSString *)html baseURL:(NSURL *)URL;
 - (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;

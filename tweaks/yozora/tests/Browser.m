@@ -3,6 +3,7 @@
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
 #import "SessionCheck.h"
+#import "LoginCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate, WKScriptMessageHandler>
 @property(nonatomic, strong) UIWindow *window;
@@ -29,6 +30,10 @@
     self.window.rootViewController = self;
     [self.window makeKeyAndVisible];
     return YES;
+}
+
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary *)options {
+    return [_page isKindOfClass:LoginCheck.class] && [(LoginCheck *)_page receiveURL:url];
 }
 
 - (void)viewDidLoad {
@@ -142,6 +147,10 @@
 }
 
 - (void)runTest {
+    if ([_page isKindOfClass:LoginCheck.class]) {
+        [self loadPage];
+        return;
+    }
     if (_api.selectedSegmentIndex == 2) {
         SessionCheck *check = [[SessionCheck alloc] initWithFrame:_page.frame];
         [_page removeFromSuperview];
@@ -159,9 +168,20 @@
     UIWebView *ui = (UIWebView *)_page;
     [self removeBridge];
     _status.text = @"Loading";
-    NSArray *choices = wk ? @[@"HTML", @"Data", @"File", @"Bridge"] : @[@"HTML", @"Data", @"File"];
+    NSArray *choices = wk ? @[@"HTML", @"Data", @"File", @"Bridge", @"HTML", @"Login"] :
+                            @[@"HTML", @"Data", @"File", @"Login"];
     _document = _document % choices.count + 1;
     [_test setTitle:choices[_document % choices.count] forState:UIControlStateNormal];
+    if (_document == choices.count) {
+        LoginCheck *login = [[LoginCheck alloc] initWithFrame:_page.frame];
+        [_page removeFromSuperview];
+        _page = login;
+        [self.view addSubview:login];
+        _status.text = wk ? @"WK sign-in" : @"UI sign-in";
+        [_test setTitle:@"Reset" forState:UIControlStateNormal];
+        [login startWithWK:wk];
+        return;
+    }
     if (_document == 4) {
         [self loadBridge:web];
         return;
@@ -177,7 +197,7 @@
     NSString *source = @"<meta name=viewport content='width=device-width'><h2 id='local'></h2>"
         "<script>window.pageToken='原页';document.getElementById('local').textContent="
         "location.href+' · '+(typeof BigInt==='function'?'BigInt':'Legacy JS');</script>";
-    if (_document == 1) {
+    if (_document == 1 || _document == 5) {
         if (wk) [web loadHTMLString:source baseURL:nil];
         else [ui loadHTMLString:source baseURL:nil];
     } else {
