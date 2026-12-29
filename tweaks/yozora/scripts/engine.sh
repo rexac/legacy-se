@@ -55,7 +55,8 @@ objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
 raster="$objects/YozoraRaster.cpp.o"
 page_script="$objects/PageScript.cpp.o"
 loader="$objects/yozora_core.cpp.o"
-if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$loader" ]]; then
+cookies="$objects/cookies.o"
+if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$loader" || ! -s "$cookies" ]]; then
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
     sudo install -m644 "$base/llvm.asc" /usr/share/keyrings/yozora-llvm.asc
@@ -109,14 +110,17 @@ if [[ ! -s "$kit/link.rsp" || ! -s "$raster" || ! -s "$page_script" || ! -s "$lo
     ninja -C "$tree" -t targets all > "$base/targets"
     mapfile -t targets < <(sed -nE 's@^(.*YozoraCore\.dir/.*/(YozoraRaster|PageScript|yozora_core)\.cpp\.o): .*@\1@p' "$base/targets")
     test "${#targets[@]}" = 3
-    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}"
+    cookie_target="$(ninja -C "$tree" -t compdb | python3 -B "$adapter/scripts/cookies.py")"
+    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "$cookie_target"
     mkdir -p "$objects"
+    cp "$tree/$cookie_target" "$cookies"
     for target in "${targets[@]}"; do
         cp "$tree/$target" "$objects/"
     done
     test -s "$raster"
     test -s "$page_script"
     test -s "$loader"
+    test -s "$cookies"
     llvm-nm-23 -u "$raster" > "$base/raster-imports"
     if grep -q yozora_metal_tile "$base/raster-imports"; then
         echo "Unexpected Metal dependency in the iOS 9/10 renderer" >&2
@@ -133,7 +137,8 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -Wl,-exported_symbols_list,"$base/exports" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o "$raster" "$page_script" "$loader" -framework UIKit -framework QuartzCore -framework AVFoundation \
+    "$base"/objects/*.o "$raster" "$page_script" "$loader" "$cookies" \
+    -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 "$YOZORA_TC/strip" -x "$dylib"

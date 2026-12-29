@@ -23,8 +23,9 @@
 - [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问主框架的页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
+- [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。CPU 绘制、页面脚本和 HTML 加载共用一组缓存。更新任一项时，使用上游 CMake 生成的编译参数和头文件构建三个 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。CPU 绘制、页面脚本、HTML 加载和 Cookie 数据库共用一组缓存。更新任一项时，使用上游 CMake 生成的编译参数和头文件构建四个 Ninja 对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 
