@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 PKG_ID = "com.ctlte.imsfix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"ctlte_ims_fix_{VERSION}_{ARCH}.deb"
@@ -108,9 +108,13 @@ def main():
     overlay = ROOT / "carrier" / "device+carrier+46011+N69AP+50.0.plist"
     plist = ROOT / "src" / "ctlte_ims.plist"
     setstatusbar = ROOT / "prebuilt" / "ctlte_setstatusbar"
+    syncprefs = ROOT / "prebuilt" / "ctlte_syncprefs"
+    stock_tar = ROOT / "carrier" / "ChinaTelecom_USIM_cn_24.0_stock.tar"
+    swap_recover = ROOT / "packaging" / "swap_recover.sh"
+    swapwatch_plist = ROOT / "packaging" / "com.ctlte.imsfix.swapwatch.plist"
     postinst = ROOT / "packaging" / "postinst"
 
-    for f in (dylib, base_tar, carrier, override, overlay, plist, setstatusbar, postinst):
+    for f in (dylib, base_tar, carrier, override, overlay, plist, setstatusbar, syncprefs, stock_tar, swap_recover, swapwatch_plist, postinst):
         if not f.is_file():
             raise SystemExit(f"missing build input: {f}")
 
@@ -165,6 +169,16 @@ def main():
         shutil.copy2(overlay, share / "device+carrier+46011+N69AP+50.0.plist")
         shutil.copy2(setstatusbar, share / "ctlte_setstatusbar")
         os.chmod(share / "ctlte_setstatusbar", 0o755)
+        shutil.copy2(syncprefs, share / "ctlte_syncprefs")
+        os.chmod(share / "ctlte_syncprefs", 0o755)
+        shutil.copy2(stock_tar, share / "stock_24_bundle.tar")
+        os.chmod(share / "stock_24_bundle.tar", 0o644)
+        shutil.copy2(swap_recover, share / "swap_recover.sh")
+        os.chmod(share / "swap_recover.sh", 0o755)
+        launchd_dir = data_root / "Library/LaunchDaemons"
+        launchd_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(swapwatch_plist, launchd_dir / "com.ctlte.imsfix.swapwatch.plist")
+        os.chmod(launchd_dir / "com.ctlte.imsfix.swapwatch.plist", 0o644)
         for p in bundle_dir.rglob("*"):
             if p.is_file():
                 os.chmod(p, 0o644)

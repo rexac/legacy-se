@@ -1,0 +1,114 @@
+#!/bin/sh
+# Event-driven recovery after switching from a non-Telecom SIM back to the
+# Telecom SIM. Invoked by launchd WatchPaths (no polling, no resident loop).
+set -u
+
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+PREF=/private/var/mobile/Library/Preferences
+LINK="$PREF/com.apple.carrier.plist"
+STATE=/var/root/.ctlte_ims_fix_last_target
+LOG=/var/root/ctlte_ims_fix_swap.log
+LOCK=/var/root/.ctlte_ims_fix_recover.lock
+BASE=/usr/share/ctlte_ims_fix
+IPHONE_DIR="/System/Library/Carrier Bundles/iPhone"
+BUNDLE="$IPHONE_DIR/ChinaTelecom_USIM_cn.bundle"
+OVERLAY_DIR="/private/var/mobile/Library/Carrier Bundles/Overlay"
+OVERLAY_DEST="$OVERLAY_DIR/device+carrier+46011+N69AP+50.0.plist"
+RAW_OVERLAY="$BASE/device+carrier+46011+N69AP+50.0.plist"
+
+target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+[ -n "$target" ] || exit 0
+last=$(cat "$STATE" 2>/dev/null || true)
+[ "$target" = "$last" ] && exit 0
+
+# Non-Telecom SIMs (e.g. Unicom 46001/46009) are left alone.
+case "$target" in
+    *46011*) ;;
+    *)
+        echo "$target" > "$STATE" 2>/dev/null || true
+        exit 0
+        ;;
+esac
+
+# Prevent re-entry while this recovery writes watched paths.
+mkdir "$LOCK" 2>/dev/null || exit 0
+
+target=$(/bin/readlink "$LINK" 2>/dev/null || true)
+case "$target" in
+    *46011*) ;;
+    *)
+        echo "$target" > "$STATE" 2>/dev/null || true
+        rmdir "$LOCK" 2>/dev/null || true
+        exit 0
+        ;;
+esac
+
+echo "recover: $last -> $target" >> "$LOG" 2>/dev/null || true
+
+# Step 1: restore the stock 9.3.4 24.0 bundle first and clear helper caches.
+TMP=/var/tmp/ctlte_swap_restore
+rm -rf "$TMP"
+mkdir -p "$TMP"
+tar -xf "$BASE/stock_24_bundle.tar" -C "$TMP" 2>/dev/null || true
+SRC=$(find "$TMP" -maxdepth 2 -name carrier.plist 2>/dev/null | /bin/sed -n '1p')
+if [ -n "$SRC" ]; then
+    SRCDIR=${SRC%/carrier.plist}
+    rm -rf "$BUNDLE"
+    cp -a "$SRCDIR" "$BUNDLE"
+    chown -R 0:0 "$BUNDLE"
+fi
+rm -rf "$TMP"
+rm -rf "/private/var/mobile/Library/Carrier Bundles"
+rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
+rm -f "$PREF/com.apple.carrier.plist"
+rm -f "$PREF/com.apple.carrier.default.plist"
+rm -f "$PREF/com.apple.operator.plist"
+/usr/bin/killall -9 CommCenter 2>/dev/null || true
+/bin/sleep 2
+
+# Step 2: reinstall the full 50.0 base bundle + carrier/override from the deb.
+if [ -d "$BASE/ChinaTelecom_USIM_cn.bundle" ]; then
+    rm -rf "$BUNDLE"
+    cp -a "$BASE/ChinaTelecom_USIM_cn.bundle" "$BUNDLE"
+    chown -R 0:0 "$BUNDLE"
+fi
+rm -rf "/private/var/mobile/Library/Carrier Bundles"
+rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
+rm -f "$PREF/com.apple.carrier.plist"
+rm -f "$PREF/com.apple.carrier.default.plist"
+rm -f "$PREF/com.apple.operator.plist"
+
+mkdir -p "$OVERLAY_DIR"
+chown -R mobile:mobile "/private/var/mobile/Library/Carrier Bundles"
+cp "$RAW_OVERLAY" "$OVERLAY_DEST"
+chown mobile:mobile "$OVERLAY_DEST"
+chmod 644 "$OVERLAY_DEST"
+ln -sf "$OVERLAY_DEST" "$PREF/com.apple.carrier.plist"
+ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
+chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"
+if [ -e "$IPHONE_DIR/46011" ]; then
+    ln -sf "$IPHONE_DIR/46011" "/private/var/mobile/Library/Carrier Bundle.bundle"
+    chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
+fi
+
+# Keep cfprefsd caches in sync, then restore the raw overlay file with 0644
+# permissions (cfprefsd writes it as 0600, which CommCenter cannot read as
+# _wireless).
+if [ -x "$BASE/ctlte_syncprefs" ]; then
+    "$BASE/ctlte_syncprefs" "$OVERLAY_DEST" com.apple.carrier com.apple.operator >/dev/null 2>&1 || true
+fi
+cp "$RAW_OVERLAY" "$OVERLAY_DEST"
+chown mobile:mobile "$OVERLAY_DEST"
+chmod 644 "$OVERLAY_DEST"
+ln -sf "$OVERLAY_DEST" "$PREF/com.apple.carrier.plist"
+ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
+chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"
+
+/usr/bin/killall -9 CommCenter 2>/dev/null || true
+/usr/bin/killall -9 SpringBoard 2>/dev/null || true
+/bin/sleep 3
+now=$(/bin/readlink "$LINK" 2>/dev/null || true)
+echo "${now:-$target}" > "$STATE" 2>/dev/null || true
+rmdir "$LOCK" 2>/dev/null || true
+echo "recover_done" >> "$LOG" 2>/dev/null || true
+exit 0
