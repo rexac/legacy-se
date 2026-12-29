@@ -10,8 +10,8 @@ import sys
 
 from PIL import Image
 
-from device import APPS, ScreenshotService, launch_app, private_file, usb_device
-from ui import interact
+from device import APPS, DvtProvider, ProcessControl, ScreenshotService, launch_app, private_file, usb_device
+from ui import check_display, interact
 
 
 def check_window(data):
@@ -95,9 +95,32 @@ async def browser_actions(device, directory, system, safari_only=False):
     await capture("https", 5)
 
 
-async def run(directory, system, safari_only=False):
+async def check_editing(device, directory):
+    async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+        for api in ("WK", "UI"):
+            await check_display(device)
+            async with asyncio.timeout(12):
+                await processes.launch(APPS["browser"], environment={"SE_EDITING": api}, kill_existing=True)
+            await asyncio.sleep(7)
+            path = directory / f"{api.lower()}-editing.png"
+            async with ScreenshotService(device) as screen:
+                data = await screen.take_screenshot()
+            check_window(data)
+            with private_file(path) as output:
+                output.write(data)
+            script = Path(__file__).with_name("browser-results.js")
+            process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, "--editing")
+            if await process.wait():
+                raise RuntimeError(f"Review the {api} edit menu check.")
+            print(f"{api} editing OK", flush=True)
+
+
+async def run(directory, system, safari_only=False, editing=False):
     directory.mkdir(mode=0o700)
     async with asyncio.timeout(240), usb_device() as device:
+        if editing:
+            await check_editing(device, directory)
+            return
         await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
         await interact(device, APPS["browser"], [], actions=actions)
@@ -109,10 +132,13 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path, help="New directory for screenshots")
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
     parser.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
+    parser.add_argument("--editing", action="store_true", help="Exercise text and password edit menus inside SE Browser")
     options = parser.parse_args()
+    if options.editing and (options.safari or options.system):
+        parser.error("Run --editing on its own.")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(options.directory, options.system, options.safari))
+        asyncio.run(run(options.directory, options.system, options.safari, options.editing))
     except TimeoutError:
         sys.exit("SE Browser: USB interaction timed out. Check the last saved screenshot and SpringBoard.")
     except (OSError, RuntimeError, ValueError) as error:

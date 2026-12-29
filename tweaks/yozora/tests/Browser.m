@@ -5,6 +5,7 @@
 #import "SessionCheck.h"
 #import "LoginCheck.h"
 #import "Loopback.h"
+#import "EditingCheck.h"
 
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
@@ -25,6 +26,7 @@
     __weak SFSafariViewController *_safari;
     BOOL _safariLoaded;
     NSInteger _previousMode;
+    BOOL _editingCheck;
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -70,7 +72,9 @@
     _api = [[UISegmentedControl alloc] initWithItems:@[@"WK", @"UI", @"Private", @"HTTPS", @"Safari"]];
     _api.frame = CGRectMake(6, 28, self.view.bounds.size.width - 12, 32);
     _api.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _api.selectedSegmentIndex = 0;
+    NSString *editing = NSProcessInfo.processInfo.environment[@"SE_EDITING"];
+    _editingCheck = [editing isEqual:@"WK"] || [editing isEqual:@"UI"];
+    _api.selectedSegmentIndex = [editing isEqual:@"UI"] ? 1 : 0;
     [_api addTarget:self action:@selector(loadPage) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_api];
     _status = [[UILabel alloc] initWithFrame:CGRectMake(10, 64, self.view.bounds.size.width - 86, 32)];
@@ -137,6 +141,7 @@
         "};"
         "document.getElementById('result').textContent=typeof BigInt==='function'?'BigInt available':'Legacy JS';"
         "</script>";
+    if (_editingCheck) html = SEEditingHTML();
     if (mode == 1) {
         UIWebView *ui = [[UIWebView alloc] initWithFrame:frame];
         _page = ui;
@@ -276,6 +281,11 @@
     }
     NSString *loaded = [engine stringByAppendingString:@" · loaded"];
     _status.text = loaded;
+    if (_editingCheck) {
+        _editingCheck = NO;
+        SECheckEditing(host, _status);
+        return;
+    }
     if (_api.selectedSegmentIndex >= 3 || _document == 3) return;
     void (^report)(BOOL) = ^(BOOL ok) {
         if (host == self->_page)

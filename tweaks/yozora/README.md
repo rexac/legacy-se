@@ -28,6 +28,7 @@
 - [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
+- 长按文本框或再次轻点已聚焦的输入框可打开编辑菜单。用户名支持复制选区和粘贴，密码框提供全选和粘贴。WebCore 按纯文本执行一次粘贴，单行框过滤换行符。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 - [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 

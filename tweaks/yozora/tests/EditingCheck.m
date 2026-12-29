@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#import "EditingCheck.h"
+
+NSString *SEEditingHTML(void) {
+    return @"<meta name=viewport content='width=device-width'>"
+        "<style>body{margin:0}input{display:block;width:100%;height:48px;font-size:18px;box-sizing:border-box}</style>"
+        "<input value='Harbor'><input placeholder='Username'><input type=password placeholder='Password'>"
+        "<p id=result>Editing</p><script>"
+        "document.oninput=function(){var f=document.querySelectorAll('input');"
+        "if(f[1].value==='Harbor' && f[2].value==='Harbor')"
+        "document.getElementById('result').textContent='Both fields OK'}</script>";
+}
+
+// Drive only this test page's recognizer callback. UIKit owns the first
+// responder and the edit menu, WebCore owns the field values and selection.
+@interface SEPress : UILongPressGestureRecognizer
+@property(nonatomic) CGPoint point;
+@property(nonatomic) UIGestureRecognizerState phase;
+@end
+@implementation SEPress
+- (UIGestureRecognizerState)state { return _phase; }
+- (CGPoint)locationInView:(UIView *)view { return _point; }
+@end
+
+static UIView *InputView(UIView *view) {
+    if ([view conformsToProtocol:@protocol(UITextInput)] && [view respondsToSelector:@selector(longPress:)])
+        return view;
+    for (UIView *child in view.subviews) {
+        UIView *match = InputView(child);
+        if (match) return match;
+    }
+    return nil;
+}
+
+static void CheckField(UIView *view, UILabel *result, NSUInteger index, NSArray *saved) {
+    SEPress *press = [SEPress new];
+    press.point = CGPointMake(26, 24 + 48 * index);
+    UIApplication *app = UIApplication.sharedApplication;
+    press.phase = UIGestureRecognizerStateBegan;
+    [app sendAction:@selector(longPress:) to:view from:press forEvent:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        press.phase = UIGestureRecognizerStateEnded;
+        [app sendAction:@selector(longPress:) to:view from:press forEvent:nil];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        UIPasteboard *board = UIPasteboard.generalPasteboard;
+        UIMenuController *menu = UIMenuController.sharedMenuController;
+        SEL action = index ? @selector(paste:) : @selector(copy:);
+        BOOL ready = view.window && view.isFirstResponder && menu.menuVisible &&
+            [view canPerformAction:action withSender:menu];
+        if (index) ready = ready && [board.string isEqual:@"Harbor"];
+        if (index == 2) ready = ready && ![view canPerformAction:@selector(copy:) withSender:menu];
+        if (ready) {
+            [menu setMenuVisible:NO animated:NO];
+            ready = [app sendAction:action to:nil from:menu forEvent:nil];
+        }
+        if (ready && !index) ready = [board.string isEqual:@"Harbor"];
+        if (ready && index < 2) {
+            CheckField(view, result, index + 1, saved);
+            return;
+        }
+        if ([board.string isEqual:@"Harbor"]) board.items = saved;
+        result.text = ready ? @"Edit menus OK" :
+            [NSString stringWithFormat:@"Check menu %lu", (unsigned long)index + 1];
+    });
+}
+
+void SECheckEditing(UIView *host, UILabel *result) {
+    UIView *input = InputView(host);
+    if (!input) {
+        result.text = @"Page input unavailable";
+        return;
+    }
+    CheckField(input, result, 0, UIPasteboard.generalPasteboard.items);
+}

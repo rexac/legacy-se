@@ -44,6 +44,7 @@ python ui.py uninstall
 python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
 python yozora-switch.py on
 python browser.py /tmp/yozora-on
+python browser.py /tmp/yozora-editing --editing
 python browser.py /tmp/safari-on --safari
 osascript -l JavaScript browser-results.js /tmp/yozora-on
 python yozora-switch.py off
@@ -60,6 +61,8 @@ python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 `--safari` 运行两次 SFSafariViewController。每次先识别 localhost、Return to app 和脚本结果。第一轮点击完成，检查 Safari closed 和 Load OK。第二轮点击回跳链接，由宿主检查本轮 state、Cookie 和加载回调，页面显示 Safari return OK 和 Load OK。
 
 `browser-results.js` 使用 macOS Vision 在本机读取这些截图。它会检查两种容器的脚本、交互、文件、登录回跳、消息来源、存储与 HTTPS 标签。缺项时返回失败并列出需复查的截图和预期文字。回跳点击由开启组执行。
+
+`--editing` 直接启动 SE Browser 的 WK 和 UI 表单。应用调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
 
 核对 WK 和 UI 的交互截图。引擎开启时应显示 `Yozora · loaded`、`BigInt available` 和 Tapped。系统对照组显示 `System · loaded`、`Legacy JS` 和 Tapped。HTML、Data 加载本地内容，File 显示 Browser.txt 的正文。bridge.png 记录主页面和沙盒 iframe 的原生消息来源，after-bridge.png 记录移除处理器后的引擎。
 

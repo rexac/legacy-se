@@ -32,6 +32,12 @@ function checkSafari(path, stage, system) {
 }
 
 function run(args) {
+    if (args[1] === "--editing") {
+        const text = readScreen(args[0]);
+        if (!text.includes("edit menus ok") || !text.includes("both fields ok"))
+            throw Error("Review the menu and field results");
+        return "Edit menus and fields OK";
+    }
     if (args[1] === "--safari") return checkSafari(args[0], args[2], args[3] === "--system");
     const system = args[1] === "--system";
     if (args.length !== (system ? 2 : 1))

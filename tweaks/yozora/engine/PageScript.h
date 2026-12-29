@@ -20,6 +20,7 @@ typedef enum {
 typedef void (*LSScriptReply)(void *, LSScriptResult, const uint16_t *, size_t);
 void LSRunPageScript(yozora_core *, const uint16_t *, size_t, int synchronous, LSScriptReply, void *);
 void LSResetUserScripts(yozora_core *);
+void LSPasteText(yozora_core *, const char *bytes, size_t length, yozora_input_kind kind);
 void LSAddUserScript(yozora_core *, const char *, size_t, int atEnd, int mainOnly);
 
 typedef struct {

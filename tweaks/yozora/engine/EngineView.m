@@ -11,6 +11,79 @@
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
 
+@interface YZPageView (LSGestures)
+- (void)tap:(UITapGestureRecognizer *)gesture;
+- (void)longPress:(UILongPressGestureRecognizer *)gesture;
+@end
+
+// YZPageView already manages selection handles and the keyboard. A caret in
+// an empty field or a password input has no public selection rectangle.
+@interface LSEditablePageView : YZPageView
+@end
+
+@implementation LSEditablePageView {
+    CGPoint _menuPoint;
+    CFTimeInterval _menuTime;
+}
+
+- (void)tap:(UITapGestureRecognizer *)gesture {
+    BOOL editing = self.isFirstResponder && !_selectionActive;
+    [UIMenuController.sharedMenuController setMenuVisible:NO animated:NO];
+    [super tap:gesture];
+    _menuPoint = [gesture locationInView:self];
+    _menuTime = editing ? CACurrentMediaTime() + 0.12 : 0;
+}
+
+- (void)longPress:(UILongPressGestureRecognizer *)gesture {
+    [super longPress:gesture];
+    _menuPoint = [gesture locationInView:self];
+    _menuTime = gesture.state == UIGestureRecognizerStateEnded ? CACurrentMediaTime() + 0.12 : 0;
+}
+
+- (void)updateSelection {
+    [super updateSelection];
+    if (!_menuTime || CACurrentMediaTime() < _menuTime) return;
+    _menuTime = 0;
+    if (_selectionActive || !self.isFirstResponder || _inputKind == YOZORA_INPUT_NONE ||
+        !self.window || self.active) return;
+    _selectionMenuWanted = NO;
+    UIMenuController *menu = UIMenuController.sharedMenuController;
+    menu.menuItems = nil;
+    [menu setTargetRect:CGRectMake(_menuPoint.x, _menuPoint.y - 10, 1, 20) inView:self];
+    [menu setMenuVisible:YES animated:YES];
+}
+
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    BOOL editing = self.isFirstResponder && _inputKind != YOZORA_INPUT_NONE;
+    if (action == @selector(paste:))
+        return editing && [UIPasteboard.generalPasteboard containsPasteboardTypes:UIPasteboardTypeListString];
+    if (action == @selector(selectAll:) && editing) return YES;
+    if (action == @selector(copy:) || action == @selector(shareSelection:))
+        return _selectionActive && _inputKind != YOZORA_INPUT_PASSWORD;
+    return [super canPerformAction:action withSender:sender];
+}
+
+- (void)paste:(id)sender {
+    if (![self canPerformAction:_cmd withSender:sender]) return;
+    NSString *text = UIPasteboard.generalPasteboard.string;
+    if (_inputKind != YOZORA_INPUT_MULTILINE)
+        text = [[text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@""];
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length) return;
+    [self unmarkText];
+    LSPasteText(self.core, data.bytes, data.length, _inputKind);
+}
+
+- (void)selectAll:(id)sender {
+    [super selectAll:sender];
+    if (_inputKind == YOZORA_INPUT_PASSWORD) _menuTime = CACurrentMediaTime() + 0.2;
+}
+
+- (void)copySelection {
+    if (_inputKind != YOZORA_INPUT_PASSWORD) [super copySelection];
+}
+@end
+
 typedef void (^ScriptReply)(id, NSError *);
 
 static void ScriptFinished(void *context, LSScriptResult status, const uint16_t *text, size_t length) {
@@ -303,7 +376,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     self.clipsToBounds = YES;
     self.backgroundColor = UIColor.whiteColor;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    _page = [[YZPageView alloc] initWithFrame:self.bounds];
+    _page = [[LSEditablePageView alloc] initWithFrame:self.bounds];
     _page.core = _core;
     _page.delegate = self;
     [self addSubview:_page];
@@ -423,8 +496,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         yozora_scene_release(scene);
     } else [_page syncScrollOffset];
     if (!_popup && !_picker) {
-        [_page updateSelection];
         [_page updateInput];
+        [_page updateSelection];
         _picker = [LSPagePicker takeRequestFrom:_core inView:self];
     }
 }
