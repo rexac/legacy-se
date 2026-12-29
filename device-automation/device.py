@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pymobiledevice3 import lockdown, usbmux
 from pymobiledevice3.dtx.exceptions import DTXProtocolError
-from pymobiledevice3.exceptions import PyMobileDevice3Exception
+from pymobiledevice3.exceptions import NotMountedError, PyMobileDevice3Exception
 from pymobiledevice3.service_connection import ServiceConnection
 from pymobiledevice3.services.afc import AfcService
 from pymobiledevice3.services.crash_reports import CrashReportsManager
@@ -26,6 +26,7 @@ from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
 from pymobiledevice3.services.house_arrest import HouseArrestService
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
+from pymobiledevice3.services.mobile_image_mounter import DeveloperDiskImageMounter
 from pymobiledevice3.services.screenshot import ScreenshotService
 from pymobiledevice3.services.syslog import SyslogService
 
@@ -268,12 +269,38 @@ async def display_power(device):
     return power
 
 
+async def developer_image_present(device):
+    async with asyncio.timeout(5), DeveloperDiskImageMounter(device) as mounter:
+        try:
+            await mounter.lookup_image("Developer")
+        except NotMountedError:
+            return False
+        return True
+
+
+async def require_developer_image(device):
+    if not await developer_image_present(device):
+        raise RuntimeError("Developer image is absent. Check device.py display before starting a new session.")
+
+
 async def display_status(device):
     power = await display_power(device)
-    print(json.dumps({"ios": device.product_version, "power": power}), flush=True)
+    mounted = await developer_image_present(device)
+    print(json.dumps({"ios": device.product_version, "power": power, "developer_image": mounted}), flush=True)
     async with asyncio.timeout(10), CrashReportsManager(device) as reports:
         paths = await reports.ls()
-    # Print timestamps only. Report filenames can contain the owner's device name.
+        pattern = re.compile(r"/?ResetCounter[-_](\d{4}-\d{2}-\d{2}[-_]\d{6})[^/]*\.ips(?:\.synced)?$", re.I)
+        resets = sorted((match[1], path) for path in paths if (match := pattern.fullmatch(path)))
+        if resets:
+            stamp, path = resets[-1]
+            info = await reports.afc.stat(path)
+            if info["st_ifmt"] == "S_IFREG" and 0 < info["st_size"] <= CRASH_REPORT_MAX_BYTES:
+                data = await reports.afc.get_file_contents(path)
+                fault = re.search(rb"(?im)^Boot faults:[ \t]*([^\r\n]*)", data)
+                codes = fault[1].split() if fault else []
+                causes = [label for code, label in ((b"wdog", "watchdog"), (b"btn_rst", "buttons")) if code in codes]
+                print("Latest reset", stamp, ", ".join(causes) or "unknown")
+    # Device report names and contents can contain personal identifiers.
     for category in ("ResetCounter", "panic", "SpringBoard", "backboardd", "JetsamEvent"):
         pattern = re.compile(rf"/?{category}[^0-9/]*(\d{{4}}-\d{{2}}-\d{{2}}[-_]\d{{6}})", re.I)
         stamps = sorted({match[1] for path in paths if (match := pattern.match(path))})
@@ -282,6 +309,7 @@ async def display_status(device):
 
 
 async def launch_app(device, app, restart):
+    await require_developer_image(device)
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         try:
             async with asyncio.timeout(25):

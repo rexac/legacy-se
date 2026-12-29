@@ -15,7 +15,7 @@ from PIL import Image
 
 from device import (
     APPS, DvtProvider, HouseArrestService, ProcessControl, ScreenshotService, add_ssh_options,
-    display_power, launch_app, manage_deb, private_file, usb_device,
+    display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
 from yozora_preference import set_preference
@@ -201,10 +201,28 @@ async def preflight(device, report):
     power = await display_power(device)
     if not all(power.values()):
         raise RuntimeError("SE Browser reports require an active display.")
+    await require_developer_image(device)
+
+
+async def check_previous_window(device, processes):
+    bundle = APPS["browser"]
+    pid = await processes.process_identifier_for_bundle_identifier(bundle)
+    if not pid:
+        return
+    path = "/Documents/SE-Result.plist"
+    async with await HouseArrestService.create(device, bundle, documents_only=True) as files:
+        if not await files.exists(path):
+            return
+        previous = plistlib.loads(await files.get_file_contents(path))
+    if (isinstance(previous, dict) and previous.get("pid") == pid
+            and previous.get("stage") in ("window", "inactive", "background", "no-key-window")):
+        raise RuntimeError("The previous SE Browser window is still inactive. Leaving its process running.")
 
 
 async def check_in_app(device, directory, check, transport, report=False, system=False):
     async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+        if report:
+            await check_previous_window(device, processes)
         setup.reschedule(None)
         if check == "uninstall":
             await check_removal(device, processes, directory, transport, report)

@@ -22,7 +22,7 @@ from retro import select_phone
 
 from device import (
     APPS, DvtProvider, HouseArrestService, InstallationProxyService, ProcessControl, ScreenshotService,
-    create_using_usbmux, display_power, private_file, usb_device, verify_artifact,
+    create_using_usbmux, display_power, private_file, require_developer_image, usb_device, verify_artifact,
 )
 
 
@@ -47,6 +47,7 @@ async def check_display(device):
     power = await display_power(device)
     if 0 in power.values():
         raise RuntimeError("Display power is off. Stopping before launch.")
+    await require_developer_image(device)
     await check_screen_content(device)
 
 
