@@ -20,7 +20,8 @@ Description: Yozora for the Legacy SE browser test app and Alook on ARM64.
 EOF
 "${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \
-    "$adapter/tweak/Adapter.m" -framework UIKit -framework Foundation -framework WebKit -framework CoreFoundation \
+    "$adapter/tweak/Adapter.m" -framework UIKit -framework Foundation -framework WebKit \
+    -framework CoreFoundation -framework CoreGraphics \
     -o "$plugins/LegacyYozora.dylib"
 "$YOZORA_TC/ldid" -S "$plugins/LegacyYozora.dylib"
 
