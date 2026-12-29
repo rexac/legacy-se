@@ -114,7 +114,7 @@ async def exercise(device, args, events, observed):
         # Only a callback from this run confirms that Alook restored the page.
         # The refresh button's position opens a scanner on the home screen.
         await asyncio.sleep(1)
-    if events.empty() or not test_button(await snapshot()):
+    if not args.reload or events.empty() or not test_button(await snapshot()):
         # First-generation SE, portrait, Alook 17.7 home and iOS English keyboard.
         with Image.open(BytesIO(await snapshot())) as image:
             if image.size != (640, 1136) or image.convert("L").getpixel((15, 87)) < 210:

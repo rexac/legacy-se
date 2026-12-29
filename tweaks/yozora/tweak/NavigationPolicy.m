@@ -19,6 +19,15 @@ static const NSInteger AllowWithoutTryingAppLink = WKNavigationActionPolicyAllow
 
 static char authorizationKey;
 
+// WKWebView canonicalizes an empty HTTP path before asking the delegate.
+// Keep the authority, query and fragment intact when comparing the action.
+static NSURL *DocumentURL(NSURL *url) {
+    NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:YES];
+    if (parts.percentEncodedPath.length) return url;
+    parts.percentEncodedPath = @"/";
+    return parts.URL ?: url;
+}
+
 void LSCancelAuthorization(UIView *view) {
     LSAuthorization *gate = objc_getAssociatedObject(view, &authorizationKey);
     if (!gate) return;
@@ -48,7 +57,8 @@ void LSCancelAuthorization(UIView *view) {
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
         return;
     }
-    if (![action.request.URL isEqual:self.request.URL] || ![action.request.HTTPMethod isEqual:self.request.HTTPMethod]) {
+    if (![DocumentURL(action.request.URL) isEqual:DocumentURL(self.request.URL)] ||
+        ![action.request.HTTPMethod isEqual:self.request.HTTPMethod]) {
         NSLog(@"LegacySE: using system transformed request");
         LSCancelAuthorization(view);
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
@@ -119,7 +129,7 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURL *authorizedURL) {
         page.requestPolicy = ^(NSURLRequest *request, NSInteger type, BOOL main, NSURL *source,
                                NSURL *origin, BOOL sourceMain, LSPolicyReply reply) {
             if (main && initial) {
-                BOOL approved = [request.URL isEqual:initial] && [request.HTTPMethod isEqual:@"GET"];
+                BOOL approved = [DocumentURL(request.URL) isEqual:DocumentURL(initial)] && [request.HTTPMethod isEqual:@"GET"];
                 initial = nil;
                 if (approved) {
                     reply(YES);

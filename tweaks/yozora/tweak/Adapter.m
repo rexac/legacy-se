@@ -12,10 +12,40 @@ static WKWebView *navigationSource;
 static WKNavigation *(*loadSystemHTML)(WKWebView *, SEL, NSString *, NSURL *);
 static BOOL enabled;
 static char engineKey;
+static char stateKey;
 static char restoreKey;
 
 static LSEngineView *Engine(UIView *host) {
     return objc_getAssociatedObject(host, &engineKey);
+}
+
+static NSDictionary *PageState(UIView *host) {
+    return objc_getAssociatedObject(host, &stateKey);
+}
+
+// A WK client may update its address bar from KVO instead of delegate events.
+// Publish one consistent snapshot so getters also report the correct old value.
+static void PublishState(WKWebView *view, LSEngineView *page) {
+    if (!view || Engine(view) != page) return;
+    NSDictionary *before = PageState(view);
+    NSDictionary *after = @{
+        @"URL": page.URL ?: NSNull.null,
+        @"title": page.title ?: NSNull.null,
+        @"loading": @(page.loading),
+        @"estimatedProgress": @(page.progress),
+        @"canGoBack": @(page.canGoBack),
+        @"canGoForward": @(page.canGoForward)
+    };
+    if ([after isEqual:before]) return;
+    NSMutableArray *changed = [NSMutableArray array];
+    for (NSString *key in after) {
+        if (![after[key] isEqual:before[key]]) {
+            [changed addObject:key];
+            [view willChangeValueForKey:key];
+        }
+    }
+    objc_setAssociatedObject(view, &stateKey, after, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (NSString *key in changed.reverseObjectEnumerator) [view didChangeValueForKey:key];
 }
 
 static void Detach(UIView *host) {
@@ -23,6 +53,8 @@ static void Detach(UIView *host) {
     LSEngineView *page = Engine(host);
     if (!page) return;
     page.navigationEvent = nil;
+    page.stateChanged = nil;
+    objc_setAssociatedObject(host, &stateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     page.scriptMessage = nil;
     page.requestPolicy = nil;
     page.responsePolicy = nil;
@@ -181,6 +213,9 @@ static WKNavigation *StartWK(WKWebView *host, LSEngineView *page, WKNavigation *
     __block WKNavigation *navigation = identity ?: NewNavigation();
     __block BOOL committed = NO;
     __weak WKWebView *weakHost = host;
+    page.stateChanged = ^(LSEngineView *sender) {
+        PublishState(weakHost, sender);
+    };
     page.navigationEvent = ^(LSNavigationEvent event, NSError *error) {
         WKWebView *view = weakHost;
         id<WKNavigationDelegate> delegate = view.navigationDelegate;
@@ -368,6 +403,11 @@ static void HookState(Class cls, SEL selector) {
     method_setImplementation(method, imp_implementationWithBlock(^BOOL(UIView *host) {
         LSEngineView *page = Engine(host);
         if (!page) return ((BOOL (*)(id, SEL))original)(host, selector);
+        NSDictionary *state = PageState(host);
+        if (state) {
+            NSString *key = selector == @selector(isLoading) ? @"loading" : NSStringFromSelector(selector);
+            return [state[key] boolValue];
+        }
         if (selector == @selector(canGoBack)) return page.canGoBack;
         if (selector == @selector(canGoForward)) return page.canGoForward;
         return page.loading;
@@ -403,6 +443,8 @@ static void HookWKProperties(void) {
         method_setImplementation(method, imp_implementationWithBlock(^id(WKWebView *host) {
             LSEngineView *page = Engine(host);
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            id value = PageState(host)[name];
+            if (value) return value == NSNull.null ? nil : value;
             if (selector == @selector(URL)) return page.URL;
             return page.title;
         }));
@@ -412,6 +454,8 @@ static void HookWKProperties(void) {
     IMP original = method_getImplementation(method);
     method_setImplementation(method, imp_implementationWithBlock(^double(WKWebView *host) {
         LSEngineView *page = Engine(host);
+        NSNumber *progress = PageState(host)[@"estimatedProgress"];
+        if (page && progress) return progress.doubleValue;
         return page ? page.progress : ((double (*)(id, SEL))original)(host, selector);
     }));
 }

@@ -18,6 +18,7 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, BOOL mainFrame, BOOL supported
 @property(nonatomic, readonly) BOOL loading;
 @property(nonatomic, readonly) double progress;
 @property(nonatomic, copy) void (^navigationEvent)(LSNavigationEvent event, NSError *error);
+@property(nonatomic, copy) void (^stateChanged)(LSEngineView *page);
 @property(nonatomic, copy) LSRequestPolicy requestPolicy;
 @property(nonatomic, copy) LSResponsePolicy responsePolicy;
 @property(nonatomic, copy) NSArray<NSString *> *handlerNames;

@@ -257,6 +257,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     BOOL _pending;
     uint64_t _generation;
     NSURL *_callbackURL;
+    CFTimeInterval _nextStateUpdate;
     CGSize _viewport;
     LSEngineView *_popup;
     UINavigationBar *_popupBar;
@@ -410,6 +411,10 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 
 - (void)drawFrame:(CADisplayLink *)link {
+    if (self.stateChanged && link.timestamp >= _nextStateUpdate) {
+        _nextStateUpdate = link.timestamp + 0.2;
+        self.stateChanged(self);
+    }
     [self updatePopup];
     [_page advanceFlingAtTime:link.timestamp];
     yozora_scene *scene = yozora_core_take_scene(_core);
@@ -471,6 +476,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     if (event == LSHostStart || event == LSPageStart) _pending = YES;
     if (failure || event == LSFinish) _pending = NO;
     _callbackURL = url;
+    if (self.stateChanged) self.stateChanged(self);
+    if (generation != _generation) return;
     if (self.navigationEvent) self.navigationEvent(event, failure);
     // The core publishes its UI snapshot on the next tick. A script scheduled
     // in didFinish can complete sooner, while the old redirect URL is visible.
@@ -583,5 +590,6 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     LSCancelPolicies(_core);
     _pending = NO;
     yozora_core_stop(_core);
+    if (self.stateChanged) self.stateChanged(self);
 }
 @end

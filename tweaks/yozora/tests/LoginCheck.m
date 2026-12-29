@@ -3,6 +3,8 @@
 #import <WebKit/WebKit.h>
 #import "Loopback.h"
 
+static char URLObservation;
+
 @interface LoginCheck () <WKNavigationDelegate, UIWebViewDelegate>
 @end
 
@@ -19,6 +21,23 @@
     BOOL _unexpectedCommit;
     BOOL _allowedRequest;
     BOOL _allowedResponse;
+    BOOL _observedDestination;
+}
+
+- (void)dealloc {
+    if ([_host isKindOfClass:WKWebView.class]) {
+        [_host removeObserver:self forKeyPath:@"URL" context:&URLObservation];
+    }
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                       change:(NSDictionary *)change context:(void *)context {
+    if (context == &URLObservation) {
+        if (object == _host && [change[NSKeyValueChangeNewKey] isEqual:_fixture.destination])
+            _observedDestination = YES;
+        return;
+    }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
 }
 
 - (void)startWithWK:(BOOL)wk {
@@ -41,6 +60,7 @@
         WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
         view.navigationDelegate = self;
+        [view addObserver:self forKeyPath:@"URL" options:NSKeyValueObservingOptionNew context:&URLObservation];
         _probe = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _probe.navigationDelegate = self;
         NSURL *url = [_fixture.start.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"reject-action"];
@@ -113,7 +133,7 @@
 - (void)complete:(NSURL *)url title:(NSString *)title {
     BOOL wk = [_host isKindOfClass:WKWebView.class];
     NSArray *expected = wk ? @[@"start", @"302", @"commit", @"finish"] : @[@"start", @"finish"];
-    BOOL policy = _allowedRequest && (!wk || (_actionCancelled && _responseCancelled && _allowedResponse &&
+    BOOL policy = _allowedRequest && (!wk || (_observedDestination && _actionCancelled && _responseCancelled && _allowedResponse &&
                   !_fixture.rejectedRequestArrived && _fixture.responseRequested && !_unexpectedCommit));
     _ready = policy && [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"];
     NSString *engine = @"System";
