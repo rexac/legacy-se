@@ -150,10 +150,14 @@ async def app_info(device):
     }
 
 
-async def stage_deb(device, path, expected_digest):
-    digest = verify_artifact(path, expected_digest)
+def verify_deb(path, expected_digest):
     if path.name != "yozora.deb":
         raise ValueError("Select the Yozora adapter package yozora.deb.")
+    return verify_artifact(path, expected_digest)
+
+
+async def stage_deb(device, path, expected_digest):
+    digest = verify_deb(path, expected_digest)
     destination = f"/legacy-se-{path.stem}-{digest[:12]}.deb"
     temporary = f"/.legacy-se-{uuid4().hex}.upload"
     async with AfcService(device) as afc:
@@ -219,6 +223,18 @@ async def manage_deb(device, args, mode, *artifact_args):
     await device_script(device, args, PACKAGE_MANAGER_SCRIPT, mode, *artifact_args)
     state = "installed" if mode == "install" else "removed"
     print(f"{PACKAGE_ID} {state}.")
+
+
+async def install_deb(device, args):
+    digest = verify_deb(args.deb, args.sha256)
+    destination = f"/.legacy-se-{uuid4().hex}.deb"
+    async with AfcService(device) as afc:
+        try:
+            await afc.set_file_contents(destination, args.deb.read_bytes())
+            await manage_deb(device, args, "install", DEVICE_MEDIA + destination, digest)
+        finally:
+            if await afc.exists(destination):
+                await afc.rm_single(destination)
 
 
 async def watch_log(device, duration):
@@ -474,8 +490,7 @@ async def run(args):
         elif args.command == "stage-deb":
             print(await stage_deb(device, args.deb, args.sha256))
         elif args.command == "install-deb":
-            staged = await stage_deb(device, args.deb, args.sha256)
-            await manage_deb(device, args, "install", staged, args.sha256)
+            await install_deb(device, args)
         elif args.command == "uninstall-deb":
             await manage_deb(device, args, "purge")
         elif args.command == "logs":
