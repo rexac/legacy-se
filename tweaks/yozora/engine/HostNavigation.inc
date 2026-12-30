@@ -212,6 +212,21 @@ static void askHost(const LSPageObserver& observer, LSPolicyObserver callback, L
     callback(observer.owner, observer.requested, &info);
 }
 
+static LSRequestCache hostCachePolicy(WebCore::ResourceRequestCachePolicy policy)
+{
+    using WebCore::ResourceRequestCachePolicy;
+    switch (policy) {
+    case ResourceRequestCachePolicy::UseProtocolCachePolicy:
+        return LSCacheProtocol;
+    case ResourceRequestCachePolicy::ReturnCacheDataElseLoad:
+        return LSCachePreferStored;
+    case ResourceRequestCachePolicy::ReturnCacheDataDontLoad:
+        return LSCacheOnlyStored;
+    default:
+        return LSCacheReload;
+    }
+}
+
 bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::NavigationAction& action,
     const WebCore::ResourceRequest& request, bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
 {
@@ -230,6 +245,7 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
     info.source = source.data();
     info.origin = origin.data();
     info.method = method.data();
+    info.cache = hostCachePolicy(request.cachePolicy());
     info.mainFrame = mainFrame;
     info.action.sourceMainFrame = requester ? requester->frameID == requester->topFrameID : mainFrame;
     auto type = action.type();
@@ -269,6 +285,7 @@ bool LSDecideResponse(yozora_core& core, bool mainFrame, const WebCore::Resource
     info.url = url.data();
     info.requestURL = requestURL.data();
     info.method = method.data();
+    info.cache = hostCachePolicy(request.cachePolicy());
     info.mainFrame = mainFrame;
     info.response = true;
     info.supported = supported;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect a Yozora candidate and optionally install its browser fixture over USB."""
+"""Inspect a Yozora candidate and optionally install it over USB."""
 
 import argparse
 import asyncio
@@ -15,18 +15,21 @@ from zipfile import BadZipFile, ZipFile
 
 from audit_system_imports import IOS10Cache, audit
 from device import (
-    APPS, SAFARI_SERVICE_BUNDLE, InstallationProxyService, PyMobileDevice3Exception, usb_device, verify_artifact,
+    APPS, SAFARI_SERVICE_BUNDLE, InstallationProxyService, PyMobileDevice3Exception,
+    add_ssh_options, install_deb, usb_device, verify_artifact,
 )
 
 
 def candidate_files(directory, output):
     deb = directory / "yozora.deb"
     ipa = directory / "Browser.ipa"
+    digests = {}
     for file in (deb, ipa):
         manifest = (directory / (file.name + ".sha256")).read_text().split()
         if len(manifest) != 2 or manifest[1] != file.name:
             raise ValueError(f"Unexpected checksum manifest for {file.name}.")
-        print(file.name, verify_artifact(file, manifest[0]))
+        digests[file] = verify_artifact(file, manifest[0])
+        print(file.name, digests[file])
     data = subprocess.check_output(["ar", "-p", deb, "data.tar.gz"])
     binaries = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
@@ -57,16 +60,20 @@ def candidate_files(directory, output):
         browser = output / "Browser"
         browser.write_bytes(package.read("Payload/Browser.app/Browser"))
         binaries.append(browser)
-    return binaries, ipa, info["CFBundleVersion"]
+    return binaries, ipa, info["CFBundleVersion"], digests[deb]
 
 
-async def install_browser(ipa, expected):
-    async with usb_device() as phone, InstallationProxyService(phone) as installer:
-        await installer.install_from_local(ipa)
-        apps = await installer.get_apps(bundle_identifiers=[APPS["browser"]])
-        if apps.get(APPS["browser"], {}).get("CFBundleVersion") != expected:
-            raise RuntimeError("Installed browser version differs from the candidate.")
-        print(f"Installed SE Browser {expected} on iOS {phone.product_version}.")
+async def install_candidate(args, ipa, expected):
+    async with usb_device() as phone:
+        if args.install_deb:
+            await install_deb(phone, args)
+        if args.install_browser:
+            async with asyncio.timeout(120), InstallationProxyService(phone) as installer:
+                await installer.install_from_local(ipa)
+                apps = await installer.get_apps(bundle_identifiers=[APPS["browser"]])
+            if apps.get(APPS["browser"], {}).get("CFBundleVersion") != expected:
+                raise RuntimeError("Installed browser version differs from the candidate.")
+            print(f"Installed SE Browser {expected} on iOS {phone.product_version}.")
 
 
 def main():
@@ -74,20 +81,25 @@ def main():
     parser.add_argument("directory", type=Path, help="Extracted yozora-arm64 artifact")
     parser.add_argument("cache", type=Path, help="dyld_shared_cache_arm64 from the target OS")
     parser.add_argument("--install-browser", action="store_true")
+    parser.add_argument("--install-deb", action="store_true")
+    add_ssh_options(parser, required=False)
     args = parser.parse_args()
+    if args.install_deb != bool(args.ssh_control or args.ssh_host or args.ssh_usb):
+        parser.error("Use --install-deb together with one SSH transport.")
+    args.deb = args.directory / "yozora.deb"
     with tempfile.TemporaryDirectory() as scratch:
-        binaries, ipa, build = candidate_files(args.directory, Path(scratch))
+        binaries, ipa, build, args.sha256 = candidate_files(args.directory, Path(scratch))
         with args.cache.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
             if audit(IOS10Cache(data), binaries):
                 return 1
-    if args.install_browser:
-        asyncio.run(asyncio.wait_for(install_browser(ipa, build), timeout=120))
+    if args.install_deb or args.install_browser:
+        asyncio.run(install_candidate(args, ipa, build))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, RuntimeError, KeyError, tarfile.TarError, BadZipFile,
+    except (OSError, ValueError, RuntimeError, KeyError, TimeoutError, tarfile.TarError, BadZipFile,
             subprocess.CalledProcessError, PyMobileDevice3Exception) as error:
         sys.exit(f"Yozora candidate: {error}")

@@ -73,10 +73,10 @@ SE Browser、Alook 和设置脚本重启目标应用前，以及运行器启动�
 
 ## Yozora 测试应用
 
-解压本次构建的 `yozora-arm64` 归档到独立目录。用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号。`--install-browser` 会在检查通过后安装 SE Browser，插件由下方的包管理命令安装。
+解压本次构建的 `yozora-arm64` 归档到独立目录。以下命令用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号，再把同一份归档中的插件和 SE Browser 安装到选定的手机。
 
 ```sh
-python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-browser
+python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-deb --install-browser --ssh-usb
 python yozora-switch.py on
 python browser.py /tmp/yozora-on
 python browser.py /tmp/yozora-editing --editing

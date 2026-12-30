@@ -118,6 +118,15 @@ def test_button(data):
     return None
 
 
+def address_bar(data):
+    with Image.open(BytesIO(data)) as source:
+        if source.size != (640, 1136):
+            return False
+        image = source.convert("L")
+        return (image.getpixel((15, 87)) >= 210 and image.getpixel((35, 1093)) >= 230
+                and image.getpixel((320, 1076)) < 135 and image.getpixel((576, 1075)) < 135)
+
+
 def address_keyboard(data):
     with Image.open(BytesIO(data)) as image:
         if image.size != (640, 1136):
@@ -141,9 +150,12 @@ async def exercise(device, args, events, observed):
         await asyncio.sleep(1)
     if not args.reload or events.empty() or not test_button(await snapshot(device)):
         # First-generation SE, portrait, Alook 17.7 home and iOS English keyboard.
-        with Image.open(BytesIO(await snapshot(device))) as image:
-            if image.size != (640, 1136) or image.convert("L").getpixel((15, 87)) < 210:
-                raise RuntimeError("Expected the light Alook address bar on a portrait SE.")
+        try:
+            async with asyncio.timeout(8):
+                while not address_bar(await snapshot(device)):
+                    await asyncio.sleep(0.35)
+        except TimeoutError:
+            raise RuntimeError("Expected the light Alook address bar on a portrait SE.") from None
         yield [0.32, 0.074]
         await asyncio.sleep(0.8)
         if address_keyboard(await snapshot(device)) != "letters":
@@ -308,9 +320,11 @@ async def run(args):
                     reference = await snapshot(device)
                     if observed and test_button(reference) != point:
                         raise RuntimeError("The Alook test button moved.")
+                    if not observed and point[1] < 0.65 and not address_bar(reference):
+                        raise RuntimeError("The Alook address bar moved.")
                     if not observed and point[1] >= 0.65:
-                        expected = "letters" if point == [0.06, 0.96] else "numbers"
-                        if address_keyboard(reference) != expected:
+                        keyboard = "letters" if point == [0.06, 0.96] else "numbers"
+                        if address_keyboard(reference) != keyboard:
                             raise RuntimeError("The address keyboard changed.")
                     await tap(point, reference)
                 if args.menu_refresh and observed == expected_events:

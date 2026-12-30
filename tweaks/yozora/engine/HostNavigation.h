@@ -38,6 +38,13 @@ typedef struct {
     int canHandle;
 } LSActionDetails;
 
+typedef enum {
+    LSCacheProtocol,
+    LSCacheReload,
+    LSCachePreferStored,
+    LSCacheOnlyStored,
+} LSRequestCache;
+
 typedef struct {
     uint64_t token;
     const char *url;
@@ -47,6 +54,7 @@ typedef struct {
     const char *method;
     const LSHeader *headers;
     size_t count;
+    LSRequestCache cache;
     LSActionDetails action;
     int mainFrame;
     int response;

@@ -265,6 +265,16 @@ static NSURL *PolicyURL(const char *bytes) {
     return text ? [NSURL URLWithString:text] : nil;
 }
 
+static NSURLRequestCachePolicy PlatformCachePolicy(LSRequestCache cache) {
+    switch (cache) {
+        case LSCacheProtocol: return NSURLRequestUseProtocolCachePolicy;
+        case LSCacheReload: return NSURLRequestReloadIgnoringLocalCacheData;
+        case LSCachePreferStored: return NSURLRequestReturnCacheDataElseLoad;
+        case LSCacheOnlyStored: return NSURLRequestReturnCacheDataDontLoad;
+    }
+    return NSURLRequestUseProtocolCachePolicy;
+}
+
 static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info) {
     @autoreleasepool {
         LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
@@ -282,6 +292,7 @@ static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info)
         NSURLResponse *response = nil;
         NSURL *requestURL = PolicyURL(info->requestURL) ?: url;
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:info->response ? requestURL : url];
+        request.cachePolicy = PlatformCachePolicy(info->cache);
         request.HTTPMethod = PolicyText(info->method) ?: @"GET";
         if (info->response) {
             if (info->status) {
