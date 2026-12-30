@@ -40,6 +40,8 @@ python tap.py --wake --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python tap.py --unlock --tap-helper ./se-tap <sha256> --ssh-control <socket>
 ```
 
+用 `--check-unlock` 代替 `--unlock` 可检查一次完整流程。程序先核对密码状态，再让 SpringBoard 锁屏，读取锁定状态后执行唤醒和解锁。
+
 ### 按截图单次点击
 
 在 **iPhone SE UI tests** 选择系统版本，下载归档中的 `se-tap` 和 `se-tap.sha256`。使用配对手机的 USB SSH 控制套接字。以下示例在初代 SE 竖屏上点击 Alook 首页地址栏，使用左上角为原点的比例坐标。

@@ -140,6 +140,16 @@ async def wake(device, args):
 async def unlock(device, args):
     if device.product_version.split(".")[0] not in {"9", "10"}:
         raise RuntimeError("Unlock supports iOS 9 and 10.")
+    if args.check_unlock:
+        if await device.get_value(key="PasswordProtected") is not False:
+            raise RuntimeError("The lock cycle needs a paired device with no passcode.")
+        async with helper_session(device, args) as send:
+            if (await send("lock-state")).strip() == b"open":
+                await send("lock-test")
+                await asyncio.sleep(2)
+            if (await send("lock-state")).strip() != b"locked":
+                raise RuntimeError("SpringBoard did not confirm a locked screen.")
+            print("Confirmed locked screen.", flush=True)
     await wake(device, args)
     async with helper_session(device, args) as send:
         state = (await send("lock-state")).strip()
@@ -158,7 +168,7 @@ async def unlock(device, args):
 
 
 async def run(args):
-    if args.unlock:
+    if args.unlock or args.check_unlock:
         async with usb_device() as device:
             await unlock(device, args)
         return
@@ -181,6 +191,7 @@ async def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-unlock", action="store_true", help="Lock a passcode-free SE and verify unlock")
     mode.add_argument("--unlock", action="store_true", help="Wake and unlock a passcode-free iOS 9 or 10 SE")
     mode.add_argument("--wake", action="store_true", help="Request display wake and check one frame")
     parser.add_argument("reference", type=Path, nargs="?")
@@ -190,7 +201,7 @@ if __name__ == "__main__":
     parser.add_argument("--tap-helper", required=True, nargs=2, metavar=("BINARY", "SHA256"))
     parser.add_argument("--ssh-control", required=True, type=Path)
     args = parser.parse_args()
-    if args.wake or args.unlock:
+    if args.wake or args.unlock or args.check_unlock:
         if args.reference or args.result or args.point or args.end:
             parser.error("Display commands run separately from gestures")
     elif not args.reference or not args.result or len(args.point) != 2:

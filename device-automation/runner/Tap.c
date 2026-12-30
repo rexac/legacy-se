@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 extern void SBSUndimScreen(void);
+extern void SBLockDevice(mach_port_t);
 extern mach_port_t SBSSpringBoardServerPort(void);
 extern void SBGetScreenLockStatus(mach_port_t, unsigned char *, unsigned char *);
 
@@ -81,12 +82,13 @@ static double coordinate(const char *text) {
     return value;
 }
 
-static int lockState(void) {
+static int lockState(bool requireNoPasscode) {
     unsigned char locked = 255, passcode = 255;
     mach_port_t port = SBSSpringBoardServerPort();
     if (!MACH_PORT_VALID(port)) return -1;
     SBGetScreenLockStatus(port, &locked, &passcode);
     if (locked > 1 || passcode > 1) return -1;
+    if (requireNoPasscode && passcode) return 2;
     if (!locked) return 0;
     return passcode ? 2 : 1;
 }
@@ -113,8 +115,13 @@ int main(int argc, char **argv) {
         SBSUndimScreen();
         return 0;
     }
+    if (argc == 2 && !strcmp(argv[1], "lock-test")) {
+        if (lockState(true) != 0) return 7;
+        SBLockDevice(SBSSpringBoardServerPort());
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "lock-state")) {
-        int state = lockState();
+        int state = lockState(false);
         if (state < 0) return 7;
         puts(state == 0 ? "open" : state == 1 ? "locked" : "passcode");
         return 0;
@@ -124,7 +131,7 @@ int main(int argc, char **argv) {
         char build[64];
         size_t length = sizeof(build);
         if (sysctlbyname("kern.osversion", build, &length, NULL, 0) || length < 3) return 7;
-        int state = lockState();
+        int state = lockState(false);
         if (!state) return 0;
         if (state != 1) return 7;
         if (!strncmp(build, "14", 2)) return pressHome();
