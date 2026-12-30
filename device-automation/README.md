@@ -187,6 +187,8 @@ python alook.py /tmp/alook-off --system --reload --restart
 
 开启组应返回 load-modern 和 tap-modern。关闭开关或卸载后使用 `--system`，预期 load-legacy 和 tap-legacy。默认从地址栏输入主机和端口，检查浏览器自动补齐根路径。`--reload` 优先使用自动恢复的前台测试标签，缺少本轮回调时再输入地址。安装或卸载后用 `--restart` 重启 Alook。每轮回调使用独立路径。结束时程序撤销端口转发。
 
+地址栏流程可加 `--menu-refresh` 和 `--tap-helper`。网页加载和点击通过后，程序在同一回环服务上打开 Alook 菜单、识别「刷新」，将新增文档请求数量和脚本回调写入 `refresh.json`。
+
 ## 包管理与诊断
 
 手机安装 OpenSSH、MobileSubstrate 和 PreferenceLoader 后，可用 Mac 自带的 OpenSSH 直连配对设备。首次连接按设备记录主机密钥。交互终端可在 SSH 提示时输入设备密码，也可以在本机 SSH 配置中为 `legacy-se-usb` 指定身份。

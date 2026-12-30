@@ -61,6 +61,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
     start = f"/{run_id}" if run_id else "/"
     events = asyncio.Queue()
+    document_requests = []
 
     async def respond(reader, writer):
         try:
@@ -75,6 +76,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
                 agent = next((line.partition(b":")[2].strip() for line in lines
                               if line.lower().startswith(b"user-agent:")), b"")
                 if path == start or (run_id and path == f"/{session}/next"):
+                    document_requests.append(path)
                     content = page if path == start else destination
                     # A modern result needs matching document, script and image request agents.
                     expected = expected_agent.decode("ascii") if agent == expected_agent else None
@@ -89,7 +91,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
                         if path == f"/{session}/{event}":
                             mismatch = event.endswith("-modern") and agent != expected_agent
                             events.put_nowait("unexpected-agent-modern" if mismatch else event)
-                    writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    writer.write(b"HTTP/1.1 204 No Content\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
                 await writer.drain()
         except (OSError, TimeoutError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass
@@ -97,7 +99,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
             writer.close()
 
     async with await asyncio.start_server(respond, "127.0.0.1", PORT), forward_loopback(device, control, PORT):
-        yield events
+        yield events, document_requests
 
 
 def test_button(data):
@@ -188,26 +190,57 @@ async def exercise(device, args, events, observed):
             yield point
 
 
+async def locate_control(reference, control):
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "prompt.png"
+        path.write_bytes(reference)
+        script = Path(__file__).with_name("alook-open.js")
+        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, control,
+                                                       stdout=asyncio.subprocess.PIPE)
+        output, _ = await process.communicate()
+        if process.returncode:
+            raise RuntimeError(f"Could not locate the Alook {control} control.")
+        return json.loads(output)
+
+
 async def confirm_open(device, args, run_id):
     async with asyncio.timeout(12), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         report = await current_report(device, processes)
         if not report or (report.get("run"), report.get("stage"), report.get("status")) != (run_id, "alook", "running"):
             raise RuntimeError("SE Browser has no matching Alook request.")
     reference = await snapshot(device)
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "prompt.png"
-        path.write_bytes(reference)
-        script = Path(__file__).with_name("alook-open.js")
-        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path,
-                                                       stdout=asyncio.subprocess.PIPE)
-        output, _ = await process.communicate()
-        if process.returncode:
-            raise RuntimeError("Could not check the Open button.")
-        point = json.loads(output)
+    point = await locate_control(reference, "open")
     if point:
         async with app_taps(device, args, "browser", report["pid"]) as tap:
             await tap(point, reference)
         print("Confirmed Open for Alook.", flush=True)
+
+
+async def refresh_menu(device, args, tap, events, document_requests, expected):
+    reference = await snapshot(device)
+    if not test_button(reference):
+        raise RuntimeError("The Alook test page is not in the foreground.")
+    await tap((0.5, 0.962), reference)
+    await asyncio.sleep(0.6)
+    menu = await snapshot(device)
+    refresh = await locate_control(menu, "refresh")
+    if not refresh:
+        raise RuntimeError("Alook's Refresh control was not visible.")
+    count = len(document_requests)
+    while not events.empty():
+        events.get_nowait()
+    await tap(refresh, menu)
+    try:
+        event = await asyncio.wait_for(events.get(), 15)
+    except TimeoutError:
+        event = None
+    requests = len(document_requests) - count
+    result = {"documentRequests": requests, "callback": event}
+    with private_file(args.directory / "refresh.json") as output:
+        output.write(json.dumps(result, indent=2).encode("utf-8") + b"\n")
+    if event != f"load-{expected}" or not requests:
+        raise RuntimeError(f"Alook menu refresh returned {requests} document requests and callback {event!r}.")
+    print(f"Alook menu refresh OK ({expected}).")
 
 
 async def open_scheme(device, args):
@@ -221,7 +254,7 @@ async def open_scheme(device, args):
             run_id = str(UUID(str(report.get("run"))))
     engine = "legacy" if args.system else "modern"
     expected = {f"load-{engine}", f"navigated-{engine}"}
-    async with fixture(device, args.ssh_control, run_id, args.expected_agent) as events:
+    async with fixture(device, args.ssh_control, run_id, args.expected_agent) as (events, _):
         if args.scheme != "resume":
             async with asyncio.timeout(20), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
                 await check_previous_window(device, processes)
@@ -259,9 +292,11 @@ async def run(args):
         async with asyncio.timeout(180), usb_device() as device:
             await open_scheme(device, args)
         return
+    expected = "legacy" if args.system else "modern"
+    expected_events = [f"load-{expected}", f"tap-{expected}"]
     async with asyncio.timeout(120), usb_device() as device, fixture(
         device, args.ssh_control, expected_agent=args.expected_agent
-    ) as events:
+    ) as (events, document_requests):
         if args.restart:
             await check_display(device)
             await launch_app(device, "alook", True)
@@ -278,10 +313,11 @@ async def run(args):
                         if address_keyboard(reference) != expected:
                             raise RuntimeError("The address keyboard changed.")
                     await tap(point, reference)
+                if args.menu_refresh and observed == expected_events:
+                    await refresh_menu(device, args, tap, events, document_requests, expected)
         else:
             await interact(device, APPS["alook"], [], actions=actions)
-    expected = "legacy" if args.system else "modern"
-    if observed != [f"load-{expected}", f"tap-{expected}"]:
+    if observed != expected_events:
         raise RuntimeError(f"Expected {expected} on load and tap, received {observed}.")
 
 
@@ -292,6 +328,8 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
+    parser.add_argument("--menu-refresh", action="store_true",
+                        help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
@@ -302,6 +340,8 @@ if __name__ == "__main__":
     options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
+    if options.menu_refresh and (not options.tap_helper or options.scheme):
+        parser.error("Use --menu-refresh with --tap-helper and the address-bar test.")
     if options.scheme and (options.reload or options.restart):
         parser.error("Use --scheme for a running or newly opened host with the selected plugin version.")
     logging.disable(logging.CRITICAL)
