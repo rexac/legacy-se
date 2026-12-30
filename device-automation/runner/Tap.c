@@ -13,6 +13,7 @@
 
 extern void SBSUndimScreen(void);
 extern void SBLockDevice(mach_port_t);
+extern void SBSLockDevice(mach_port_t);
 extern mach_port_t SBSSpringBoardServerPort(void);
 extern void SBGetScreenLockStatus(mach_port_t, unsigned char *, unsigned char *);
 
@@ -82,6 +83,15 @@ static double coordinate(const char *text) {
     return value;
 }
 
+static int systemVersion(void) {
+    char build[64];
+    size_t length = sizeof(build);
+    if (sysctlbyname("kern.osversion", build, &length, NULL, 0) || length < 3) return 0;
+    if (!strncmp(build, "13", 2)) return 9;
+    if (!strncmp(build, "14", 2)) return 10;
+    return 0;
+}
+
 static int lockState(bool requireNoPasscode) {
     unsigned char locked = 255, passcode = 255;
     mach_port_t port = SBSSpringBoardServerPort();
@@ -117,7 +127,11 @@ int main(int argc, char **argv) {
     }
     if (argc == 2 && !strcmp(argv[1], "lock-test")) {
         if (lockState(true) != 0) return 7;
-        SBLockDevice(SBSSpringBoardServerPort());
+        switch (systemVersion()) {
+            case 9: SBLockDevice(SBSSpringBoardServerPort()); break;
+            case 10: SBSLockDevice(SBSSpringBoardServerPort()); break;
+            default: return 7;
+        }
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "lock-state")) {
@@ -126,16 +140,14 @@ int main(int argc, char **argv) {
         puts(state == 0 ? "open" : state == 1 ? "locked" : "passcode");
         return 0;
     }
-    char *slide[] = { argv[0], "0.08", "0.85", "0.93", "0.85" };
+    char *slide[] = { argv[0], "0.025", "0.55", "0.97", "0.55" };
     if (argc == 2 && !strcmp(argv[1], "unlock")) {
-        char build[64];
-        size_t length = sizeof(build);
-        if (sysctlbyname("kern.osversion", build, &length, NULL, 0) || length < 3) return 7;
+        int version = systemVersion();
         int state = lockState(false);
         if (!state) return 0;
         if (state != 1) return 7;
-        if (!strncmp(build, "14", 2)) return pressHome();
-        if (strncmp(build, "13", 2)) return 7;
+        if (version == 10) return pressHome();
+        if (version != 9) return 7;
         argc = 5;
         argv = slide;
     }
