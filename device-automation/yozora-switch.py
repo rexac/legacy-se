@@ -10,8 +10,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 from PIL import Image
+from pymobiledevice3.services.notification_proxy import NotificationProxyService
 
-from device import APPS, ScreenshotService, add_ssh_options, launch_app, private_file, usb_device
+from device import APPS, PACKAGE_ID, ScreenshotService, add_ssh_options, launch_app, private_file, usb_device
 from tap import app_taps
 from ui import check_display, interact
 from yozora_preference import set_preference
@@ -20,6 +21,11 @@ from yozora_preference import set_preference
 async def update_preference(args):
     async with usb_device() as device:
         await set_preference(device, args, args.state == "on", args.key)
+        if args.notify:
+            async with asyncio.timeout(10), NotificationProxyService(device) as service:
+                await service.notify_post(f"{PACKAGE_ID}/changed")
+            print(f"Yozora {args.key} {args.state}. Sent the settings notification.")
+            return
     print(f"Yozora {args.key} {args.state}. Reopen the host to load it.")
 
 
@@ -110,9 +116,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", choices=["on", "off"])
     parser.add_argument("--jit", dest="key", action="store_const", const="JIT", default="Enabled")
+    parser.add_argument("--notify", action="store_true", help="Notify running apps after updating Enabled over SSH")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     add_ssh_options(parser, required=False)
     args = parser.parse_args()
+    if args.notify and (args.key != "Enabled" or args.tap_helper or not (args.ssh_control or args.ssh_host or args.ssh_usb)):
+        parser.error("Use --notify with the main switch and one SSH transport.")
     logging.disable(logging.CRITICAL)
     try:
         if args.tap_helper:

@@ -111,13 +111,15 @@ python browser.py /tmp/se-jit-off --page --report --jit off
 
 `python browser.py /tmp/se-jit-early --page --report --jit active --early-jit` 让 SE Browser 在 `UIApplicationMain` 之前初始化同一份插件引擎，用于比较原版的启动时机。先在设置中开启 JIT。
 
-已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，只修改 Yozora 的 Enabled 项，写入前比对原文件并在替换后回读。系统设置界面的操作和通知由上面的界面脚本检查。
+已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，写入前比对原文件并在替换后回读。总开关加 `--notify` 时，脚本通过 USB 发送设置面板使用的变更通知。关闭时观察当前页面恢复，开启后在同一进程中加载下一页检查接管。
 
 ```sh
 python yozora-switch.py off --ssh-usb
 python browser.py /tmp/se-page-off --page --system --report
 python yozora-switch.py on --ssh-usb
 python browser.py /tmp/se-page-on --page --report
+python yozora-switch.py off --ssh-control <socket> --notify
+python yozora-switch.py on --ssh-control <socket> --notify
 ```
 
 开启插件使用 `browser.py`。关闭开关或卸载后加上 `--system`，每次指定一个新目录。程序重启测试应用，检查 640 × 1136 像素截图和上下黑边，按页面保存交互结果。初代 SE 的窗口应占满 320 × 568 点。
