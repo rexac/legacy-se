@@ -529,9 +529,9 @@ int main(int argc, char **argv) {
         if (NSProcessInfo.processInfo.environment[@"SE_EARLY_JIT"]) {
             const char *engine = "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
             if (!dlopen(engine, RTLD_NOW | RTLD_LOCAL)) return 1;
-            Class<SEExecutionMode> page = NSClassFromString(@"LSEngineView");
+            Class page = NSClassFromString(@"LSEngineView");
             if (![page respondsToSelector:@selector(prepareJavaScriptBeforeUIApplication)] ||
-                ![page prepareJavaScriptBeforeUIApplication]) return 1;
+                ![(Class<SEExecutionMode>)page prepareJavaScriptBeforeUIApplication]) return 1;
         }
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(Browser.class));
     }
