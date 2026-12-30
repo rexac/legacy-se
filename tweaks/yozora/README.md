@@ -33,7 +33,7 @@
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - 长按文本框或再次轻点已聚焦的输入框可打开编辑菜单。上游 YZPageView 在当前 frame 内复制选区、粘贴纯文本。宿主通过 `yozora_set_clipboard_writer` 将复制结果写入系统剪贴板。密码框提供全选和粘贴。
 - [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bcd1974ce0a2944f466af2f1b8cd4772f3eaf800/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
-- [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
+- [network.py](scripts/network.py) 校验 CookieJarDB.cpp 和应用上游 DNS 补丁后的 CurlRequest.cpp 摘要。curl 沿用已有的 Accept-Language，缺省时加入系统语言。Cookie 数据库按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
 - [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。首次访问 IndexedDB 时为该容器创建内存数据库，容器及其页面释放后在存储队列关闭连接。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。下载交接仅支持普通页面。
 

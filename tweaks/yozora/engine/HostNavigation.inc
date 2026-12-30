@@ -269,7 +269,9 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
     auto origin = requester ? requester->securityOrigin->toString().utf8() : WTF::CString();
     LSPolicy info { };
     info.url = url.data();
-    info.requestURL = original.data();
+    // Keep the first URL across every hop of a main-frame redirect chain.
+    info.requestURL = mainFrame && redirect && !entry->second.initialURL.empty()
+        ? entry->second.initialURL.c_str() : original.data();
     info.source = source.data();
     info.origin = origin.data();
     info.method = method.data();

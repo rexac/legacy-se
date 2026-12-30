@@ -23,6 +23,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) NSURLRequest *request;
 @property(nonatomic, copy) BOOL (^start)(WKWebView *, WKNavigation *);
 @property(nonatomic, copy) LSPolicyReply redirectReply;
+@property(nonatomic, strong) NSURL *redirectSource;
 @property(nonatomic) BOOL reload;
 @property(nonatomic, strong) NSURL *reloadOrigin;
 #if !LS_SYSTEM_WIDE
@@ -35,6 +36,23 @@ static char authorizationKey;
 static char reloadFrameKey;
 static char reloadDocumentKey;
 static char reloadOriginKey;
+static char redirectSourceKey;
+
+// The policy-only load starts at the destination. Expose the original
+// WebCore navigation URL while keeping action.request at the current hop.
+static void MarkRedirectAction(WKNavigationAction *action, NSURL *source) {
+    SEL selector = NSSelectorFromString(@"_originalURL");
+    Method method = class_getInstanceMethod(WKNavigationAction.class, selector);
+    if (!method || !source) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        IMP original = method_getImplementation(method);
+        method_setImplementation(method, imp_implementationWithBlock(^NSURL *(WKNavigationAction *sender) {
+            return objc_getAssociatedObject(sender, &redirectSourceKey) ?: ((id (*)(id, SEL))original)(sender, selector);
+        }));
+    });
+    objc_setAssociatedObject(action, &redirectSourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 // The native loader has no committed document for an adapted view. Describe
 // the visible document on this action's real target frame before asking the host.
@@ -236,6 +254,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         return;
     }
     view.navigationDelegate = delegate;
+    if (self.redirectReply) MarkRedirectAction(action, self.redirectSource);
     if (self.reload) MarkReloadAction(action, self.request.URL, self.reloadOrigin);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
 #if !LS_SYSTEM_WIDE
@@ -382,6 +401,7 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorized
                 }
                 LSAuthorization *gate = InstallAuthorization(host);
                 gate.redirectReply = reply;
+                gate.redirectSource = originalURL;
                 RequestAction(host, gate, request);
                 return;
             }

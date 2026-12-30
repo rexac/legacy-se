@@ -59,11 +59,14 @@ for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
 done
 
 objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
-embedded=("$objects/cookies.o" "$objects/FontManagerYozora.cpp.o")
+network_objects=("$objects"/network-*.o)
 ready=true
-for file in "$kit/link.rsp" "${embedded[@]}"; do
+for file in "$kit/link.rsp" "$objects/network-count" "$objects/FontManagerYozora.cpp.o" "${network_objects[@]}"; do
     if [[ ! -s "$file" ]]; then ready=false; fi
 done
+if [[ "$ready" == true && "$(<"$objects/network-count")" != "${#network_objects[@]}" ]]; then
+    ready=false
+fi
 if [[ "$ready" == false ]]; then
     curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o "$base/llvm.asc"
     gpg --show-keys --with-colons "$base/llvm.asc" | grep -q '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
@@ -124,10 +127,15 @@ if [[ "$ready" == false ]]; then
         echo "Check the upstream YozoraCore archive and WebCore font targets" >&2
         exit 1
     fi
-    cookie_target="$(ninja -C "$tree" -t compdb | python3 -B "$adapter/scripts/cookies.py")"
-    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "${fonts[0]}" "$cookie_target"
+    ninja -C "$tree" -t compdb | python3 -B "$adapter/scripts/network.py" > "$base/network-targets"
+    mapfile -t network < "$base/network-targets"
+    (( ${#network[@]} > 0 ))
+    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "${fonts[0]}" "${network[@]}"
     mkdir -p "$objects"
-    cp "$tree/$cookie_target" "$objects/cookies.o"
+    for index in "${!network[@]}"; do
+        cp "$tree/${network[index]}" "$objects/network-$index.o"
+    done
+    echo "${#network[@]}" > "$objects/network-count"
     cp "$tree/${fonts[0]}" "$objects/FontManagerYozora.cpp.o"
     (
         cd "$tree"
@@ -151,7 +159,7 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
     -Wl,-exported_symbols_list,"$base/exports" -Wl,-map,"$base/engine.map" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
-    "$base"/objects/*.o "${embedded[@]}" \
+    "$base"/objects/*.o "$objects/FontManagerYozora.cpp.o" "$objects"/network-*.o \
     -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"

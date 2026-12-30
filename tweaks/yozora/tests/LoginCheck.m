@@ -10,6 +10,10 @@ static NSString *const MobileAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 l
 static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) "
     "AppleWebKit/602.1.50 (KHTML, like Gecko) Version/13.0.1 Mobile/14A456 Safari/604.1 Zebra";
 
+@interface WKNavigationAction (SEOriginalRequest)
+- (NSURL *)_originalURL;
+@end
+
 // Exercise the return link through the page's normal WebCore tap path.
 @interface SEReturnTap : UITapGestureRecognizer
 @end
@@ -122,6 +126,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     }
     if (view == _host && [request.URL isEqual:_fixture.destination] && [_request.HTTPMethod isEqual:@"GET"]) {
         _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect &&
+            (![action respondsToSelector:@selector(_originalURL)] || [[action _originalURL] isEqual:_request.URL]) &&
             [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject];
         decide(_allowedRedirect ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         return;
