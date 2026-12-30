@@ -2,6 +2,8 @@
 #import <UIKit/UIKit.h>
 #import "HostNavigation.h"
 
+static NSString *const LSPreferencesPath = @"/var/mobile/Library/Preferences/com.rexac.legacy-se.yozora.plist";
+
 typedef void (^LSPolicyReply)(BOOL allow);
 typedef void (^LSRequestPolicy)(NSURLRequest *, LSActionDetails, BOOL mainFrame,
                                NSURL *source, NSURL *origin, NSURL *originalURL, LSPolicyReply);

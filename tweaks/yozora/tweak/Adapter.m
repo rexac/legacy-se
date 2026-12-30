@@ -12,7 +12,6 @@
 - (UIEdgeInsets)_computedContentInset;
 @end
 
-static NSString *const Settings = @"/var/mobile/Library/Preferences/com.rexac.legacy-se.yozora.plist";
 static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
 static NSHashTable<UIView *> *hosts;
 static WKWebView *navigationSource;
@@ -93,7 +92,7 @@ static void Detach(UIView *host) {
 
 static void Refresh(void) {
     // PreferenceLoader writes the mobile user's plist outside the host app's defaults container.
-    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:Settings];
+    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
     NSNumber *value = settings[@"Enabled"];
     BOOL requested = [value isKindOfClass:NSNumber.class] && value.boolValue;
     enabled = requested && !engineRemoved && [NSFileManager.defaultManager fileExistsAtPath:Library];

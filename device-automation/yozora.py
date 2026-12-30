@@ -28,13 +28,12 @@ def candidate_files(directory, output):
             raise ValueError(f"Unexpected checksum manifest for {file.name}.")
         print(file.name, verify_artifact(file, manifest[0]))
     data = subprocess.check_output(["ar", "-p", deb, "data.tar.gz"])
-    paths = [
-        "Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib",
-        "Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib",
-    ]
     binaries = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
-        with package.extractfile("./Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist") as member:
+        plugins = "Library/MobileSubstrate/DynamicLibraries"
+        name = "Yozora" if f"./{plugins}/Yozora.plist" in package.getnames() else "LegacyYozora"
+        paths = [f"{plugins}/{name}.dylib", "Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"]
+        with package.extractfile(f"./{plugins}/{name}.plist") as member:
             targets = plistlib.load(member)["Filter"]
         if targets == {"Bundles": ["com.apple.UIKit", SAFARI_SERVICE_BUNDLE]}:
             print("System scope: UIKit applications and Safari views.")

@@ -121,6 +121,32 @@ static void FlushInBackground(dispatch_queue_t queue) {
     });
 }
 
+// JavaScriptCore chooses a tier once per process. An interrupted start affects
+// only this application's profile, even when several apps use the same switch.
+static void StartJavaScript(NSURL *profile) {
+    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
+    NSNumber *value = settings[@"JIT"];
+    BOOL requested = [value isKindOfClass:NSNumber.class] && value.boolValue;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *marker = [profile URLByAppendingPathComponent:@"JITStarting"];
+    if (!requested) {
+        [files removeItemAtURL:marker error:nil];
+    } else {
+        NSDate *changed = [[files attributesOfItemAtPath:LSPreferencesPath error:nil] fileModificationDate];
+        NSDate *started = [[files attributesOfItemAtPath:marker.path error:nil] fileModificationDate];
+        if (started && [changed compare:started] == NSOrderedDescending)
+            [files removeItemAtURL:marker error:nil];
+        requested = [NSData.data writeToURL:marker options:NSDataWritingWithoutOverwriting error:nil];
+    }
+    yozora_set_jit_requested(requested);
+    yozora_initialize_javascript();
+    if (requested) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [files removeItemAtURL:marker error:nil];
+        });
+    }
+}
+
 static BOOL StartEngine(void) {
     static dispatch_once_t once;
     static BOOL ready;
@@ -133,8 +159,7 @@ static BOOL StartEngine(void) {
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
         yozora_set_clipboard_writer(WriteClipboard);
-        yozora_set_jit_requested(0);
-        yozora_initialize_javascript();
+        StartJavaScript(profile);
         if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) {
             NSLog(@"LegacySE: site storage unavailable");
             return;
@@ -308,6 +333,13 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     LSEngineView *_popup;
     UINavigationBar *_popupBar;
     __weak LSPagePicker *_picker;
+}
+
+- (NSString *)javaScriptExecutionMode {
+    yozora_jit_info info = {0};
+    yozora_jit_info_read(&info);
+    if (info.active) return info.pool_used ? @"jit-active" : @"jit-idle";
+    return info.requested ? @"jit-unavailable" : @"jit-off";
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {

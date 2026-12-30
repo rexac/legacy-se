@@ -1,10 +1,10 @@
-// Report only the Yozora label's vertical position in the Settings list.
+// Return only the vertical position of the requested settings row.
 ObjC.import("Foundation");
 ObjC.import("Vision");
 
 function run(args) {
     const request = $.VNRecognizeTextRequest.alloc.init;
-    request.recognitionLanguages = $.NSArray.arrayWithObject("en-US");
+    request.recognitionLanguages = $.NSArray.arrayWithArray(["zh-Hans", "en-US"]);
     request.usesLanguageCorrection = false;
     const url = $.NSURL.fileURLWithPath(args[0]);
     const handler = $.VNImageRequestHandler.alloc.initWithURLOptions(url, $.NSDictionary.dictionary);
@@ -13,9 +13,12 @@ function run(args) {
     for (let i = 0; i < request.results.count; ++i) {
         const result = request.results.objectAtIndex(i);
         const match = result.topCandidates(1);
-        if (!match.count || ObjC.unwrap(match.firstObject.string) !== "Yozora") continue;
+        if (!match.count) continue;
+        const label = ObjC.unwrap(match.firstObject.string).replace(/\s/g, "");
+        const target = {entry: "Yozora", Enabled: "启用Yozora", JIT: "启用JIT"}[args[1]];
+        if (label !== target) continue;
         const box = result.boundingBox;
-        if (box.origin.x < 0.12 && box.size.width < 0.28)
+        if (box.origin.x < 0.24 && box.size.width < 0.45)
             return Math.round(1136 * (1 - box.origin.y - box.size.height / 2));
     }
     return 0;

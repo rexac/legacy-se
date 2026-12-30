@@ -90,7 +90,14 @@ osascript -l JavaScript browser-results.js /tmp/yozora-off --system
 python ui.py --ios 9.3.4 session browser /tmp/yozora-ios9
 ```
 
-安装对应系统的界面运行器和插件后，`yozora-switch.py` 打开系统设置，用 Mac 上的 Vision 定位 Yozora 行，读取开关颜色，按需点击并复查。卸载后直接运行系统组。
+`yozora-switch.py` 用 Mac 上的 Vision 定位「设置 → Yozora」，读取目标开关颜色，按需点击并复查。默认操作总开关，附加 `--jit` 操作即时编译开关。用新进程运行脚本后，`browser.py` 读取 JavaScriptCore 的执行状态。active 表示已启用且有已提交的代码内存，unavailable 表示已请求且运行解释器，off 表示已关闭。
+
+```sh
+python yozora-switch.py on --jit --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python browser.py /tmp/se-jit-on --page --report --jit active
+python yozora-switch.py off --jit --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python browser.py /tmp/se-jit-off --page --report --jit off
+```
 
 已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，只修改 Yozora 的 Enabled 项，写入前比对原文件并在替换后回读。系统设置界面的操作和通知由上面的界面脚本检查。
 

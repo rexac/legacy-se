@@ -144,7 +144,7 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
                         status = record.get("status")
                         if record.get("pid") != pid or not isinstance(stage, str) or not re.fullmatch(
                             r"window|inactive|background|no-key-window|active|native|System|Yozora|"
-                            r"runtime|before|after|disabled|enabled|"
+                            r"runtime|jit-(?:active|idle|unavailable|off)|before|after|disabled|enabled|"
                             r"bridge|login|safari(?:-modern|-legacy)?|https|tls-reject|tls-trusted|"
                             r"(?:wk|ui)-(?:login|return)|loaded|input|copy|username|"
                             r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
@@ -249,6 +249,8 @@ async def check_in_app(device, directory, check, transport, report=False, system
             if index:
                 await preflight(device, report)
             environment = {f"SE_{check.upper()}": api}
+            if check == "page" and getattr(transport, "jit", None):
+                environment["SE_JIT"] = "jit-" + transport.jit
             if report:
                 environment["SE_REPORT"] = str(uuid4())
             async with asyncio.timeout(12):
@@ -258,6 +260,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
                 expected = check
                 if check == "page":
                     expected = "System" if system else "Yozora"
+                    expected = environment.get("SE_JIT", expected)
                 elif check == "safari":
                     expected = "safari-legacy" if system else "safari-modern"
                 await read_report(device, processes, directory, name, environment["SE_REPORT"], pid, expected)
@@ -266,7 +269,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
                 await check_result(device, directory / f"{name}.png", check, api.lower())
             if check != "https":
                 labels = {"login": "Frame bridge, WK and UI login return", "safari": "Safari load and cookie"}
-                print(labels.get(check, f"{api} {check}"), "OK", flush=True)
+                print(labels.get(check, f"{api} {expected if report else check}"), "OK", flush=True)
 
 
 async def run(directory, system, safari_only=False, in_app=None, transport=None, report=False):
@@ -304,6 +307,7 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
     parser.add_argument("--report", action="store_true", help="Collect application results over USB file sharing")
     parser.add_argument("--cycle", action="store_true", help="Check live switch off and on before uninstalling")
+    parser.add_argument("--jit", choices=["active", "off", "unavailable"], help="Check the JavaScriptCore mode after a script runs")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
@@ -319,6 +323,8 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.safari and options.report:
         options.in_app = "safari"
+    if options.jit and (options.in_app != "page" or options.system or not options.report):
+        parser.error("Use --jit with --page --report on the Yozora engine.")
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
     if options.tap_helper:

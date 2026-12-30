@@ -11,6 +11,10 @@
 #import "RestoreCheck.h"
 #import "HTTPSCheck.h"
 
+@protocol SEExecutionMode
+- (NSString *)javaScriptExecutionMode;
+@end
+
 @interface Browser : UIViewController <UIApplicationDelegate, WKNavigationDelegate, UIWebViewDelegate,
                                        WKScriptMessageHandler, SFSafariViewControllerDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -462,7 +466,23 @@
         if (NSProcessInfo.processInfo.environment[@"SE_PAGE"]) {
             SEReadPage(host, @"document.getElementById('result').textContent", ^(NSString *value) {
                 NSString *expected = [engine isEqual:@"Yozora"] ? @"BigInt available" : @"Legacy JS";
-                SEReport(engine, ok && [value isEqual:expected] ? @"passed" : @"failed");
+                BOOL valid = ok && [value isEqual:expected];
+                NSString *mode = NSProcessInfo.processInfo.environment[@"SE_JIT"];
+                if (!mode || !valid) {
+                    SEReport(engine, valid ? @"passed" : @"failed");
+                    return;
+                }
+                NSString *exercise = @"(function(){function add(a,b){return a+b}var n=0;"
+                    "for(var i=0;i<50000;i++)n=add(n,i);return String(n)})()";
+                SEReadPage(host, exercise, ^(NSString *sum) {
+                    NSString *actual = nil;
+                    for (UIView *child in host.subviews) {
+                        if ([child respondsToSelector:@selector(javaScriptExecutionMode)])
+                            actual = [(id<SEExecutionMode>)child javaScriptExecutionMode];
+                    }
+                    BOOL matched = [actual isEqual:mode] && [sum isEqual:@"1249975000"];
+                    SEReport(actual ?: @"runtime", matched ? @"passed" : @"failed");
+                });
             });
         }
     };

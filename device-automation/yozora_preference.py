@@ -24,14 +24,16 @@ cat "$file"
 """
 
 
-async def set_preference(device, args, enabled):
+async def set_preference(device, args, enabled, key="Enabled"):
+    if key not in {"Enabled", "JIT"}:
+        raise ValueError("Unknown Yozora switch.")
     async with asyncio.timeout(60):
         original = await device_script(device, args, PREFERENCE_SCRIPT, "read", capture=True)
         settings = plistlib.loads(original)
-        if not isinstance(settings, dict) or "Enabled" not in settings:
+        if not isinstance(settings, dict) or not {"Enabled", "JIT"}.intersection(settings):
             raise ValueError("Expected a Yozora switch preference.")
-        if settings["Enabled"] != enabled:
-            settings["Enabled"] = enabled
+        if settings.get(key, False) != enabled:
+            settings[key] = enabled
             updated = plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)
             async with AfcService(device) as files:
                 paths = []

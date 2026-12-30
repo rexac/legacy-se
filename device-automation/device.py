@@ -111,10 +111,17 @@ else
     [ -z "$status" ] || [ "$status" = 'purge ok not-installed' ] || fail 'The package remains in dpkg.'
 fi
 
-for file in /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.dylib \\
-            /Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist \\
-            /Library/PreferenceLoader/Preferences/LegacyYozora.plist \\
-            "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"; do
+plugins=/Library/MobileSubstrate/DynamicLibraries
+prefs=/Library/PreferenceLoader/Preferences
+set -- "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"
+if [ "$mode" != install ] || [ -e "$plugins/Yozora.dylib" ]; then
+    set -- "$@" "$plugins/Yozora.dylib" "$plugins/Yozora.plist" "$prefs/Yozora.plist" \\
+           "$prefs/Yozora.png" "$prefs/Yozora@2x.png" "$prefs/Yozora@3x.png"
+fi
+if [ "$mode" != install ] || [ ! -e "$plugins/Yozora.dylib" ]; then
+    set -- "$@" "$plugins/LegacyYozora.dylib" "$plugins/LegacyYozora.plist" "$prefs/LegacyYozora.plist"
+fi
+for file in "$@"; do
     if [ "$mode" = install ]; then
         [ -s "$file" ] || fail "Missing installed file: $file"
     elif [ -e "$file" ] || [ -L "$file" ]; then

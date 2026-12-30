@@ -25,7 +25,7 @@ test "$(dpkg-deb -f yozora.deb Package)" = com.rexac.legacy-se.yozora
 test "$(dpkg-deb -f yozora.deb Version)" = "${tag#yozora-v}"
 git show "$ref:tweaks/yozora/tweak/SystemFilter.plist" > SystemFilter.plist
 dpkg-deb --fsys-tarfile yozora.deb |
-    tar -xOf - ./Library/MobileSubstrate/DynamicLibraries/LegacyYozora.plist |
+    tar -xOf - ./Library/MobileSubstrate/DynamicLibraries/Yozora.plist |
     cmp - SystemFilter.plist
 sha256sum yozora.deb > yozora.deb.sha256
 

@@ -2,7 +2,7 @@
 
 本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/28be625bd324c661856d081346cad98bbc889047) v2.7.0-stable 后的提交 `28be625b`，使用 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
 
-[上游嵌入指南](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。应用内使用解释器，站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
+[上游嵌入指南](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
 
 ## 目录
 
@@ -47,7 +47,12 @@
 - `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
 - `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
 
-设置里的 Yozora 开关默认关闭。开启后重新打开目标页面。关闭开关或卸载插件时，适配器将已打开的 GET 和 HTML 页面交回系统。升级插件后重新启动宿主应用以载入新版本。
+打开「设置 → Yozora」。两个开关默认关闭，升级时沿用已有选择。
+
+- **启用 Yozora** 控制应用内网页接管。开启后重新打开目标页面。关闭或卸载时，已打开的 GET 和 HTML 页面交回系统。
+- **启用 JIT** 让 JavaScriptCore 尝试即时编译。退出并重新打开应用后生效。应用使用独立的启动标记，初始化中断后下次使用解释器。重新设置开关再启动应用可重试。
+
+升级插件后重新启动宿主应用以载入新版本。
 
 SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示测试选项和结果，网页区域为 320 × 468 点。
 

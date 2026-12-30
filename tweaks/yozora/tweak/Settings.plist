@@ -4,12 +4,37 @@
 <dict>
   <key>entry</key>
   <dict>
-    <key>cell</key><string>PSSwitchCell</string>
+    <key>cell</key><string>PSLinkCell</string>
     <key>label</key><string>Yozora</string>
-    <key>defaults</key><string>com.rexac.legacy-se.yozora</string>
-    <key>key</key><string>Enabled</string>
-    <key>default</key><false/>
-    <key>PostNotification</key><string>com.rexac.legacy-se.yozora/changed</string>
+    <key>icon</key><string>Yozora.png</string>
   </dict>
+  <key>title</key><string>Yozora</string>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>cell</key><string>PSGroupCell</string>
+      <key>footerText</key><string>使用 Yozora 加载应用内网页。关闭后恢复系统 WebKit。</string>
+    </dict>
+    <dict>
+      <key>cell</key><string>PSSwitchCell</string>
+      <key>label</key><string>启用 Yozora</string>
+      <key>defaults</key><string>com.rexac.legacy-se.yozora</string>
+      <key>key</key><string>Enabled</string>
+      <key>default</key><false/>
+      <key>PostNotification</key><string>com.rexac.legacy-se.yozora/changed</string>
+    </dict>
+    <dict>
+      <key>cell</key><string>PSGroupCell</string>
+      <key>footerText</key><string>通过即时编译加速 JavaScript。更改后请退出并重新打开应用。系统不支持时使用解释器。</string>
+    </dict>
+    <dict>
+      <key>cell</key><string>PSSwitchCell</string>
+      <key>label</key><string>启用 JIT</string>
+      <key>defaults</key><string>com.rexac.legacy-se.yozora</string>
+      <key>key</key><string>JIT</string>
+      <key>default</key><false/>
+      <key>PostNotification</key><string>com.rexac.legacy-se.yozora/changed</string>
+    </dict>
+  </array>
 </dict>
 </plist>
