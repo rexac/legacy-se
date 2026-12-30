@@ -233,11 +233,12 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDo
     return eligible;
 }
 
-// Alook 17.7 supplies its own Safari preset built from the system WebKit.
+// Alook 17.7 supplies a Safari preset built from the system WebKit.
+// The iOS 10 device also appends a Zebra token to this preset.
 static BOOL IsAlookMobilePreset(NSString *agent) {
     if (!agent.length || ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) return NO;
     NSString *pattern = @"^Mozilla/5\\.0 \\(iPhone; CPU iPhone OS (9|10)(_[0-9]+){1,2} like Mac OS X\\) "
-        "AppleWebKit/60[12](\\.[0-9]+)+ \\(KHTML, like Gecko\\) Version/13\\.0\\.1 Mobile/[A-Za-z0-9]+ Safari/604\\.1$";
+        "AppleWebKit/60[12](\\.[0-9]+)+ \\(KHTML, like Gecko\\) Version/13\\.0\\.1 Mobile/[A-Za-z0-9]+ Safari/604\\.1( Zebra)?$";
     return [agent rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound;
 }
 
