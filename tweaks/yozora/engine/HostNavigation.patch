@@ -29,7 +29,7 @@
  {
      // a back or forward load shows stored copies of the page and of everything it pulls in
      setYozoraHistoryLoad(*core.page, kind == LoadKind::History);
-@@ -826,12 +832,15 @@
+@@ -826,12 +832,17 @@
      core.page_error = YOZORA_PAGE_ERROR_OTHER;
      core.progress = 0.05f;
      ResourceRequest request(WTF::move(url));
@@ -43,6 +43,8 @@
      else if (kind == LoadKind::History)
          request.setCachePolicy(ResourceRequestCachePolicy::ReturnCacheDataElseLoad);
 -    FrameLoadRequest load(*frame, WTF::move(request));
++    setHostNavigationType(core, kind == LoadKind::Reload ? NavigationType::Reload
++        : kind == LoadKind::History ? NavigationType::BackForward : NavigationType::Other);
 +    FrameLoadRequest load(*frame, WTF::move(request), WTF::move(substitute));
      load.setIsRequestFromClientOrUserInput();
      frame->loader().load(WTF::move(load));

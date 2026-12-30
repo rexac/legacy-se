@@ -7,6 +7,7 @@
 #include "SecurityOrigin.h"
 #include "DocumentHistory.h"
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Copy the caller's bytes before releasing the UIKit request. Construct the
@@ -42,6 +43,7 @@ struct LSPageObserver {
     LSPolicyObserver response { nullptr };
     LSDocumentHistory<WebCore::SubstituteData> documents { };
     std::string userAgent { };
+    WebCore::NavigationType hostNavigationType { WebCore::NavigationType::Other };
 };
 
 struct PendingPolicy {
@@ -81,6 +83,13 @@ static auto& pageObservers()
 {
     static auto* observers = new std::unordered_map<yozora_core*, LSPageObserver>;
     return *observers;
+}
+
+static void setHostNavigationType(yozora_core& core, WebCore::NavigationType type)
+{
+    auto entry = pageObservers().find(&core);
+    if (entry != pageObservers().end())
+        entry->second.hostNavigationType = type;
 }
 
 extern "C" void LSObserve(yozora_core* core, LSObserver callback, void* owner)
@@ -126,6 +135,7 @@ extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObser
             entry->second.action = action;
             entry->second.response = response;
             entry->second.userAgent = agent;
+            entry->second.hostNavigationType = WebCore::NavigationType::Other;
         }
     });
 }
@@ -138,8 +148,10 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
     auto& observer = entry->second;
     // Stopping the previous loader can emit a cancellation between the request
     // and the new provisional load. Keep its original generation until start.
-    if (event == LSHostStart)
+    if (event == LSHostStart) {
         observer.current = observer.requested;
+        observer.hostNavigationType = WebCore::NavigationType::Other;
+    }
     if (event == LSCommit)
         observer.documents.commit(core.token);
     observer.callback(observer.owner, observer.current, event, url, core.page_error);
@@ -220,7 +232,15 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
     info.method = method.data();
     info.mainFrame = mainFrame;
     info.action.sourceMainFrame = requester ? requester->frameID == requester->topFrameID : mainFrame;
-    info.action.type = action.type() == WebCore::NavigationType::Other ? -1 : static_cast<int>(action.type());
+    auto type = action.type();
+    if (mainFrame && core.begun && core.url == url) {
+        // An explicit reload uses a new FrameLoadRequest. The generic
+        // WebCore load path can report Other for a same-URL document.
+        auto hostType = std::exchange(entry->second.hostNavigationType, WebCore::NavigationType::Other);
+        if (type == WebCore::NavigationType::Other)
+            type = hostType;
+    }
+    info.action.type = type == WebCore::NavigationType::Other ? -1 : static_cast<int>(type);
     info.action.userGesture = action.processingUserGesture();
     info.action.appLink = isAppLink(action, request, mainFrame);
     info.action.canHandle = allowed;

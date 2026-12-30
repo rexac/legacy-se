@@ -35,6 +35,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL _allowedRequest;
     BOOL _allowedResponse;
     BOOL _observedDestination;
+    BOOL _allowedReload;
     NSUInteger _reloadStage;
 }
 
@@ -97,6 +98,12 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     NSURLRequest *request = action.request;
     BOOL valid = [action isKindOfClass:WKNavigationAction.class] && action.targetFrame.isMainFrame &&
         [request.URL isEqual:request.mainDocumentURL];
+    if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
+        _allowedReload = action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload;
+        decide(_allowedReload ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        if (!_allowedReload) SEReport(@"post", @"failed");
+        return;
+    }
     if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             _actionCancelled = valid;
@@ -209,6 +216,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     WKWebView *view = (WKWebView *)_host;
     view.customUserAgent = agent;
     ++_reloadStage;
+    _allowedReload = NO;
     [_events removeAllObjects];
     _navigation = fromOrigin ? [view reloadFromOrigin] : [view reload];
     if (!_navigation) SEReport(@"post", @"failed");
@@ -216,7 +224,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
 
 - (void)completeReload:(NSURL *)url title:(NSString *)title userAgent:(NSString *)agent {
     NSString *expectedAgent = _reloadStage == 1 ? MobileAgent : CustomAgent;
-    BOOL passed = [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
+    BOOL passed = _allowedReload && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
         [_events isEqual:@[@"start", @"commit", @"finish"]] && [agent isEqual:expectedAgent] &&
         [_fixture.redirectUserAgent isEqual:expectedAgent] && _fixture.returnRequests == _reloadStage + 1 &&
         _fixture.submissions == 1;
