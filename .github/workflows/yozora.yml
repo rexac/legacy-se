@@ -35,7 +35,7 @@ jobs:
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
-            ${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') == 'b5dab17752192b93be3e6d77cbdebdd23f24083c4565b02963997ddde06f486b' && 'yozora-dcef149280275a4199e7a8a4bf84969ceb74655e42972e5c3ac1d8b6dbc970bf-embed-' || '' }}
+            ${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') == '9eeb75b95a43652018e3bca8b494ba9947e0193ffaa387a88b7ae351a900f0a5' && 'yozora-b5dab17752192b93be3e6d77cbdebdd23f24083c4565b02963997ddde06f486b-embed-' || '' }}
           path: &libraries |
             build/kit
             build/yozora/build/core/deps/host/tools

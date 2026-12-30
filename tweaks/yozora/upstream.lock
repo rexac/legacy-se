@@ -1,5 +1,5 @@
-# sqmrak/yozora v2.7.0-stable + UTF-8 and frame selection tests
-YOZORA_REV=28be625bd324c661856d081346cad98bbc889047
+# sqmrak/yozora v2.8.0-stable
+YOZORA_REV=bcd1974ce0a2944f466af2f1b8cd4772f3eaf800
 # sqmrak/meow b45e821a9e807abef6941fddb94f40f351390caa, sdk/{setup,manifest}.toml
 SDK_REV=0222fd5413cf4b9af096f37b4621afa2688572f7
 TOOLCHAIN_URL=https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOSToolchain-x86_64.tar.xz

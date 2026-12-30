@@ -1,8 +1,8 @@
 # Yozora · iOS 9 / 10 ARM64
 
-本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/28be625bd324c661856d081346cad98bbc889047) v2.7.0-stable 后的提交 `28be625b`，使用 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
+本组件采用 [sqmrak/yozora v2.8.0-stable](https://github.com/sqmrak/yozora/tree/bcd1974ce0a2944f466af2f1b8cd4772f3eaf800)，使用 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
 
-[上游嵌入指南](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
+[上游嵌入指南](https://github.com/sqmrak/yozora/blob/bcd1974ce0a2944f466af2f1b8cd4772f3eaf800/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
 
 ## 目录
 
@@ -25,20 +25,19 @@
 - [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。应用允许后由 Yozora 加载，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
 - [EngineView.m](engine/EngineView.m) 按次传递 GET、内存正文 POST、超时和请求头。支持 Accept、Accept-Language、Content-Type、User-Agent 和 X- 自定义字段。跨源重定向移除主请求的 X- 字段。带自定义字段的请求跳过磁盘缓存，流式正文及其他请求策略由系统处理。关闭开关时只自动恢复 GET 和本地页面。
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
-- 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。每次加载时保留应用通过 `WKWebView.customUserAgent` 或请求头设置的 User-Agent。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。
-- Alook 17.7 的 iPhone 默认值组合了系统 WebKit 601/602 和 Safari 13.0.1。接管时将这一预设映射到移动版 Safari 18，其他自定义值按原设置加载。关闭时用原请求恢复网页。
+- 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。保留 Alook 等应用通过 `WKWebView.customUserAgent` 或请求头设置的值。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。WK POST 用例还在同一页面清除和恢复自定义值，检查两种刷新方法与提交次数。
 - WK 和 UI 的 `loadData` 直接传递应用提供的字节、MIME 类型和编码。支持 HTML、纯文本、XML、XHTML，以及 UTF-8、UTF-16、Windows-1252、GBK、GB18030、Big5 等编码。文件访问范围由系统文稿加载器处理。
 - [DocumentHistory.h](engine/DocumentHistory.h) 按 Yozora 导航记录保存内存文档。刷新、后退和前进按位置恢复内容，同一基址可对应多个文档。每个视图的文档历史保留最多 96 MiB，超出容量时释放旧文档，访问已释放的记录会触发加载失败回调。
 - [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
 - 长按文本框或再次轻点已聚焦的输入框可打开编辑菜单。上游 YZPageView 在当前 frame 内复制选区、粘贴纯文本。宿主通过 `yozora_set_clipboard_writer` 将复制结果写入系统剪贴板。密码框提供全选和粘贴。
-- [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
+- [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bcd1974ce0a2944f466af2f1b8cd4772f3eaf800/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 - [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
 - [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。首次访问 IndexedDB 时为该容器创建内存数据库，容器及其页面释放后在存储队列关闭连接。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。下载交接仅支持普通页面。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。从 v2.6.0 升级到 `28be625b` 时，工作流按版本键复用相同的 WebKit、ICU 和依赖。[engine.sh](scripts/engine.sh) 按 Ninja 目标重建整份 YozoraCore 静态库、字体匹配和 Cookie 数据库对象，确保各文件使用同一份输入状态结构。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。v2.8.0-stable 与上一锁定提交 `28be625b` 的引擎、依赖清单和构建输入一致，工作流可读取上一版缓存。[engine.sh](scripts/engine.sh) 按 Ninja 目标重建整份 YozoraCore 静态库、字体匹配和 Cookie 数据库对象，确保各文件使用同一份输入状态结构。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 
