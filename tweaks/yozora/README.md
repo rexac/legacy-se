@@ -25,7 +25,7 @@
 - [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。应用允许后由 Yozora 加载，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
 - [EngineView.m](engine/EngineView.m) 按次传递 GET、内存正文 POST、超时和请求头。支持 Accept、Accept-Language、Content-Type、User-Agent 和 X- 自定义字段。跨源重定向移除主请求的 X- 字段。带自定义字段的请求跳过磁盘缓存，流式正文及其他请求策略由系统处理。关闭开关时只自动恢复 GET 和本地页面。
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
-- 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。每次加载时按视图读取 `WKWebView.customUserAgent`。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。
+- 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。每次加载时保留应用通过 `WKWebView.customUserAgent` 或请求头设置的 User-Agent。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。
 - Alook 17.7 的 iPhone 默认值组合了系统 WebKit 601/602 和 Safari 13.0.1。接管时将这一预设映射到移动版 Safari 18，其他自定义值按原设置加载。关闭时用原请求恢复网页。
 - WK 和 UI 的 `loadData` 直接传递应用提供的字节、MIME 类型和编码。支持 HTML、纯文本、XML、XHTML，以及 UTF-8、UTF-16、Windows-1252、GBK、GB18030、Big5 等编码。文件访问范围由系统文稿加载器处理。
 - [DocumentHistory.h](engine/DocumentHistory.h) 按 Yozora 导航记录保存内存文档。刷新、后退和前进按位置恢复内容，同一基址可对应多个文档。每个视图的文档历史保留最多 96 MiB，超出容量时释放旧文档，访问已释放的记录会触发加载失败回调。

@@ -7,7 +7,8 @@
 static char URLObservation;
 static NSString *const MobileAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
-static NSString *const CustomAgent = @"SEBrowserTest/1.0";
+static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) "
+    "AppleWebKit/602.1.50 (KHTML, like Gecko) Version/13.0.1 Mobile/14A456 Safari/604.1 Zebra";
 
 // Exercise the return link through the page's normal WebCore tap path.
 @interface SEReturnTap : UITapGestureRecognizer

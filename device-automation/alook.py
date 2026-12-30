@@ -36,7 +36,7 @@ var engine = typeof BigInt === 'function' ? 'BigInt' : 'Legacy JS';
 document.getElementById('engine').textContent=engine;
 function report(action) {
  var image = new Image();
- if (engine === 'BigInt' && navigator.userAgent !== 'EXPECTED_AGENT') action = 'unexpected-agent';
+ if (engine === 'BigInt' && navigator.userAgent !== EXPECTED_AGENT) action = 'unexpected-agent';
  image.src = '/SESSION/' + action + (engine === 'BigInt' ? '-modern' : '-legacy');
 }
 report('load');
@@ -55,7 +55,7 @@ requestAnimationFrame(function() {
 
 
 @asynccontextmanager
-async def fixture(device, control, run_id=None):
+async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
@@ -77,8 +77,9 @@ async def fixture(device, control, run_id=None):
                 if path == start or (run_id and path == f"/{session}/next"):
                     content = page if path == start else destination
                     # A modern result needs matching document, script and image request agents.
-                    expected = MOBILE_AGENT if agent == MOBILE_AGENT else b"mismatched-document-agent"
-                    content = content.replace(b"EXPECTED_AGENT", expected)
+                    expected = expected_agent.decode("ascii") if agent == expected_agent else None
+                    js_agent = json.dumps(expected).replace("<", "\\u003c").encode("ascii")
+                    content = content.replace(b"EXPECTED_AGENT", js_agent)
                     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                                  b"Cache-Control: no-store\r\nConnection: close\r\n"
                                  + f"Content-Length: {len(content)}\r\n\r\n".encode() + content)
@@ -86,7 +87,7 @@ async def fixture(device, control, run_id=None):
                     for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy", "unexpected-agent-modern",
                                   "navigated-modern", "navigated-legacy"):
                         if path == f"/{session}/{event}":
-                            mismatch = event.endswith("-modern") and agent != MOBILE_AGENT
+                            mismatch = event.endswith("-modern") and agent != expected_agent
                             events.put_nowait("unexpected-agent-modern" if mismatch else event)
                     writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                 await writer.drain()
@@ -220,7 +221,7 @@ async def open_scheme(device, args):
             run_id = str(UUID(str(report.get("run"))))
     engine = "legacy" if args.system else "modern"
     expected = {f"load-{engine}", f"navigated-{engine}"}
-    async with fixture(device, args.ssh_control, run_id) as events:
+    async with fixture(device, args.ssh_control, run_id, args.expected_agent) as events:
         if args.scheme != "resume":
             async with asyncio.timeout(20), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
                 await check_previous_window(device, processes)
@@ -258,7 +259,9 @@ async def run(args):
         async with asyncio.timeout(180), usb_device() as device:
             await open_scheme(device, args)
         return
-    async with asyncio.timeout(120), usb_device() as device, fixture(device, args.ssh_control) as events:
+    async with asyncio.timeout(120), usb_device() as device, fixture(
+        device, args.ssh_control, expected_agent=args.expected_agent
+    ) as events:
         if args.restart:
             await check_display(device)
             await launch_app(device, "alook", True)
@@ -287,11 +290,16 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--ssh-control", type=Path, help="Use an existing OpenSSH control socket for the USB phone")
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
+    parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
+    if options.user_agent is not None and (options.system or not options.user_agent
+                                          or not options.user_agent.isascii() or not options.user_agent.isprintable()):
+        parser.error("--user-agent requires a printable ASCII value and the Yozora engine.")
+    options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
     if options.scheme and (options.reload or options.restart):
