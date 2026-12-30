@@ -8,6 +8,9 @@
 
 @implementation DocumentCheck {
     WKWebView *_wk;
+    WKBackForwardList *_history;
+    WKBackForwardListItem *_first;
+    WKBackForwardListItem *_second;
     UIWebView *_ui;
     UILabel *_report;
     NSUInteger _step;
@@ -24,6 +27,7 @@
     if (wk) {
         _wk = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _wk.navigationDelegate = self;
+        _history = _wk.backForwardList;
         [self addSubview:_wk];
     } else {
         _ui = [[UIWebView alloc] initWithFrame:frame];
@@ -47,6 +51,10 @@
             if (_wk) [_wk reload]; else [_ui reload];
             break;
         case 3:
+            if (_wk) {
+                if (![_wk goToBackForwardListItem:_first]) [self fail];
+            } else [_ui goBack];
+            break;
         case 5:
             if (_wk) [_wk goBack]; else [_ui goBack];
             break;
@@ -76,13 +84,31 @@
     _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
 }
 
+- (BOOL)checkHistory {
+    WKBackForwardListItem *current = _history.currentItem;
+    if (!current || current != [_history itemAtIndex:0] || ![current.URL isEqual:_wk.URL] ||
+        ![current.initialURL isEqual:_wk.URL] || [_history itemAtIndex:-2] || [_history itemAtIndex:2]) return NO;
+    if (_step == 0) {
+        _first = current;
+        return !_history.backList.count && !_history.forwardList.count;
+    }
+    if (_step == 1) _second = current;
+    if (_step == 3 || _step == 5)
+        return current == _first && _history.forwardItem == _second && [_history itemAtIndex:1] == _second &&
+            _history.forwardList.count == 1 && _history.forwardList.firstObject == _second && !_history.backItem;
+    if (_history.backItem != _first || [_history itemAtIndex:-1] != _first || _history.backList.count != 1 ||
+        _history.backList.lastObject != _first || _history.forwardList.count || current == _first) return NO;
+    if (_step == 6) return current != _second && ![_wk goToBackForwardListItem:_second];
+    return current == _second;
+}
+
 - (void)verify:(NSString *)value {
     if (_failed) return;
     NSString *html = @"text/html|海岸";
     NSString *plain = @"text/plain|<b>café €</b>";
     NSArray *expected = @[html, plain, plain, html, plain, html, @"text/html|Branch"];
     BOOL forward = _wk ? _wk.canGoForward : _ui.canGoForward;
-    if (![value isEqual:expected[_step]] || forward != (_step == 3 || _step == 5)) {
+    if ((_wk && ![self checkHistory]) || ![value isEqual:expected[_step]] || forward != (_step == 3 || _step == 5)) {
         [self fail];
         return;
     }

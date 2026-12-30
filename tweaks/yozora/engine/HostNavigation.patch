@@ -193,7 +193,19 @@
  }
 
  // the answer is what the last published state allowed, the core thread checks it again
-@@ -997,7 +1047,7 @@
+@@ -982,6 +1032,11 @@
+ extern "C" int yozora_core_back(yozora_core* core) { return traverse(core, -1); }
+ extern "C" int yozora_core_forward(yozora_core* core) { return traverse(core, 1); }
+
++extern "C" int LSGoToOffset(yozora_core* core, int offset)
++{
++    return offset && traverse(core, offset);
++}
++
+ extern "C" int yozora_core_reload(yozora_core* core)
+ {
+     if (!core)
+@@ -997,7 +1052,7 @@
          yozora_navigation_snapshot snapshot;
          if (yozora_navigation_read(core->navigation, &snapshot) != YOZORA_OK)
              return;
@@ -356,3 +368,19 @@
                  if (!yozora_site_user_agent(loader->url()).isEmpty()) {
                      auto* frame = loader->frame();
                      redirected.setHTTPUserAgent(frame ? frame->loader().userAgent(next) : String::fromUTF8(yozora_user_agent()));
+--- a/core/yozora_navigation.c
++++ b/core/yozora_navigation.c
+@@ -55,9 +55,8 @@
+ yozora_status yozora_navigation_traverse(yozora_navigation *navigation, int direction, uint64_t *token) {
+-    uint32_t target;
++    int64_t target;
+     if (token) *token = 0;
+-    if (!navigation || !token || (direction != -1 && direction != 1)) return YOZORA_INVALID;
+-    if (!navigation->count || (direction == -1 && !navigation->current) ||
+-        (direction == 1 && navigation->current + 1 >= navigation->count)) return YOZORA_NOT_FOUND;
+-    target = direction == -1 ? navigation->current - 1 : navigation->current + 1;
++    if (!navigation || !token || !direction) return YOZORA_INVALID;
++    target = (int64_t)navigation->current + direction;
++    if (target < 0 || target >= navigation->count) return YOZORA_NOT_FOUND;
+     return begin(navigation, navigation->entries[target]->url, 1, target, token);
+ }

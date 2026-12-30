@@ -19,7 +19,16 @@ typedef enum {
 } LSNavigationEvent;
 
 // All notifications, including the final release of the context, run on the core thread.
-typedef void (*LSObserver)(void *, uint64_t, LSNavigationEvent, const char *, const char *, yozora_page_error);
+typedef struct {
+    size_t index;
+    size_t count;
+    int traversal;
+    const char *initialURL;
+    const char *title;
+} LSHistoryChange;
+
+int LSGoToOffset(yozora_core *, int offset);
+typedef void (*LSObserver)(void *, uint64_t, LSNavigationEvent, const char *, const char *, const LSHistoryChange *, yozora_page_error);
 typedef struct {
     const char *name;
     const char *value;

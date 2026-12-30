@@ -29,6 +29,7 @@ checkout() {
 checkout sqmrak/yozora "$YOZORA_REV" "$base/yozora"
 cd "$base/yozora"
 # Check the document slots against the pinned navigation implementation before cross-compiling.
+git apply --include=core/yozora_navigation.c "$adapter/engine/HostNavigation.patch"
 cc -c core/yozora_navigation.c -o "$base/navigation.o"
 cc -c core/yozora_types.c -o "$base/types.o"
 c++ -std=c++20 -Icore -I"$adapter/engine" "$adapter/tests/DocumentHistory.cpp" \

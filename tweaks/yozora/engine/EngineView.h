@@ -32,6 +32,9 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame
 - (BOOL)loadData:(NSData *)bytes type:(NSString *)type encoding:(NSString *)encoding baseURL:(NSURL *)URL;
 - (void)evaluateScript:(NSString *)script completion:(void (^)(id, NSError *))completion;
 - (NSString *)evaluateString:(NSString *)script;
+@property(nonatomic, copy) void (^historyCommitted)(NSUInteger index, NSUInteger count, BOOL traversal, NSURL *initial, NSURL *url);
+@property(nonatomic, copy) void (^historyTitleChanged)(NSString *title);
+- (BOOL)goToOffset:(int)offset;
 - (BOOL)goBack;
 - (BOOL)goForward;
 - (BOOL)reload;

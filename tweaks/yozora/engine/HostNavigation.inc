@@ -44,6 +44,7 @@ struct LSPageObserver {
     LSPolicyObserver action { nullptr };
     LSPolicyObserver response { nullptr };
     LSDocumentHistory<WebCore::SubstituteData> documents { };
+    std::string initialURL { };
     std::string userAgent { };
     WebCore::NavigationType hostNavigationType { WebCore::NavigationType::Other };
 };
@@ -111,7 +112,7 @@ extern "C" void LSUnobserve(yozora_core* core)
         auto observer = WTF::move(entry->second);
         observers.erase(entry);
         cancelPolicies(core);
-        observer.callback(observer.owner, 0, LSObserverClosed, nullptr, nullptr, YOZORA_PAGE_ERROR_OTHER);
+        observer.callback(observer.owner, 0, LSObserverClosed, nullptr, nullptr, nullptr, YOZORA_PAGE_ERROR_OTHER);
     });
 }
 
@@ -154,15 +155,25 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
         observer.current = observer.requested;
         observer.hostNavigationType = WebCore::NavigationType::Other;
     }
+    if (event == LSHostStart || event == LSPageStart)
+        observer.initialURL = url ? url : "";
+    LSHistoryChange history { };
     WTF::CString origin;
     if (event == LSCommit) {
-        observer.documents.commit(core.token);
+        auto& documents = observer.documents;
+        documents.commit(core.token);
+        history.index = documents.next - 1;
+        history.count = documents.entries.size();
+        history.traversal = documents.traversalToken == core.token;
+        history.initialURL = observer.initialURL.c_str();
         auto* frame = core.page->localMainFrame();
         auto* document = frame ? frame->document() : nullptr;
         if (document && !document->securityOrigin().isOpaque())
             origin = document->securityOrigin().toString().utf8();
     }
-    observer.callback(observer.owner, observer.current, event, url, origin.data(), core.page_error);
+    if (event == LSFinish)
+        history.title = core.title.data();
+    observer.callback(observer.owner, observer.current, event, url, origin.data(), &history, core.page_error);
 }
 
 static bool isAppLink(const WebCore::NavigationAction& action,

@@ -20,7 +20,7 @@ if "yozora_metal" in cpu or "SkSurfaces::Raster(" not in cpu:
 raster.write_text(cpu)
 
 for patch in ("HostNavigation.patch", "PrivateSession.patch"):
-    subprocess.run(["git", "apply", "--no-index", engine / patch], check=True)
+    subprocess.run(["git", "apply", "--no-index", "--exclude=core/yozora_navigation.c", engine / patch], check=True)
 
 runtime = core / "yozora_core.cpp"
 source = runtime.read_text()

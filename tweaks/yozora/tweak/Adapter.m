@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "BackForwardList.h"
 #import "FrameMessages.h"
 #import "NavigationPolicy.h"
 #import "SafariService.h"
@@ -78,6 +79,9 @@ static void Detach(UIView *host) {
     LSCancelAuthorization(host);
     LSEngineView *page = Engine(host);
     if (!page) return;
+    if ([host isKindOfClass:WKWebView.class]) LSDetachHistory((WKWebView *)host);
+    page.historyCommitted = nil;
+    page.historyTitleChanged = nil;
     page.navigationEvent = nil;
     page.stateChanged = nil;
     objc_setAssociatedObject(host, &stateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -314,6 +318,7 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInl
     if (!Engine(host)) {
         if (!authorized) [(id)host stopLoading];
         objc_setAssociatedObject(host, &engineKey, page, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([host isKindOfClass:WKWebView.class]) LSAttachHistory((WKWebView *)host, page);
         [hosts addObject:host];
         [host addSubview:page];
     }
@@ -676,6 +681,12 @@ __attribute__((constructor)) static void Install(void) {
             HookState(cls, @selector(isLoading));
         }
         HookAction(WKWebView.class, @selector(reloadFromOrigin), YES);
+        LSInstallHistory(^WKNavigation *(WKWebView *view, int offset) {
+            LSCancelAuthorization(view);
+            LSEngineView *page = Engine(view);
+            page.customUserAgent = EngineUserAgent(view);
+            return [page goToOffset:offset] ? StartWK(view, page, nil) : nil;
+        });
         HookWKProperties();
         HookUIRequest();
         HookDocuments();

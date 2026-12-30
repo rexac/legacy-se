@@ -100,7 +100,10 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         [request.URL isEqual:request.mainDocumentURL];
     if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
         WKSecurityOrigin *origin = action.targetFrame.securityOrigin;
-        _allowedReload = action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
+        WKBackForwardListItem *current = view.backForwardList.currentItem;
+        _allowedReload = [current.URL isEqual:_fixture.destination] && [current.initialURL isEqual:_request.URL] &&
+            !view.backForwardList.backItem && !view.backForwardList.forwardItem &&
+            action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
             request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData &&
             (_reloadStage != 2 || ([action isKindOfClass:WKNavigationAction.class] &&
                                   [action.targetFrame.request.URL isEqual:view.URL] &&

@@ -66,6 +66,9 @@ int main()
     visit(1, 0);
     for (int id = 3; id <= YOZORA_NAVIGATION_ENTRIES + 4; ++id)
         load(id);
+    visit(-3, YOZORA_NAVIGATION_ENTRIES + 1);
+    visit(3, YOZORA_NAVIGATION_ENTRIES + 4);
+    assert(yozora_navigation_traverse(navigation, -YOZORA_NAVIGATION_ENTRIES, &token) == YOZORA_NOT_FOUND);
     for (int i = 1; i < YOZORA_NAVIGATION_ENTRIES; ++i)
         visit(-1, YOZORA_NAVIGATION_ENTRIES + 4 - i);
     assert(!snapshot.can_go_back);

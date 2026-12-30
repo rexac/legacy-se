@@ -243,7 +243,7 @@ static BOOL StartEngine(void) {
 static NSURL *PolicyURL(const char *bytes);
 
 static void NavigationChanged(void *owner, uint64_t generation, LSNavigationEvent event,
-                              const char *address, const char *securityOrigin, yozora_page_error error) {
+                              const char *address, const char *securityOrigin, const LSHistoryChange *history, yozora_page_error error) {
     @autoreleasepool {
         if (event == LSObserverClosed) {
             (void)CFBridgingRelease(owner);
@@ -252,8 +252,18 @@ static void NavigationChanged(void *owner, uint64_t generation, LSNavigationEven
         LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
         NSURL *url = PolicyURL(address);
         NSURL *origin = PolicyURL(securityOrigin);
+        NSURL *initial = PolicyURL(history->initialURL);
+        NSString *title = history->title ? [NSString stringWithUTF8String:history->title] : nil;
+        NSUInteger index = history->index, count = history->count;
+        BOOL traversal = history->traversal;
         dispatch_async(dispatch_get_main_queue(), ^{
-            [target.view receiveEvent:event generation:generation URL:url origin:origin pageError:error];
+            LSEngineView *view = target.view;
+            // Commits are ordered even if UIKit already queued another load.
+            if (event == LSCommit && view.historyCommitted)
+                view.historyCommitted(index, count, traversal, initial ?: url, url);
+            if (event == LSFinish && view.historyTitleChanged)
+                view.historyTitleChanged(title);
+            [view receiveEvent:event generation:generation URL:url origin:origin pageError:error];
         });
     }
 }
@@ -696,6 +706,15 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 - (BOOL)canGoForward { return yozora_core_can_go_forward(_core); }
 - (BOOL)loading { return _pending; }
 - (double)progress { return yozora_core_progress(_core); }
+- (BOOL)goToOffset:(int)offset {
+    if (!offset) return [self reload];
+    [self closeControls];
+    [self prepareLoad];
+    if (!LSGoToOffset(_core, offset)) return NO;
+    ++_generation;
+    _pending = YES;
+    return YES;
+}
 - (BOOL)goBack {
     if (!self.canGoBack) return NO;
     [self closeControls];
