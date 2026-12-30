@@ -99,10 +99,13 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL valid = [action isKindOfClass:WKNavigationAction.class] && action.targetFrame.isMainFrame &&
         [request.URL isEqual:request.mainDocumentURL];
     if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
+        WKSecurityOrigin *origin = action.targetFrame.securityOrigin;
         _allowedReload = action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
             request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData &&
             (_reloadStage != 2 || ([action isKindOfClass:WKNavigationAction.class] &&
-                                  [action.targetFrame.request.URL isEqual:view.URL]));
+                                  [action.targetFrame.request.URL isEqual:view.URL] &&
+                                  [origin.protocol isEqual:view.URL.scheme] && [origin.host isEqual:view.URL.host] &&
+                                  origin.port == view.URL.port.integerValue && view.isLoading && view.estimatedProgress < 1));
         decide(_allowedReload ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         if (!_allowedReload) SEReport(@"post", @"failed");
         return;

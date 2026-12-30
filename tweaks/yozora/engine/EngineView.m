@@ -228,7 +228,7 @@ static BOOL StartEngine(void) {
 - (void)drawFrame:(CADisplayLink *)link;
 - (BOOL)acceptsGeneration:(uint64_t)generation;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
-           pageError:(yozora_page_error)error;
+              origin:(NSURL *)origin pageError:(yozora_page_error)error;
 - (void)receiveMessage:(id)body handler:(NSUInteger)index generation:(uint64_t)generation
                 address:(NSURL *)address origin:(NSURL *)origin mainFrame:(BOOL)mainFrame;
 @end
@@ -240,18 +240,20 @@ static BOOL StartEngine(void) {
 - (void)tick:(CADisplayLink *)link { [self.view drawFrame:link]; }
 @end
 
+static NSURL *PolicyURL(const char *bytes);
+
 static void NavigationChanged(void *owner, uint64_t generation, LSNavigationEvent event,
-                              const char *address, yozora_page_error error) {
+                              const char *address, const char *securityOrigin, yozora_page_error error) {
     @autoreleasepool {
         if (event == LSObserverClosed) {
             (void)CFBridgingRelease(owner);
             return;
         }
         LSFrameTarget *target = (__bridge LSFrameTarget *)owner;
-        NSString *text = address ? [NSString stringWithUTF8String:address] : nil;
-        NSURL *url = text.length ? [NSURL URLWithString:text] : nil;
+        NSURL *url = PolicyURL(address);
+        NSURL *origin = PolicyURL(securityOrigin);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [target.view receiveEvent:event generation:generation URL:url pageError:error];
+            [target.view receiveEvent:event generation:generation URL:url origin:origin pageError:error];
         });
     }
 }
@@ -578,7 +580,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
-           pageError:(yozora_page_error)error {
+              origin:(NSURL *)origin pageError:(yozora_page_error)error {
     if (generation != _generation) return;
     if (event == LSAppLink) {
         [self openAppLink:url];
@@ -590,6 +592,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         failure = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
     }
     if (event == LSHostStart || event == LSPageStart) _pending = YES;
+    if (event == LSCommit) _documentOrigin = origin;
     if (failure || event == LSFinish) _pending = NO;
     // A successful VM start alone does not exercise generated page code.
     if (event == LSFinish && jitStartupMarker) {

@@ -15,7 +15,7 @@
 @interface LSMessageFrame : NSObject <NSCopying>
 @property(nonatomic, getter=isMainFrame) BOOL mainFrame;
 @property(nonatomic, strong) NSURLRequest *request;
-@property(nonatomic, strong) LSMessageOrigin *securityOrigin;
+@property(nonatomic, strong) WKSecurityOrigin *securityOrigin;
 @property(nonatomic, weak) WKWebView *webView;
 @end
 @implementation LSMessageFrame
@@ -27,16 +27,20 @@
                          name:(NSString *)name __attribute__((objc_method_family(init)));
 @end
 
-WKFrameInfo *LSFrameInfo(WKWebView *view, NSURLRequest *request, NSURL *origin, BOOL mainFrame) {
+WKSecurityOrigin *LSSecurityOrigin(NSURL *origin) {
     LSMessageOrigin *source = [LSMessageOrigin new];
     source.protocol = origin.scheme ?: @"";
     source.host = origin.host ?: @"";
     source.port = origin.port.integerValue;
+    return (id)source;
+}
+
+WKFrameInfo *LSFrameInfo(WKWebView *view, NSURLRequest *request, NSURL *origin, BOOL mainFrame) {
     LSMessageFrame *frame = [LSMessageFrame new];
     frame.mainFrame = mainFrame;
     frame.webView = view;
     frame.request = request;
-    frame.securityOrigin = source;
+    frame.securityOrigin = LSSecurityOrigin(origin);
     return (id)frame;
 }
 

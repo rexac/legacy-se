@@ -3,7 +3,9 @@
 // warm build can use the upstream core layout in every other translation unit.
 #include "HostNavigation.h"
 #include "yozora_useragent.h"
+#include "Document.h"
 #include "FormData.h"
+#include "LocalFrame.h"
 #include "SecurityOrigin.h"
 #include "DocumentHistory.h"
 #include <unordered_map>
@@ -109,7 +111,7 @@ extern "C" void LSUnobserve(yozora_core* core)
         auto observer = WTF::move(entry->second);
         observers.erase(entry);
         cancelPolicies(core);
-        observer.callback(observer.owner, 0, LSObserverClosed, nullptr, YOZORA_PAGE_ERROR_OTHER);
+        observer.callback(observer.owner, 0, LSObserverClosed, nullptr, nullptr, YOZORA_PAGE_ERROR_OTHER);
     });
 }
 
@@ -152,9 +154,15 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
         observer.current = observer.requested;
         observer.hostNavigationType = WebCore::NavigationType::Other;
     }
-    if (event == LSCommit)
+    WTF::CString origin;
+    if (event == LSCommit) {
         observer.documents.commit(core.token);
-    observer.callback(observer.owner, observer.current, event, url, core.page_error);
+        auto* frame = core.page->localMainFrame();
+        auto* document = frame ? frame->document() : nullptr;
+        if (document && !document->securityOrigin().isOpaque())
+            origin = document->securityOrigin().toString().utf8();
+    }
+    observer.callback(observer.owner, observer.current, event, url, origin.data(), core.page_error);
 }
 
 static bool isAppLink(const WebCore::NavigationAction& action,

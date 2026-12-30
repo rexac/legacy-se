@@ -417,7 +417,7 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
             if (enabled && [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]
                 && Eligible(host, request.URL, request, nil)) {
                 NSURLRequest *snapshot = [request copy];
-                return LSAuthorizeRequest(host, snapshot, original, NO, ^BOOL(WKWebView *view, WKNavigation *identity) {
+                return LSAuthorizeRequest(host, snapshot, original, nil, ^BOOL(WKWebView *view, WKNavigation *identity) {
                     LSEngineView *page = Open(view, snapshot.URL, snapshot, nil, YES);
                     if (!page) return NO;
                     StartWK(view, page, identity);
@@ -528,7 +528,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
                 [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
                 NSURLRequest *request = [NSURLRequest requestWithURL:url
                     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
-                return LSAuthorizeRequest(host, request, loadSystemRequest, YES,
+                return LSAuthorizeRequest(host, request, loadSystemRequest, page,
                                           ^BOOL(WKWebView *view, WKNavigation *identity) {
                     if (Engine(view) != page) return NO;
                     LSBindPolicy(view, page, request, YES);
@@ -556,9 +556,11 @@ static void HookState(Class cls, SEL selector) {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) return;
     IMP original = method_getImplementation(method);
+    BOOL originReloadState = cls == WKWebView.class && selector == @selector(isLoading);
     method_setImplementation(method, imp_implementationWithBlock(^BOOL(UIView *host) {
         LSEngineView *page = Engine(host);
-        if (!page) return ((BOOL (*)(id, SEL))original)(host, selector);
+        if (!page || (originReloadState && LSAuthorizingReload((WKWebView *)host)))
+            return ((BOOL (*)(id, SEL))original)(host, selector);
         NSDictionary *state = PageState(host);
         if (state) {
             NSString *key = selector == @selector(isLoading) ? @"loading" : NSStringFromSelector(selector);
@@ -610,9 +612,9 @@ static void HookWKProperties(void) {
     IMP original = method_getImplementation(method);
     method_setImplementation(method, imp_implementationWithBlock(^double(WKWebView *host) {
         LSEngineView *page = Engine(host);
+        if (!page || LSAuthorizingReload(host)) return ((double (*)(id, SEL))original)(host, selector);
         NSNumber *progress = PageState(host)[@"estimatedProgress"];
-        if (page && progress) return progress.doubleValue;
-        return page ? page.progress : ((double (*)(id, SEL))original)(host, selector);
+        return progress ? progress.doubleValue : page.progress;
     }));
 }
 

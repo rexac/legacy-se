@@ -14,6 +14,7 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame
 - (void)resetUserScripts;
 - (void)addUserScript:(NSString *)source atEnd:(BOOL)atEnd mainFrameOnly:(BOOL)mainOnly;
 @property(nonatomic, readonly) NSURL *URL;
+@property(nonatomic, readonly) NSURL *documentOrigin;
 @property(nonatomic, readonly) NSString *title;
 @property(nonatomic, readonly) BOOL canGoBack;
 @property(nonatomic, readonly) BOOL canGoForward;

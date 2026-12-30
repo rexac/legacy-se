@@ -23,6 +23,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) NSURLRequest *request;
 @property(nonatomic, copy) BOOL (^start)(WKWebView *, WKNavigation *);
 @property(nonatomic) BOOL reload;
+@property(nonatomic, strong) NSURL *reloadOrigin;
 #if !LS_SYSTEM_WIDE
 @property(nonatomic) BOOL observeOnly;
 #endif
@@ -31,10 +32,11 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 static char authorizationKey;
 static char reloadFrameKey;
 static char reloadDocumentKey;
+static char reloadOriginKey;
 
 // The native loader has no committed document for an adapted view. Describe
 // the visible document on this action's real target frame before asking the host.
-static void MarkReloadAction(WKNavigationAction *action, NSURL *document) {
+static void MarkReloadAction(WKNavigationAction *action, NSURL *document, NSURL *origin) {
     WKFrameInfo *target = action.targetFrame;
     if (!target || !document) return;
     static dispatch_once_t once;
@@ -58,8 +60,15 @@ static void MarkReloadAction(WKNavigationAction *action, NSURL *document) {
         method_setImplementation(request, imp_implementationWithBlock(^NSURLRequest *(WKFrameInfo *sender) {
             return objc_getAssociatedObject(sender, &reloadDocumentKey) ?: ((id (*)(id, SEL))originalRequest)(sender, requestSelector);
         }));
+        SEL originSelector = @selector(securityOrigin);
+        Method securityOrigin = class_getInstanceMethod(WKFrameInfo.class, originSelector);
+        IMP originalOrigin = method_getImplementation(securityOrigin);
+        method_setImplementation(securityOrigin, imp_implementationWithBlock(^WKSecurityOrigin *(WKFrameInfo *sender) {
+            return objc_getAssociatedObject(sender, &reloadOriginKey) ?: ((id (*)(id, SEL))originalOrigin)(sender, originSelector);
+        }));
     });
     objc_setAssociatedObject(target, &reloadDocumentKey, [NSURLRequest requestWithURL:document], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(target, &reloadOriginKey, LSSecurityOrigin(origin), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(action, &reloadFrameKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -131,6 +140,11 @@ void LSCancelAuthorization(UIView *view) {
     objc_setAssociatedObject(view, &authorizationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+BOOL LSAuthorizingReload(WKWebView *view) {
+    LSAuthorization *gate = objc_getAssociatedObject(view, &authorizationKey);
+    return gate.reload;
+}
+
 @implementation LSAuthorization
 - (BOOL)respondsToSelector:(SEL)selector {
     return [super respondsToSelector:selector] || [self.delegate respondsToSelector:selector];
@@ -175,7 +189,7 @@ void LSCancelAuthorization(UIView *view) {
         return;
     }
     view.navigationDelegate = delegate;
-    if (self.reload) MarkReloadAction(action, view.URL);
+    if (self.reload) MarkReloadAction(action, self.request.URL, self.reloadOrigin);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
 #if !LS_SYSTEM_WIDE
     if (self.reload) LogNativeFrames(view, action);
@@ -193,6 +207,10 @@ void LSCancelAuthorization(UIView *view) {
                 return;
             }
             LSCancelAuthorization(host);
+            if (self.reload && ![DocumentURL(host.URL) isEqual:DocumentURL(self.request.URL)]) {
+                decide(WKNavigationActionPolicyCancel);
+                return;
+            }
             if (policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink) {
                 NSLog(@"LegacySE: WK native action allowed");
                 if (self.start(host, self.navigation)) {
@@ -222,12 +240,13 @@ void LSObserveSystemReload(WKWebView *view) {
 }
 #endif
 
-WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, BOOL reload,
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, LSEngineView *reloadPage,
                                  BOOL (^start)(WKWebView *, WKNavigation *)) {
     LSAuthorization *gate = InstallAuthorization(view);
     gate.request = request;
     gate.start = start;
-    gate.reload = reload;
+    gate.reload = reloadPage != nil;
+    gate.reloadOrigin = reloadPage.documentOrigin;
     view.navigationDelegate = gate;
     gate.navigation = ((WKNavigation *(*)(id, SEL, id))load)(view, @selector(loadRequest:), request);
     if (!gate.navigation) LSCancelAuthorization(view);
