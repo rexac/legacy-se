@@ -316,6 +316,12 @@ async def run(args):
         actions = exercise(device, args, events, observed)
         if args.tap_helper:
             async with app_taps(device, args, "alook") as tap:
+                reference = await snapshot(device)
+                if not address_bar(reference) and not test_button(reference):
+                    done = await locate_control(reference, "storage")
+                    if done:
+                        await tap(done, reference)
+                        await asyncio.sleep(0.6)
                 async for point in actions:
                     reference = await snapshot(device)
                     if observed and test_button(reference) != point:
