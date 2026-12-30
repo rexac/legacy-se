@@ -186,7 +186,7 @@ async def device_script(device, args, script, mode, *arguments, capture=False):
         destination = ["-o", "StrictHostKeyChecking=yes", args.ssh_host]
     else:
         raise ValueError("Use an SSH host alias from your OpenSSH configuration.")
-    batch_mode = "no" if args.ssh_usb and sys.stdin.isatty() else "yes"
+    batch_mode = "no" if not args.ssh_control and args.ssh_usb and sys.stdin.isatty() else "yes"
     nonce = uuid4().hex
     marker = f"/.legacy-se-{uuid4().hex}.device"
     async with AfcService(device) as afc:

@@ -104,6 +104,22 @@ def test_button(data):
     return None
 
 
+def address_keyboard(data):
+    with Image.open(BytesIO(data)) as image:
+        if image.size != (640, 1136):
+            return None
+        keyboard = image.convert("L")
+        if keyboard.getpixel((16, 743)) < 235 or not 180 <= keyboard.getpixel((63, 764)) <= 230:
+            return None
+        # The 1 key has a narrow vertical stem where the Q key is hollow.
+        low, high = keyboard.crop((33, 762, 37, 774)).getextrema()
+        if high <= 150:
+            return "numbers"
+        if low >= 235:
+            return "letters"
+    return None
+
+
 async def exercise(device, args, events, observed):
     if args.reload:
         # Only a callback from this run confirms that Alook restored the page.
@@ -116,15 +132,12 @@ async def exercise(device, args, events, observed):
                 raise RuntimeError("Expected the light Alook address bar on a portrait SE.")
         yield [0.32, 0.074]
         await asyncio.sleep(0.8)
+        if address_keyboard(await snapshot(device)) != "letters":
+            raise RuntimeError("Expected the English address keyboard.")
         yield [0.06, 0.96]
         await asyncio.sleep(0.5)
-        with Image.open(BytesIO(await snapshot(device))) as image:
-            keyboard = image.convert("L")
-            # The 1 key has a narrow vertical stem where the Q key is hollow.
-            stem = keyboard.crop((33, 762, 37, 774))
-            if (stem.getextrema()[1] > 150 or keyboard.getpixel((16, 743)) < 235
-                    or not 180 <= keyboard.getpixel((63, 764)) <= 230):
-                raise RuntimeError("Expected the English numeric keyboard.")
+        if address_keyboard(await snapshot(device)) != "numbers":
+            raise RuntimeError("Expected the English numeric keyboard.")
         for character in ADDRESS:
             if character == ".":
                 yield [0.22, 0.865]
@@ -218,6 +231,10 @@ async def run(args):
                     reference = await snapshot(device)
                     if observed and test_button(reference) != point:
                         raise RuntimeError("The Alook test button moved.")
+                    if not observed and point[1] >= 0.65:
+                        expected = "letters" if point == [0.06, 0.96] else "numbers"
+                        if address_keyboard(reference) != expected:
+                            raise RuntimeError("The address keyboard changed.")
                     await tap(point, reference)
         else:
             await interact(device, APPS["alook"], [], actions=actions)

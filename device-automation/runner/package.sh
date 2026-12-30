@@ -14,8 +14,16 @@ mkdir -p "$tests" "$output"
 
 xcrun --sdk iphoneos clang -target "arm64-apple-ios$minimum_os" -Os -Wall -Wextra -Werror \
     -Wl,-no_fixup_chains -framework CoreFoundation IOKit.tbd Tap.c -o "$output/se-tap"
-codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 "$output/se-tap"
+codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 \
+    --entitlements Tap.entitlements "$output/se-tap"
 codesign --verify "$output/se-tap"
+codesign -d --entitlements - --xml "$output/se-tap" > "$scratch/tap.plist"
+python3 - "$scratch/tap.plist" <<'PY'
+import plistlib, sys
+from pathlib import Path
+if plistlib.loads(Path(sys.argv[1]).read_bytes()) != plistlib.loads(Path("Tap.entitlements").read_bytes()):
+    raise SystemExit("The signed tap tool needs the HID dispatch entitlement.")
+PY
 
 write_info() {
     local path=$1 name=$2 identifier=$3 type=$4

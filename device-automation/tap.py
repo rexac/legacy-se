@@ -92,11 +92,14 @@ async def tap_session(device, args):
 
 async def run(args):
     reference = args.reference.read_bytes()
+    if args.result.exists():
+        raise FileExistsError(args.result)
+    async with usb_device() as device, tap_session(device, args) as tap:
+        await tap(args.point, reference)
+        await asyncio.sleep(0.8)
+        data = await snapshot(device)
     with private_file(args.result) as output:
-        async with usb_device() as device, tap_session(device, args) as tap:
-            await tap(args.point, reference)
-            await asyncio.sleep(0.8)
-            output.write(await snapshot(device))
+        output.write(data)
     print("Tap dispatched. Check the resulting screenshot.")
 
 
