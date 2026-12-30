@@ -313,6 +313,8 @@ async def check_address(device, args, pid=None):
         if args.restart:
             await check_display(device)
             pid = await launch_app(device, "alook", True)
+            # Alook can present a temporary address bar while restoring the last tab.
+            await asyncio.sleep(4)
         observed = []
         actions = exercise(device, args, events, observed, document_requests)
         if args.tap_helper:
