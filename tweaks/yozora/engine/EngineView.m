@@ -121,17 +121,12 @@ static void FlushInBackground(dispatch_queue_t queue) {
     });
 }
 
-// The host's signing rights govern executable memory, including code generated
-// by a dynamically loaded engine. iOS 9 can fault on first use after allocation.
+// The host's signing rights govern executable memory for the loaded engine.
 typedef struct __SecTask *LSHostTask;
 extern LSHostTask SecTaskCreateFromSelf(CFAllocatorRef);
 extern CFTypeRef SecTaskCopyValueForEntitlement(LSHostTask, CFStringRef, CFErrorRef *);
 
 static BOOL HostSupportsJIT(void) {
-    // On 9.3.4 the entitlement succeeds but executing the first generated
-    // CSS selector faults with KERN_PROTECTION_FAILURE on ARM64.
-    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
-    if (os.majorVersion == 9 && os.minorVersion == 3 && os.patchVersion == 4) return NO;
     LSHostTask task = SecTaskCreateFromSelf(NULL);
     if (!task) return NO;
     CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("dynamic-codesigning"), NULL);

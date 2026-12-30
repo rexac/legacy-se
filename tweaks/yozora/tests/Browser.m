@@ -472,15 +472,24 @@
                     SEReport(engine, valid ? @"passed" : @"failed");
                     return;
                 }
-                NSString *exercise = @"(function(){function add(a,b){return a+b}var n=0;"
-                    "for(var i=0;i<50000;i++)n=add(n,i);return String(n)})()";
-                SEReadPage(host, exercise, ^(NSString *sum) {
+                NSString *exercise = @"(function(){"
+                    "var style=document.createElement('style');"
+                    "style.textContent='section[data-jit-check] > span:first-child + strong.probe { color: rgb(12, 34, 56); }';"
+                    "document.head.appendChild(style);"
+                    "var probe=document.createElement('section');"
+                    "probe.setAttribute('data-jit-check','');"
+                    "probe.innerHTML='<span></span><strong class=probe>CSS</strong>';"
+                    "document.body.appendChild(probe);"
+                    "var color=getComputedStyle(probe.lastElementChild).color;"
+                    "function add(a,b){return a+b}var n=0;"
+                    "for(var i=0;i<50000;i++)n=add(n,i);return String(n)+':'+color.replace(/\\s/g,'')})()";
+                SEReadPage(host, exercise, ^(NSString *result) {
                     NSString *actual = nil;
                     for (UIView *child in host.subviews) {
                         if ([child respondsToSelector:@selector(javaScriptExecutionMode)])
                             actual = [(id<SEExecutionMode>)child javaScriptExecutionMode];
                     }
-                    BOOL matched = [actual isEqual:mode] && [sum isEqual:@"1249975000"];
+                    BOOL matched = [actual isEqual:mode] && [result isEqual:@"1249975000:rgb(12,34,56)"];
                     SEReport(actual ?: @"runtime", matched ? @"passed" : @"failed");
                 });
             });

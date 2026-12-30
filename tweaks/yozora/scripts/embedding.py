@@ -22,6 +22,17 @@ raster.write_text(cpu)
 for patch in ("HostNavigation.patch", "PrivateSession.patch"):
     subprocess.run(["git", "apply", "--no-index", engine / patch], check=True)
 
+runtime = core / "yozora_core.cpp"
+source = runtime.read_text()
+page_settings = "    auto& settings = core->page->settings();\n"
+if source.count(page_settings) != 1:
+    raise SystemExit("Review the page settings in yozora_core.cpp.")
+runtime.write_text(source.replace(page_settings, page_settings + """#if ENABLE(CSS_SELECTOR_JIT)
+    // Use the normal selector matcher in embedded pages independently of JavaScriptCore's JIT.
+    settings.setCSSSelectorJITCompilerEnabled(false);
+#endif
+"""))
+
 project = Path("core/Core.cmake")
 target = project.read_text()
 anchor = '"${yozora_root}/core/core/YozoraTranslate.cpp"'
