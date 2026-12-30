@@ -181,10 +181,13 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
+加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
+
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
 
 ```sh
 python alook.py /tmp/alook-on
+python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart
 ```

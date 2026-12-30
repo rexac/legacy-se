@@ -55,9 +55,11 @@ requestAnimationFrame(function() {
 
 
 @asynccontextmanager
-async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
+async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False):
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
+    if navigate:
+        page = page.replace(b"report('tap')", b"location.assign('/" + session.encode("ascii") + b"/next')")
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
     start = f"/{run_id}" if run_id else "/"
     events = asyncio.Queue()
@@ -75,7 +77,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT):
                     return
                 agent = next((line.partition(b":")[2].strip() for line in lines
                               if line.lower().startswith(b"user-agent:")), b"")
-                if path == start or (run_id and path == f"/{session}/next"):
+                if path == start or ((run_id or navigate) and path == f"/{session}/next"):
                     document_requests.append(path)
                     content = page if path == start else destination
                     # A modern result needs matching document, script and image request agents.
@@ -171,18 +173,18 @@ async def exercise(device, args, events, observed):
                 yield [0.25, 0.77]
             else:
                 yield [((int(character) or 10) - 0.5) / 10, 0.675]
-            # Let the iOS 9 key popover close before comparing the next two frames.
-            await asyncio.sleep(0.45)
+            # Wait for the key popover and Alook address suggestions to settle.
+            await asyncio.sleep(1.1)
         while not events.empty():
             events.get_nowait()
         yield [0.91, 0.96]
 
-    for action in ("load", "tap"):
+    for action in ("load", "navigated" if args.navigate else "tap"):
         try:
             async with asyncio.timeout(15):
                 event = await events.get()
                 # Alook may restore the tab before the explicit refresh.
-                while action == "tap" and event.startswith("load-"):
+                while action != "load" and event.startswith("load-"):
                     observed[0] = event
                     event = await events.get()
         except TimeoutError:
@@ -238,6 +240,9 @@ async def refresh_menu(device, args, tap, events, document_requests, expected):
     refresh = await locate_control(menu, "refresh")
     if not refresh:
         raise RuntimeError("Alook's Refresh control was not visible.")
+    target = document_requests[-1]
+    if args.navigate and not target.endswith("/next"):
+        raise RuntimeError("Expected the second Alook document before refreshing.")
     count = len(document_requests)
     while not events.empty():
         events.get_nowait()
@@ -246,11 +251,12 @@ async def refresh_menu(device, args, tap, events, document_requests, expected):
         event = await asyncio.wait_for(events.get(), 15)
     except TimeoutError:
         event = None
-    requests = len(document_requests) - count
+    requests = document_requests[count:].count(target)
     result = {"documentRequests": requests, "callback": event}
     with private_file(args.directory / "refresh.json") as output:
         output.write(json.dumps(result, indent=2).encode("utf-8") + b"\n")
-    if event != f"load-{expected}" or not requests:
+    action = "navigated" if args.navigate else "load"
+    if event != f"{action}-{expected}" or not requests:
         raise RuntimeError(f"Alook menu refresh returned {requests} document requests and callback {event!r}.")
     print(f"Alook menu refresh OK ({expected}).")
 
@@ -305,9 +311,10 @@ async def run(args):
             await open_scheme(device, args)
         return
     expected = "legacy" if args.system else "modern"
-    expected_events = [f"load-{expected}", f"tap-{expected}"]
+    action = "navigated" if args.navigate else "tap"
+    expected_events = [f"load-{expected}", f"{action}-{expected}"]
     async with asyncio.timeout(120), usb_device() as device, fixture(
-        device, args.ssh_control, expected_agent=args.expected_agent
+        device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate
     ) as (events, document_requests):
         if args.restart:
             await check_display(device)
@@ -333,12 +340,15 @@ async def run(args):
                         if address_keyboard(reference) != keyboard:
                             raise RuntimeError("The address keyboard changed.")
                     await tap(point, reference)
+                with private_file(args.directory / "events.json") as output:
+                    result = {"callbacks": observed, "documentRequests": len(document_requests)}
+                    output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
                 if args.menu_refresh and observed == expected_events:
                     await refresh_menu(device, args, tap, events, document_requests, expected)
         else:
             await interact(device, APPS["alook"], [], actions=actions)
     if observed != expected_events:
-        raise RuntimeError(f"Expected {expected} on load and tap, received {observed}.")
+        raise RuntimeError(f"Expected {expected_events}, received {observed}.")
 
 
 if __name__ == "__main__":
@@ -348,6 +358,7 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
+    parser.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
@@ -360,6 +371,8 @@ if __name__ == "__main__":
     options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
+    if options.navigate and not options.menu_refresh:
+        parser.error("Use --navigate with --menu-refresh.")
     if options.menu_refresh and (not options.tap_helper or options.scheme):
         parser.error("Use --menu-refresh with --tap-helper and the address-bar test.")
     if options.scheme and (options.reload or options.restart):
