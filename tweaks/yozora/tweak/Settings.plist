@@ -25,7 +25,7 @@
     </dict>
     <dict>
       <key>cell</key><string>PSGroupCell</string>
-      <key>footerText</key><string>通过即时编译加速 JavaScript。更改后请退出并重新打开应用。系统不支持时使用解释器。</string>
+      <key>footerText</key><string>在支持即时编译的应用中加速 JavaScript。更改后请退出并重新打开应用。</string>
     </dict>
     <dict>
       <key>cell</key><string>PSSwitchCell</string>

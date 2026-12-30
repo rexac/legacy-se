@@ -57,7 +57,7 @@ cp "$adapter/tests/SessionCheck.js" "$app/"
 sed "s/BUILD_NUMBER/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT/" "$adapter/tests/Browser.plist" > "$app/Info.plist"
 "${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/"*.m -framework UIKit -framework Foundation \
     -framework WebKit -framework SafariServices -framework CoreFoundation -framework CoreGraphics -o "$app/Browser"
-"$YOZORA_TC/ldid" -S "$app/Browser"
+"$YOZORA_TC/ldid" -S"$adapter/tests/Browser.entitlements" "$app/Browser"
 (
     cd "$base"
     zip -qr "$GITHUB_WORKSPACE/dist/Browser.ipa" Payload

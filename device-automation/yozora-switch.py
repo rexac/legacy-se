@@ -56,17 +56,20 @@ async def locate(device, path, target):
 
 
 async def actions(device, path, enabled, key):
-    for _ in range(8):
-        await asyncio.sleep(1.2)
-        y, _, data = await locate(device, path, "entry")
-        if 170 <= y <= 1098:
-            yield [0.28, y / 1136], data
-            await asyncio.sleep(1)
-            y, current, data = await locate(device, path, key)
-            break
-        yield [0.5, 0.87, 0.5, 0.26], data
-    else:
-        raise RuntimeError("Yozora is missing from the Settings list.")
+    # Settings can restore the detail page across launches.
+    y, current, data = await locate(device, path, key)
+    if current is None:
+        for _ in range(8):
+            y, _, data = await locate(device, path, "entry")
+            if 170 <= y <= 1098:
+                yield [0.28, y / 1136], data
+                await asyncio.sleep(1)
+                y, current, data = await locate(device, path, key)
+                break
+            yield [0.5, 0.87, 0.5, 0.26], data
+            await asyncio.sleep(2.4)
+        else:
+            raise RuntimeError("Yozora is missing from the Settings list.")
     if current is None:
         raise RuntimeError(f"Check the Yozora {key} switch layout.")
     if current != enabled:

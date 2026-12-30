@@ -121,12 +121,31 @@ static void FlushInBackground(dispatch_queue_t queue) {
     });
 }
 
+// The host's signing rights govern executable memory, including code generated
+// by a dynamically loaded engine. iOS 9 can fault on first use after allocation.
+typedef struct __SecTask *LSHostTask;
+extern LSHostTask SecTaskCreateFromSelf(CFAllocatorRef);
+extern CFTypeRef SecTaskCopyValueForEntitlement(LSHostTask, CFStringRef, CFErrorRef *);
+
+static BOOL HostSupportsJIT(void) {
+    LSHostTask task = SecTaskCreateFromSelf(NULL);
+    if (!task) return NO;
+    CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("dynamic-codesigning"), NULL);
+    CFRelease(task);
+    BOOL allowed = value && CFEqual(value, kCFBooleanTrue);
+    if (value) CFRelease(value);
+    return allowed;
+}
+
+static BOOL jitSelected;
+
 // JavaScriptCore chooses a tier once per process. An interrupted start affects
 // only this application's profile, even when several apps use the same switch.
 static void StartJavaScript(NSURL *profile) {
     NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
     NSNumber *value = settings[@"JIT"];
-    BOOL requested = [value isKindOfClass:NSNumber.class] && value.boolValue;
+    jitSelected = [value isKindOfClass:NSNumber.class] && value.boolValue;
+    BOOL requested = jitSelected && HostSupportsJIT();
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *marker = [profile URLByAppendingPathComponent:@"JITStarting"];
     if (!requested) {
@@ -339,7 +358,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     yozora_jit_info info = {0};
     yozora_jit_info_read(&info);
     if (info.active) return info.pool_used ? @"jit-active" : @"jit-idle";
-    return info.requested ? @"jit-unavailable" : @"jit-off";
+    return jitSelected ? @"jit-unavailable" : @"jit-off";
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
