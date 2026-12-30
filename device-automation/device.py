@@ -279,6 +279,10 @@ async def watch_log(device, duration):
                         r" external=(?:-1|[01]) appLinks=(?:-1|[01]) userInitiated=(?:-1|[01])"
                         r"|action headers accept=[01] language=[01] cacheControl=[01] pragma=[01]"
                         r"|action reply main=[01] synchronous=[01]"
+                        r"|action read (?:request|sourceFrame|targetFrame|_originalURL|navigationType|_isUserInitiated"
+                        r"|_shouldOpenExternalURLs|_shouldOpenAppLinks|_canHandleRequest)"
+                        r"|action transport encoding=[01] connection=[01] host=[01] fetchSite=[01] upgrade=[01]"
+                        r"|host overrides load=[01] reload=[01]"
                         r"|original URL present=[01] request=[01] current=[01]"
                         r"|(?:system (?:action|reload) decision|redirect decision|native action declined policy)=-?[0-9]{1,3})", reason):
                         print(f"LegacySE: {reason}", flush=True)

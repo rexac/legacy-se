@@ -157,13 +157,13 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
                             r"window|inactive|background|no-key-window|active|native|System|Yozora|"
                             r"runtime|jit-(?:active|idle|unavailable|off)|before|after|disabled|enabled|"
                             r"bridge|login|safari(?:-modern|-legacy)?|https|tls-reject|tls-trusted|"
-                            r"(?:wk|ui)-(?:login|return)|loaded|input|copy|username|"
+                            r"(?:wk|ui)-(?:login|return)|return-interrupted|loaded|input|copy|username|"
                             r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
                         ):
                             raise RuntimeError("Unexpected SE Browser report.")
                         if status not in ("running", "passed"):
                             raise RuntimeError(f"SE Browser failed at {stage}.")
-                        if check_prompt and stage in ("inactive", "no-key-window"):
+                        if check_prompt and stage in ("inactive", "no-key-window", "return-interrupted"):
                             # Allow the system alert to finish animating before matching its controls.
                             await asyncio.sleep(0.6)
                             reference = await snapshot(device)

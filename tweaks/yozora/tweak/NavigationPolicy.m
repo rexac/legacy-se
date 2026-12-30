@@ -2,6 +2,7 @@
 #import "FrameMessages.h"
 #import "NavigationPolicy.h"
 #import <objc/runtime.h>
+#include <string.h>
 
 // WKNavigationDelegatePrivate.h in WebKit 601 and 602. The intervening value
 // means download. The host can ask WebKit to load a URL without opening an app.
@@ -108,6 +109,45 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 
 #if !LS_SYSTEM_WIDE
 static __weak WKWebView *policyView;
+static __weak WKNavigationAction *policyAction;
+
+// Restrict reads to the native action being delivered on the main thread.
+// Only the getter names enter the diagnostic log.
+static void ObserveActionReads(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSString *name in @[@"request", @"sourceFrame", @"targetFrame", @"_originalURL",
+                                 @"navigationType", @"_isUserInitiated", @"_shouldOpenExternalURLs",
+                                 @"_shouldOpenAppLinks", @"_canHandleRequest"]) {
+            SEL selector = NSSelectorFromString(name);
+            Method method = class_getInstanceMethod(WKNavigationAction.class, selector);
+            if (!method) continue;
+            IMP original = method_getImplementation(method);
+            void (^observe)(WKNavigationAction *) = ^(WKNavigationAction *sender) {
+                if (NSThread.isMainThread && policyAction == sender)
+                    NSLog(@"LegacySE: WK action read %@", name);
+            };
+            char type[16] = {0};
+            method_getReturnType(method, type, sizeof(type));
+            if (type[0] == '@') {
+                method_setImplementation(method, imp_implementationWithBlock(^id(WKNavigationAction *sender) {
+                    observe(sender);
+                    return ((id (*)(id, SEL))original)(sender, selector);
+                }));
+            } else if (!strcmp(type, @encode(NSInteger))) {
+                method_setImplementation(method, imp_implementationWithBlock(^NSInteger(WKNavigationAction *sender) {
+                    observe(sender);
+                    return ((NSInteger (*)(id, SEL))original)(sender, selector);
+                }));
+            } else if (!strcmp(type, @encode(BOOL))) {
+                method_setImplementation(method, imp_implementationWithBlock(^BOOL(WKNavigationAction *sender) {
+                    observe(sender);
+                    return ((BOOL (*)(id, SEL))original)(sender, selector);
+                }));
+            }
+        }
+    });
+}
 
 static void LogDecisionContext(WKWebView *view) {
     BOOL main = NSThread.isMainThread;
@@ -151,6 +191,15 @@ static void LogNativeFrames(WKWebView *view, WKNavigationAction *action) {
           [item.URL isEqual:current], [item.initialURL isEqual:current],
           view.canGoBack, view.canGoForward, view.isLoading, view.estimatedProgress >= 1);
     NSString *agent = [request valueForHTTPHeaderField:@"User-Agent"];
+    NSLog(@"LegacySE: WK action transport encoding=%d connection=%d host=%d fetchSite=%d upgrade=%d",
+          [request valueForHTTPHeaderField:@"Accept-Encoding"].length != 0,
+          [request valueForHTTPHeaderField:@"Connection"].length != 0,
+          [request valueForHTTPHeaderField:@"Host"].length != 0,
+          [request valueForHTTPHeaderField:@"Sec-Fetch-Site"].length != 0,
+          [request valueForHTTPHeaderField:@"Upgrade-Insecure-Requests"].length != 0);
+    NSLog(@"LegacySE: WK host overrides load=%d reload=%d",
+          [view methodForSelector:@selector(loadRequest:)] != [WKWebView instanceMethodForSelector:@selector(loadRequest:)],
+          [view methodForSelector:@selector(reloadFromOrigin)] != [WKWebView instanceMethodForSelector:@selector(reloadFromOrigin)]);
     SEL originalSelector = NSSelectorFromString(@"_originalURL");
     if ([action respondsToSelector:originalSelector]) {
         IMP getter = [action methodForSelector:originalSelector];
@@ -222,7 +271,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             return;
         }
         WKWebView *previous = policyView;
+        WKNavigationAction *previousAction = policyAction;
         policyView = view;
+        policyAction = action;
         __weak WKWebView *observedView = view;
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
             LogDecisionContext(observedView);
@@ -230,6 +281,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             decide(policy);
         }];
         policyView = previous;
+        policyAction = previousAction;
         return;
     }
 #endif
@@ -260,7 +312,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
 #if !LS_SYSTEM_WIDE
     LogNativeFrames(view, action);
     WKWebView *previous = policyView;
+    WKNavigationAction *previousAction = policyAction;
     policyView = view;
+    policyAction = action;
 #endif
     NSLog(@"LegacySE: WK native action requested");
     __weak WKWebView *weakView = view;
@@ -306,11 +360,15 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     }];
 #if !LS_SYSTEM_WIDE
     policyView = previous;
+    policyAction = previousAction;
 #endif
 }
 @end
 
 static LSAuthorization *InstallAuthorization(WKWebView *view) {
+#if !LS_SYSTEM_WIDE
+    ObserveActionReads();
+#endif
     LSAuthorization *gate = [LSAuthorization new];
     gate.delegate = view.navigationDelegate;
     objc_setAssociatedObject(view, &authorizationKey, gate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -232,14 +232,34 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         }
         SEReport(stage, @"running");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            UIView *input = SEInputView(self->_host);
-            UIApplication *app = UIApplication.sharedApplication;
-            if (!input.window.isKeyWindow || app.applicationState != UIApplicationStateActive ||
-                ![input respondsToSelector:@selector(tap:)] ||
-                ![app sendAction:@selector(tap:) to:input from:[SEReturnTap new] forEvent:nil])
-                SEReport(stage, @"failed");
+            [self tapReturn:stage deadline:NSProcessInfo.processInfo.systemUptime + 10];
         });
     }
+}
+
+- (void)tapReturn:(NSString *)stage deadline:(NSTimeInterval)deadline {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (!_fixture || !self.window || app.applicationState == UIApplicationStateBackground) {
+        SEReport(stage, @"failed");
+        return;
+    }
+    // An iOS storage alert can arrive after the document has committed.
+    if (app.applicationState == UIApplicationStateInactive || !self.window.isKeyWindow) {
+        if (NSProcessInfo.processInfo.systemUptime >= deadline) {
+            SEReport(stage, @"failed");
+            return;
+        }
+        SEReport(@"return-interrupted", @"running");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+            [self tapReturn:stage deadline:deadline];
+        });
+        return;
+    }
+    UIView *input = SEInputView(_host);
+    SEReport(stage, @"running");
+    if (input.window != self.window || ![input respondsToSelector:@selector(tap:)] ||
+        ![app sendAction:@selector(tap:) to:input from:[SEReturnTap new] forEvent:nil])
+        SEReport(stage, @"failed");
 }
 
 - (void)reloadWithAgent:(NSString *)agent fromOrigin:(BOOL)fromOrigin {
