@@ -14,7 +14,6 @@ IPHONE_DIR="/System/Library/Carrier Bundles/iPhone"
 BUNDLE="$IPHONE_DIR/ChinaTelecom_USIM_cn.bundle"
 OVERLAY_DIR="/private/var/mobile/Library/Carrier Bundles/Overlay"
 OVERLAY_DEST="$OVERLAY_DIR/device+carrier+46011+N69AP+50.0.plist"
-RAW_OVERLAY="$BASE/device+carrier+46011+N69AP+50.0.plist"
 
 # CommCenterMobileHelper rewrites preference symlinks using either
 # /var/mobile/... or /private/var/mobile/... for the same file. Normalize
@@ -94,21 +93,33 @@ if [ -d "$BASE/ChinaTelecom_USIM_cn.bundle" ]; then
     cp -a "$BASE/ChinaTelecom_USIM_cn.bundle" "$BUNDLE"
     chown -R 0:0 "$BUNDLE"
 fi
+# Remove every helper-managed cache/link and let CommCenterMobileHelper
+# rebuild the complete merged overlay from the installed 50.0 system bundle.
+# Do not pre-create the raw overlay or preference symlinks here: doing so
+# stops the helper from generating the full merged overlay and leaves the
+# device with an incomplete carrier configuration.
 rm -rf "/private/var/mobile/Library/Carrier Bundles"
 rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
 rm -f "$PREF/com.apple.carrier.plist"
 rm -f "$PREF/com.apple.carrier.default.plist"
 rm -f "$PREF/com.apple.operator.plist"
 
-mkdir -p "$OVERLAY_DIR"
-chown -R mobile:mobile "/private/var/mobile/Library/Carrier Bundles"
-cp "$RAW_OVERLAY" "$OVERLAY_DEST"
-chown mobile:mobile "$OVERLAY_DEST"
-chmod 644 "$OVERLAY_DEST"
-ln -sf "$OVERLAY_DEST" "$PREF/com.apple.carrier.plist"
-ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
-chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"
-if [ -e "$IPHONE_DIR/46011" ]; then
+/usr/bin/killall -9 CommCenter 2>/dev/null || true
+# Do not kill SpringBoard here: killing it causes a visible logout/respring.
+# Wait briefly for CommCenterMobileHelper to rebuild the merged overlay and
+# recreate the preference symlinks before refreshing StatusBarImages.
+i=0
+while [ "$i" -lt 25 ]; do
+    [ -e "$LINK" ] && [ -e "$OVERLAY_DEST" ] && break
+    /bin/sleep 1
+    i=$((i + 1))
+done
+
+if [ ! -e "$PREF/com.apple.operator.plist" ] && [ -e "$OVERLAY_DEST" ]; then
+    ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
+    chown -h mobile:mobile "$PREF/com.apple.operator.plist"
+fi
+if [ -e "$IPHONE_DIR/46011" ] && [ ! -e "/private/var/mobile/Library/Carrier Bundle.bundle" ]; then
     ln -sf "$IPHONE_DIR/46011" "/private/var/mobile/Library/Carrier Bundle.bundle"
     chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
 fi
@@ -118,15 +129,8 @@ fi
 if [ -x "$BASE/ctlte_setstatusbar" ]; then
     "$BASE/ctlte_setstatusbar" "CHN-CT" "中国电信" >/dev/null 2>&1 || true
 fi
-chown mobile:mobile "$OVERLAY_DEST" 2>/dev/null || true
-chmod 644 "$OVERLAY_DEST" 2>/dev/null || true
-ln -sf "$OVERLAY_DEST" "$PREF/com.apple.carrier.plist"
-ln -sf "$OVERLAY_DEST" "$PREF/com.apple.operator.plist"
-chown -h mobile:mobile "$PREF/com.apple.carrier.plist" "$PREF/com.apple.operator.plist"
 
-/usr/bin/killall -9 CommCenter 2>/dev/null || true
-# Do not kill SpringBoard here: killing it causes a visible logout/respring.
-/bin/sleep 3
+/bin/sleep 1
 now=$(normalize "$(/bin/readlink "$LINK" 2>/dev/null || true)")
 echo "${now:-$target}" > "$STATE" 2>/dev/null || true
 rmdir "$LOCK" 2>/dev/null || true

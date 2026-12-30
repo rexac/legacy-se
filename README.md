@@ -1,25 +1,31 @@
 # ctlte_ims_fix
 
-iOS 9.3.4（13G35）iPhone SE 第一代 / iPhone8,4（N69AP）、中国电信 4G、基带 `13.00.00` 的 VoLTE 修复源码、运营商配置和打包脚本。
+iOS 9.3.4（13G35）iPhone SE 第一代 / iPhone8,4（N69AP）、中国电信 4G、基带 `13.00.00` 的 VoLTE 配置修复与换卡自动恢复包。
 
-> 适用前提：设备已越狱并保留 hacktivation，已安装 MobileSubstrate/Substrate 兼容运行环境；`chinasnow.ccpatch.plist` 必须保持**只注入 `CommCenter`**，不要加入 `CommCenterRootHelper`。
+> 适用前提：设备已越狱并保留 hacktivation，已安装 MobileSubstrate；`chinasnow.ccpatch.plist` 必须保持**只注入 `CommCenter`**，不要加入 `CommCenterRootHelper`。本包不再安装任何改写 QMI profile 的 tweak；IMS 承载由 CommCenter 使用正确签名的 50.0 运营商配置原生创建。
+
+## 根因与方案
+
+此前的“基带每 10–15 秒恢复一次 / 无服务”来自两个独立问题：
+
+1. `chinasnow.ccpatch.plist` 同时注入 `CommCenterRootHelper` 会触发基带 recovery 循环（已改为仅 `CommCenter`）。
+2. 早期 50.0 基础 bundle 使用了原厂 24.0 的 `signatures/`，并在 `overrides_N69.plist` 中残留旧的 `signature` / `PRISignature` / `PRIRawSignature`。iOS 9 CommCenter 推送 50.0 PRI 时签名不匹配，基带反复上报 carrier bundle changed，形成 15 秒软复位循环并导致无网络。
+
+新方案使用 **iOS 15.8.8 原版 50.0 运营商 bundle 的官方签名与 PRI**，只保留 iOS 9 识别 50.0 版本所需的 `Info.plist`/`version.plist`，并写入最终 carrier/override 配置；不再携带 24.0 的旧签名字段。正确签名的配置被基带接受后，CommCenter 会自动创建 IMS profile，`pdp_ip2`、`ipsec0/ipsec1` 与 `EventRegistrationActive` 可原生建立，无需任何硬编码 profile 编号或 QMI 序列。
 
 ## 目录结构
 
 ```text
 src/
-  ctlte_ims.c                         CommCenter tweak 源码
-  ctlte_ims.plist                     MobileSubstrate 过滤器（只注入 CommCenter）
   setstatusbar.c                      刷新 com.apple.carrier/StatusBarImages 缓存的小工具源码
   syncprefs.c                         同步 carrier/operator 偏好域的小工具源码
 carrier/
-  ChinaTelecom_USIM_cn_50.0_base.tar          完整 50.0 基础 bundle 归档
+  ChinaTelecom_USIM_cn_50.0_base.tar          带官方签名的完整 50.0 基础 bundle 归档
   ChinaTelecom_USIM_cn_24.0_stock.tar         原厂 9.3.4 24.0 bundle 归档（换卡自动恢复用）
-  ChinaTelecom_USIM_cn_carrier.plist          carrier.plist
-  ChinaTelecom_USIM_cn_overrides_N69.plist    overrides_N69.plist
-  device+carrier+46011+N69AP+50.0.plist       overlay
+  ChinaTelecom_USIM_cn_carrier.plist          carrier.plist（最终配置，无旧签名键）
+  ChinaTelecom_USIM_cn_overrides_N69.plist    overrides_N69.plist（最终配置，无旧签名键）
+  device+carrier+46011+N69AP+50.0.plist       helper 兼容的完整 merged overlay
 prebuilt/
-  ctlte_ims.dylib                     已验证的部署二进制
   ctlte_setstatusbar                  状态栏名称缓存刷新工具
   ctlte_syncprefs                     carrier/operator 偏好同步工具
 packaging/
@@ -29,22 +35,16 @@ packaging/
 tools/
   build_deb.py                        无 dpkg-deb 依赖的 deb 构建脚本
 build_deb.sh                          构建 deb 到 dist/
-deploy.sh                             部署/恢复 stock bundle 脚本
-Makefile                              使用 Xcode iPhoneOS SDK 构建 dylib
+deploy.sh                             通过 SSH 部署 / 恢复 stock bundle 的脚本
+Makefile                              构建 deb
 README.md
 ```
 
-### 关于 carrier/* 和 base bundle
+### 关于 carrier/* 和 50.0 base bundle
 
-`carrier/*` **不会像 tweak 一样被“注入”**；它们是复制到设备对应路径的运营商配置文件。
+`carrier/ChinaTelecom_USIM_cn_50.0_base.tar` 必须包含**官方 iOS 15.8.8 `signatures/`（`common.plist`、`overrides_N69.plist`，含 `overrides_N69.pri1`–`pri3`）与官方 `overrides_N69.pri`**，并且 `carrier.plist`/`overrides_N69.plist` 中不能重新加入旧的 `signature`、`PRISignature`、`PRIRawSignature` 键，否则会再次触发基带 PRI 签名不匹配和复位循环。
 
-从 **iOS 9.3.4 原厂 24.0 bundle** 出发部署时，只有三个 carrier plist 是不够的：最终 carrier/override 依赖 50.0 基础 bundle 的 `Info.plist`/`version.plist`、`overrides_N69.pri`、`signatures/` 和本地化资源。`deploy.sh deploy` 和 deb 的 `postinst` 都会先安装 `carrier/ChinaTelecom_USIM_cn_50.0_base.tar`（完整 50.0 基础 bundle），再覆盖 carrier/override，并清理 helper 缓存让其重建 50.0 overlay。
-
-如果只想恢复 iOS 9.3.4 原厂 24.0 bundle（用于从干净基线验证插件），使用：
-
-```sh
-./deploy.sh restore-stock /path/to/bundle_24.0_original.tar
-```
+deb 安装时先解包 50.0 base bundle，再覆盖最终 carrier/override；`postinst` 清理 `/private/var/mobile/Library/Carrier Bundles` 和偏好链接，让 `CommCenterMobileHelper` 重新生成完整 merged overlay 与符号链接。若 helper 未在 25 秒内完成，则使用归档的完整 overlay 兜底。
 
 ## 最终生效配置
 
@@ -59,96 +59,52 @@ DropRegistrationOnCSFB = False
 
 - `Preconditions = "Supported"`：保证呼入正常振铃/接听。**不要改成 `None`**，否则本机会出现“主叫听到回铃音，本机不响铃/无未接来电”。
 - `OnlyUpdatePreconditionsIfConfPresent = True`：解决呼出时 iOS 9 额外发送 precondition `UPDATE`、而电信 SBC 返回的 `200 OK` 不带 SDP，导致 `InvalidSdp` 并挂断的问题。
-- `TriggerCSFBOnSDPError = False`、`DropRegistrationOnCSFB = False`：兜底，避免 SDP 异常触发 CSFB 并注销 IMS（本地无 2G/3G，会表现为无服务）。
-- `RequireQoSBeforeRinging` 是 iOS 9 未识别的键（IMS 日志会报 `Unknown pref`），可保留为 `True`。
+- `TriggerCSFBOnSDPError = False`、`DropRegistrationOnCSFB = False`：避免 SDP 异常触发 CSFB 并注销 IMS（本地无 2G/3G，会表现为无服务）。
+- `RequireQoSBeforeRinging` 是 iOS 9 未识别的键（IMS 日志会报 `Unknown pref`），保留为 `True`。
 
 SHA-256：
 
 ```text
-35c9b3f1786b735fd1b30345ad13f5c563c0952ef87fd491dff1cfd811e61c75  carrier/ChinaTelecom_USIM_cn_carrier.plist
-e6e3a55ac96e9801361b08fbfb54206d6540a21d4e1c60ff948d5e853cd52c3a  carrier/ChinaTelecom_USIM_cn_overrides_N69.plist
-2de5faea3555ee2bd9c0dc64340caf355ad9376af839f6b60c4a61cde8035930  carrier/device+carrier+46011+N69AP+50.0.plist
-03a2271cd67f80942be95959e84252f3a2f7bed7a398d3a7b67b23a4d3cae5d3  carrier/ChinaTelecom_USIM_cn_50.0_base.tar
+bc797fea16cb082996bcfa875f7ffc7229f172721d8131493b3ad0f47233137f  carrier/ChinaTelecom_USIM_cn_carrier.plist
+f3cbf70f95addc27c3e7dc68920737dd92a97b85b43ea527e04c0c9ac45ff5c3  carrier/ChinaTelecom_USIM_cn_overrides_N69.plist
+b60f9718afb64928d85b3ce81851900dae03e88fb17806a26a0cccd500f32431  carrier/device+carrier+46011+N69AP+50.0.plist
+b5c2add56dc5ee77670db943845f4439cb5946789c15b18c45c012eeea7f25a4  carrier/ChinaTelecom_USIM_cn_50.0_base.tar
 c63d81041ea1453c7c3b0bbb3bdf435b9f57a7b7909f202debd36850218c9694  carrier/ChinaTelecom_USIM_cn_24.0_stock.tar
 ```
 
-## ctlte_ims 的作用
+## 构建 deb
 
-`src/ctlte_ims.c` 是注入 `CommCenter` 的最小 tweak，原理：
-
-1. Hook iOS 9.3.4 CommCenter 的 `setParameters3GPP` / `setParameters3GPP2`（`slide+0x1009692f8` / `slide+0x10096a3d0`）。
-2. 对 IMS APN 请求改写为 profile 1 only：外层 TLV `0x19=6`、`0x31=1`、`0x32=0xff`，并移除 `C0`、`C1` 两个内联 APN/地址 TLV。
-3. 在放行改写后的 IMS `StartNetwork` 前，暂停该 QMI send，用初始 WDS client 通过 `slide+0x100638ddc` 发送 `ModifyProfile(0x28)`：
-   - `01={0,1}`
-   - `10="IMS"`
-   - `11=3`
-   - `14="ims"`
-   - `1f=1`（PCO）
-   - `22=1`（IMCN）
-4. `ModifyProfile(0x28)` 可能返回 `0x0a INVALID_PROFILE`，但设置实际已在基带 RAM 生效；它是易失的，因此每次 IMS `StartNetwork` 前都会重复执行（约等待 1.5s）。
-5. Hook `_ZN3qmi6Client5State4sendERNS0_9SendProxyE` 捕获 profile 状态并协调上述流程。
-
-链路效果：IMS APN 使用 profile 1，PCO/IMCN 开启后网络在 Attach/默认承载期间返回真实 IPv6 P-CSCF；`pdp_ip2` 与 `ipsec0/ipsec1` 建立，完成真实 IMS/VoLTE 注册。
-
-## 构建 dylib
-
-需要 macOS + Xcode（含 iPhoneOS SDK）+ `clang`：
-
-```sh
-cd ctlte_ims_fix
-make
-```
-
-产物在 `build/ctlte_ims.dylib`。如需要在越狱设备上额外做 ad-hoc 签名可执行：
-
-```sh
-codesign -s - -f build/ctlte_ims.dylib
-```
-
-已验证的部署二进制：
-
-```text
-prebuilt/ctlte_ims.dylib
-SHA-256: c74efd30c39a4ca1c9ea00321828c75476901ccd8a4d5aa8145efbebbed67ba1
-```
-
-> `prebuilt/ctlte_ims.dylib` 是在本机 iOS 9.3.4 环境验证过的版本；重新编译后建议先在测试设备验证再替换。
-
-## deb 安装（推荐）
-
-构建插件 deb（不依赖主机上的 `dpkg-deb`）：
+构建不依赖主机上的 `dpkg-deb`：
 
 ```sh
 cd ctlte_ims_fix
 ./build_deb.sh
-# 输出：dist/ctlte_ims_fix_1.0.7_iphoneos-arm.deb
+# 输出：dist/ctlte_ims_fix_1.0.8_iphoneos-arm.deb
 ```
 
 设备上安装（Zebra/Filza 安装，或 SSH 执行）：
 
 ```sh
-/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.7_iphoneos-arm.deb
+/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.8_iphoneos-arm.deb
 ```
 
-deb 包含：
-- `var/stash/_.ioxH0C/DynamicLibraries/ctlte_ims.dylib` 与 `.plist`（只注入 `CommCenter`）
-- `/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle`（完整 50.0 base + 最终 carrier/override）
-- `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（overlay fallback）
-- `/usr/share/ctlte_ims_fix/ctlte_setstatusbar`（刷新状态栏运营商名称缓存）
+deb 包 ID 为 `com.ctlte.imsfix`，版本 `1.0.8`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。包含：
+
+- `/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle`（带官方签名的 50.0 base + 最终 carrier/override）
+- `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（完整 merged overlay 兜底）
+- `/usr/share/ctlte_ims_fix/ctlte_setstatusbar`、`ctlte_syncprefs`（刷新运营商名称缓存与偏好域）
 - `/usr/share/ctlte_ims_fix/stock_24_bundle.tar`（原厂 24.0 bundle，供换卡自动恢复使用）
 - `/Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist`（launchd WatchPaths 事件触发，无轮询、无常驻循环）
-- 安装后脚本会覆盖为 50.0 系统 bundle、清理 helper 缓存并重建 overlay/偏好链接、刷新状态栏缓存、重启 CommCenter 并 respring SpringBoard（不做整机重启）。
+- 安装后脚本会安装 50.0 系统 bundle、移除旧版 `ctlte_ims` tweak（若从 `<= 1.0.7` 升级）、清理 helper 缓存并让其重建 overlay/偏好链接、刷新状态栏缓存、重启 `CommCenter` 并 respring `SpringBoard`（不做整机重启）。
 
-deb 的包 ID 为 `com.ctlte.imsfix`，版本 `1.0.7`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。安装后如无服务，开关一次飞行模式并等 1–3 分钟。
+安装后如偶发无服务，开关一次飞行模式并等待 1–3 分钟；在基带状态已卡死时，需要一次整机重启才能完全恢复。
 
-### 换卡自动恢复（1.0.7）
+## 换卡自动恢复
 
-- launchd job `com.ctlte.imsfix.swapwatch` 使用 `WatchPaths` 监听 `Carrier Bundles/Overlay` 和 `Preferences` 目录，事件驱动，无常驻进程和轮询，因此对续航无持续影响。
+- launchd job `com.ctlte.imsfix.swapwatch` 使用 `WatchPaths` 监听 `Carrier Bundles/Overlay` 和 `Preferences` 目录，事件驱动，无常驻进程和轮询，对续航无持续影响。
 - 插入联通/移动等非电信 SIM 时脚本只更新状态记录，不做恢复；
-- 切回电信 SIM（carrier 目标包含 46011，含移动 46007 等其他 SIM 切回）且检测到目标变化时，脚本自动执行轻量恢复：恢复原厂 24.0 bundle → 等 15 秒（期间不重启 CommCenter）→ 写回 50.0 基础 bundle + 配置 → 清理缓存/重建 overlay/偏好链接 → 刷新 `StatusBarImages` 缓存 → **仅在最后重启一次 CommCenter**。不重启 SpringBoard（不会触发可见注销/respring），**不会调用 dpkg**；恢复期间用锁文件防止重复触发。
+- 切回电信 SIM（carrier 目标包含 `46011`）且检测到目标变化时，脚本自动执行轻量恢复：恢复原厂 24.0 bundle → 等 15 秒（期间不重启 CommCenter）→ 写回带官方签名的 50.0 基础 bundle → 清理缓存并让 helper 重建 merged overlay/偏好链接 → 刷新 `StatusBarImages` 缓存 → **仅在最后重启一次 CommCenter**。不重启 SpringBoard，**不会调用 dpkg**；恢复期间用锁文件防止重复触发。
 - 脚本对 `/var/mobile/...` 与 `/private/var/mobile/...` 两种同义路径做归一化，避免 helper 改写符号链接路径拼写后被误判为再次换卡而重复触发恢复。
-- 已通过实际换卡测试：联通卡切回电信卡后无需手动操作即可恢复信号。
-
 
 ## SSH 部署脚本（备用）
 
@@ -160,7 +116,7 @@ cd ctlte_ims_fix
 # 从 iOS 9.3.4 原厂 24.0 bundle 恢复干净基线（不会自动部署；需要时再执行 deploy）
 ./deploy.sh restore-stock /path/to/bundle_24.0_original.tar
 
-# 部署完整 50.0 base bundle + 最终配置 + ctlte_ims tweak
+# 部署带官方签名的 50.0 基础 bundle + 最终配置
 ./deploy.sh deploy
 ```
 
@@ -172,27 +128,11 @@ cd ctlte_ims_fix
 SSH_TARGET=root@IP     默认 root@127.0.0.1
 SSH_PORT=2222          默认 2222
 SSH_PASSWORD=...       设备 root 密码；留空则使用交互式 SSH/密钥
-DYLIB_PATH=...         默认 prebuilt/ctlte_ims.dylib
 ```
 
-说明：`deploy.sh deploy` 每次都会从 `carrier/ChinaTelecom_USIM_cn_50.0_base.tar` 重新安装完整 50.0 基础 bundle，再覆盖最终 carrier/override，因此不会依赖设备上旧的残余配置。脚本只做 `killall -9 CommCenter`，不做整机重启。
+说明：`deploy.sh deploy` 每次都会从 `carrier/ChinaTelecom_USIM_cn_50.0_base.tar` 重新安装带官方签名的 50.0 基础 bundle，再覆盖最终 carrier/override，因此不会依赖设备上旧的残余配置。脚本只做 `killall -9 CommCenter`，不做整机重启。
 
 ## 设备部署路径
-
-动态库（MobileSubstrate）：
-
-```text
-/var/stash/_.ioxH0C/DynamicLibraries/ctlte_ims.dylib
-/var/stash/_.ioxH0C/DynamicLibraries/ctlte_ims.plist
-```
-
-`ctlte_ims.plist` 内容只注入 `CommCenter`：
-
-```text
-{ Filter = { Executables = ("CommCenter"); }; }
-```
-
-运营商配置：
 
 ```text
 carrier/ChinaTelecom_USIM_cn_carrier.plist

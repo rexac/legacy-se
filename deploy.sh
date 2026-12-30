@@ -11,8 +11,6 @@
 #   SSH_PORT     default 2222
 #   SSH_PASSWORD optional password (used with sshpass; empty = interactive/key auth)
 #   SSHPASS_BIN  optional explicit path to sshpass
-#   DYLIB_PATH   optional explicit path to a built ctlte_ims.dylib
-#                (default: prebuilt/ctlte_ims.dylib)
 #
 # The device is expected to be jailbroken with root SSH available on port 2222
 # (for example through iproxy). Whole-device reboot is never performed here.
@@ -24,7 +22,6 @@ SSH_TARGET="${SSH_TARGET:-root@127.0.0.1}"
 SSH_PORT="${SSH_PORT:-2222}"
 SSH_PASSWORD="${SSH_PASSWORD:-}"
 SSHPASS_BIN="${SSHPASS_BIN:-}"
-DYLIB_PATH="${DYLIB_PATH:-}"
 
 DRY_RUN=0
 RELOAD=1
@@ -42,10 +39,9 @@ BASE_BUNDLE_TAR="$ROOT_DIR/carrier/ChinaTelecom_USIM_cn_50.0_base.tar"
 FINAL_CARRIER="$ROOT_DIR/carrier/ChinaTelecom_USIM_cn_carrier.plist"
 FINAL_OVERRIDE="$ROOT_DIR/carrier/ChinaTelecom_USIM_cn_overrides_N69.plist"
 FINAL_OVERLAY="$ROOT_DIR/carrier/device+carrier+46011+N69AP+50.0.plist"
-TWEAK_PLIST="$ROOT_DIR/src/ctlte_ims.plist"
 
 usage() {
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -179,31 +175,15 @@ check_ccpatch_safe
 
 case "$MODE" in
     deploy)
-        if [[ -z "$DYLIB_PATH" ]]; then
-            if [[ -f "$ROOT_DIR/prebuilt/ctlte_ims.dylib" ]]; then
-                DYLIB_PATH="$ROOT_DIR/prebuilt/ctlte_ims.dylib"
-            elif [[ -f "$ROOT_DIR/build/ctlte_ims.dylib" ]]; then
-                DYLIB_PATH="$ROOT_DIR/build/ctlte_ims.dylib"
-            else
-                echo "ERROR: no dylib found; run 'make' or set DYLIB_PATH" >&2
-                exit 1
-            fi
-        fi
-
-        require_local "$DYLIB_PATH"
-        require_local "$TWEAK_PLIST"
         require_local "$BASE_BUNDLE_TAR"
         require_local "$FINAL_CARRIER"
         require_local "$FINAL_OVERRIDE"
         require_local "$FINAL_OVERLAY"
         require_local "$ROOT_DIR/prebuilt/ctlte_setstatusbar"
+        require_local "$ROOT_DIR/packaging/swap_recover.sh"
 
         BACKUP_DIR="/var/root/ctlte_ims_fix_backup/$(date +%Y%m%d-%H%M%S)"
 
-        if [[ -n "$(command -v shasum || true)" ]]; then
-            echo "Dylib: $DYLIB_PATH"
-            echo "SHA-256: $(shasum -a 256 "$DYLIB_PATH" | awk '{print $1}')"
-        fi
         echo "Backup on device: $BACKUP_DIR"
 
         BACKUP_SCRIPT=$(cat <<EOF
@@ -213,8 +193,6 @@ mkdir -p "\$B"
 if [ -d "$BUNDLE_DIR" ]; then
     tar -cf "\$B/ChinaTelecom_USIM_cn.bundle.tar" -C "$BUNDLE_PARENT" ChinaTelecom_USIM_cn.bundle
 fi
-if [ -e "$DYLIB_DIR/ctlte_ims.dylib" ]; then cp -a "$DYLIB_DIR/ctlte_ims.dylib" "\$B/ctlte_ims.dylib"; fi
-if [ -e "$DYLIB_DIR/ctlte_ims.plist" ]; then cp -a "$DYLIB_DIR/ctlte_ims.plist" "\$B/ctlte_ims.plist"; fi
 if [ -e "$OVERLAY_FILE" ]; then cp -a "$OVERLAY_FILE" "\$B/device+carrier+46011+N69AP+50.0.plist"; fi
 echo "Backup written to \$B"
 EOF
@@ -248,10 +226,8 @@ EOF
         upload "$FINAL_OVERRIDE" "$BUNDLE_DIR/overrides_N69.plist"
         run_remote "chown 0:0 '$BUNDLE_DIR/carrier.plist' '$BUNDLE_DIR/overrides_N69.plist' && chmod 644 '$BUNDLE_DIR/carrier.plist' '$BUNDLE_DIR/overrides_N69.plist' && echo 'Carrier conf pushed'"
 
-        # Install tweak.
-        upload "$DYLIB_PATH" "$DYLIB_DIR/ctlte_ims.dylib"
-        upload "$TWEAK_PLIST" "$DYLIB_DIR/ctlte_ims.plist"
-        run_remote "chown 0:0 '$DYLIB_DIR/ctlte_ims.dylib' '$DYLIB_DIR/ctlte_ims.plist' && chmod 755 '$DYLIB_DIR/ctlte_ims.dylib' && chmod 644 '$DYLIB_DIR/ctlte_ims.plist' && echo 'Tweak pushed'"
+        # Remove the legacy hardcoded QMI profile tweak if present.
+        run_remote "rm -f '$DYLIB_DIR/ctlte_ims.dylib' '$DYLIB_DIR/ctlte_ims.plist' '$DYLIB_DIR/ctlte_ims.dylib.off_diag' '$DYLIB_DIR/ctlte_ims.plist.off_diag' && echo 'Legacy tweak removed'"
 
         # Clear helper-managed carrier caches so CommCenterMobileHelper
         # regenerates Overlay and preferences symlinks from the new bundle.

@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 PKG_ID = "com.ctlte.imsfix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"ctlte_ims_fix_{VERSION}_{ARCH}.deb"
@@ -97,16 +97,13 @@ def copy_tree(src: Path, dst: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dylib", default=str(ROOT / "prebuilt" / "ctlte_ims.dylib"))
     ap.add_argument("--out", default=str(ROOT / "dist" / OUT_NAME))
     args = ap.parse_args()
 
-    dylib = Path(args.dylib)
     base_tar = ROOT / "carrier" / "ChinaTelecom_USIM_cn_50.0_base.tar"
     carrier = ROOT / "carrier" / "ChinaTelecom_USIM_cn_carrier.plist"
     override = ROOT / "carrier" / "ChinaTelecom_USIM_cn_overrides_N69.plist"
     overlay = ROOT / "carrier" / "device+carrier+46011+N69AP+50.0.plist"
-    plist = ROOT / "src" / "ctlte_ims.plist"
     setstatusbar = ROOT / "prebuilt" / "ctlte_setstatusbar"
     syncprefs = ROOT / "prebuilt" / "ctlte_syncprefs"
     stock_tar = ROOT / "carrier" / "ChinaTelecom_USIM_cn_24.0_stock.tar"
@@ -114,7 +111,7 @@ def main():
     swapwatch_plist = ROOT / "packaging" / "com.ctlte.imsfix.swapwatch.plist"
     postinst = ROOT / "packaging" / "postinst"
 
-    for f in (dylib, base_tar, carrier, override, overlay, plist, setstatusbar, syncprefs, stock_tar, swap_recover, swapwatch_plist, postinst):
+    for f in (base_tar, carrier, override, overlay, setstatusbar, syncprefs, stock_tar, swap_recover, swapwatch_plist, postinst):
         if not f.is_file():
             raise SystemExit(f"missing build input: {f}")
 
@@ -124,14 +121,6 @@ def main():
         ctrl_root = tmp / "control"
         data_root.mkdir()
         ctrl_root.mkdir()
-
-        # Tweak files installed directly into Substrate's DynamicLibraries.
-        lib_dir = data_root / "var/stash/_.ioxH0C/DynamicLibraries"
-        lib_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(dylib, lib_dir / "ctlte_ims.dylib")
-        os.chmod(lib_dir / "ctlte_ims.dylib", 0o755)
-        shutil.copy2(plist, lib_dir / "ctlte_ims.plist")
-        os.chmod(lib_dir / "ctlte_ims.plist", 0o644)
 
         # Payload data for postinst (outside /System so dpkg removal does not
         # delete the system carrier bundle).
@@ -191,7 +180,7 @@ def main():
 Name: ctlte_ims_fix
 Version: {VERSION}
 Architecture: {ARCH}
-Description: iOS 9.3.4 China Telecom VoLTE fix (ctlte_ims tweak + carrier config)
+Description: iOS 9.3.4 China Telecom VoLTE fix (signed carrier config + recovery)
 Maintainer: local
 Author: local
 Section: Tweaks
