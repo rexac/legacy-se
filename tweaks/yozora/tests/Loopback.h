@@ -13,5 +13,7 @@
 @property(atomic, readonly) BOOL cookieReturned;
 @property(atomic, copy, readonly) NSString *initialUserAgent;
 @property(atomic, copy, readonly) NSString *redirectUserAgent;
+@property(atomic, copy, readonly) NSString *initialLanguage;
+@property(atomic, copy, readonly) NSString *redirectLanguage;
 @property(atomic, copy, readonly) NSString *reportedEngine;
 @end

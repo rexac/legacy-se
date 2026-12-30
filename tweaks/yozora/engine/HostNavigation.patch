@@ -34,6 +34,8 @@
      core.progress = 0.05f;
      ResourceRequest request(WTF::move(url));
 -    request.setTimeoutInterval(30);
++    prepareHostRequest(core, request, kind == LoadKind::Reload ? NavigationType::Reload
++        : kind == LoadKind::History ? NavigationType::BackForward : NavigationType::Other);
 +    if (input)
 +        input->apply(request);
 +    else
@@ -43,8 +45,6 @@
      else if (kind == LoadKind::History)
          request.setCachePolicy(ResourceRequestCachePolicy::ReturnCacheDataElseLoad);
 -    FrameLoadRequest load(*frame, WTF::move(request));
-+    setHostNavigationType(core, kind == LoadKind::Reload ? NavigationType::Reload
-+        : kind == LoadKind::History ? NavigationType::BackForward : NavigationType::Other);
 +    FrameLoadRequest load(*frame, WTF::move(request), WTF::move(substitute));
      load.setIsRequestFromClientOrUserInput();
      frame->loader().load(WTF::move(load));

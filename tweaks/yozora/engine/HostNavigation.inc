@@ -46,6 +46,7 @@ struct LSPageObserver {
     LSDocumentHistory<WebCore::SubstituteData> documents { };
     std::string initialURL { };
     std::string userAgent { };
+    std::string language { };
     WebCore::NavigationType hostNavigationType { WebCore::NavigationType::Other };
 };
 
@@ -88,11 +89,17 @@ static auto& pageObservers()
     return *observers;
 }
 
-static void setHostNavigationType(yozora_core& core, WebCore::NavigationType type)
+static void prepareHostRequest(yozora_core& core, WebCore::ResourceRequest& request, WebCore::NavigationType type)
 {
     auto entry = pageObservers().find(&core);
-    if (entry != pageObservers().end())
-        entry->second.hostNavigationType = type;
+    if (entry == pageObservers().end())
+        return;
+    entry->second.hostNavigationType = type;
+    const auto& language = entry->second.language;
+    if (!language.empty() && request.url().protocolIsInHTTPFamily()) {
+        using namespace WTF::StringLiterals;
+        request.setHTTPHeaderField("Accept-Language"_s, String::fromUTF8(language.c_str()));
+    }
 }
 
 extern "C" void LSObserve(yozora_core* core, LSObserver callback, void* owner)
@@ -125,12 +132,13 @@ const char* LSCustomUserAgent(yozora_core& core)
 }
 
 extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObserver action, LSPolicyObserver response,
-    const char* userAgent)
+    const char* userAgent, const char* language)
 {
     char clean[YOZORA_USER_AGENT_MAX + 1] { };
     if (userAgent)
         yozora_user_agent_normalize(userAgent, clean, sizeof clean);
-    YozoraCoreThread::post([core, generation, action, response, agent = std::string(clean)] {
+    YozoraCoreThread::post([core, generation, action, response, agent = std::string(clean),
+                              preferred = std::string(language ? language : "")] {
         cancelPolicies(core);
         auto entry = pageObservers().find(core);
         if (entry != pageObservers().end()) {
@@ -138,6 +146,7 @@ extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObser
             entry->second.action = action;
             entry->second.response = response;
             entry->second.userAgent = agent;
+            entry->second.language = preferred;
             entry->second.hostNavigationType = WebCore::NavigationType::Other;
         }
     });

@@ -278,6 +278,8 @@ async def watch_log(device, duration):
                         r"|action request GET=[01] cookies=[01] body=[01] agent=[01] customAgent=[01] referer=[01] origin=[01]"
                         r" external=(?:-1|[01]) appLinks=(?:-1|[01]) userInitiated=(?:-1|[01])"
                         r"|action headers accept=[01] language=[01] cacheControl=[01] pragma=[01]"
+                        r"|action reply main=[01] synchronous=[01]"
+                        r"|original URL present=[01] request=[01] current=[01]"
                         r"|(?:system (?:action|reload) decision|redirect decision|native action declined policy)=-?[0-9]{1,3})", reason):
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:

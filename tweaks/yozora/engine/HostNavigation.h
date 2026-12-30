@@ -77,7 +77,8 @@ typedef struct {
 
 typedef void (*LSPolicyObserver)(void *, uint64_t, const LSPolicy *);
 void LSObserve(yozora_core *, LSObserver, void *);
-void LSNextLoad(yozora_core *, uint64_t, LSPolicyObserver, LSPolicyObserver, const char *userAgent);
+void LSNextLoad(yozora_core *, uint64_t, LSPolicyObserver, LSPolicyObserver, const char *userAgent,
+                const char *language);
 void LSResolvePolicy(uint64_t, int allow);
 void LSCancelPolicies(yozora_core *);
 void LSUnobserve(yozora_core *);

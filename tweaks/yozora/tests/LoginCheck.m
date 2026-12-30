@@ -73,6 +73,11 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     _report.text = @"Opening sign-in page";
     CGRect frame = UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(84, 0, 0, 0));
     _request = submit ? _fixture.submission : [NSURLRequest requestWithURL:_fixture.start];
+    if (!submit && !wk && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
+        NSMutableURLRequest *custom = [_request mutableCopy];
+        [custom setValue:@"fr-CA, fr;q=0.8" forHTTPHeaderField:@"Accept-Language"];
+        _request = custom;
+    }
     if (wk) {
         WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
@@ -102,7 +107,8 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
         WKSecurityOrigin *origin = action.targetFrame.securityOrigin;
         WKBackForwardListItem *current = view.backForwardList.currentItem;
-        _allowedReload = [current.URL isEqual:_fixture.destination] && [current.initialURL isEqual:_request.URL] &&
+        _allowedReload = [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject] &&
+            [current.URL isEqual:_fixture.destination] && [current.initialURL isEqual:_request.URL] &&
             !view.backForwardList.backItem && !view.backForwardList.forwardItem &&
             action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
             request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData &&
@@ -115,7 +121,8 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         return;
     }
     if (view == _host && [request.URL isEqual:_fixture.destination] && [_request.HTTPMethod isEqual:@"GET"]) {
-        _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect;
+        _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect &&
+            [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject];
         decide(_allowedRedirect ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         return;
     }
@@ -212,7 +219,9 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         });
     } else if (!post && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
         NSString *stage = wk ? @"wk-return" : @"ui-return";
-        if (!_ready || !agentOK || !_fixture.cookieReturned || ![engine isEqual:@"Yozora"]) {
+        NSString *language = [_request valueForHTTPHeaderField:@"Accept-Language"] ?: NSLocale.preferredLanguages.firstObject;
+        BOOL languageOK = [_fixture.initialLanguage isEqual:language] && [_fixture.redirectLanguage isEqual:language];
+        if (!_ready || !agentOK || !languageOK || !_fixture.cookieReturned || ![engine isEqual:@"Yozora"]) {
             SEReport(stage, @"failed");
             return;
         }
@@ -243,7 +252,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL passed = _allowedReload && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
         [_events isEqual:@[@"start", @"commit", @"finish"]] && [agent isEqual:expectedAgent] &&
         [_fixture.redirectUserAgent isEqual:expectedAgent] && _fixture.returnRequests == _reloadStage + 1 &&
-        _fixture.submissions == 1;
+        [_fixture.redirectLanguage isEqual:NSLocale.preferredLanguages.firstObject] && _fixture.submissions == 1;
     if (passed && _reloadStage == 1) [self reloadWithAgent:CustomAgent fromOrigin:YES];
     else SEReport(@"post", passed ? @"passed" : @"failed");
 }

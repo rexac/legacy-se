@@ -638,7 +638,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 - (void)prepareLoad {
     _callbackURL = nil;
     LSNextLoad(_core, _generation + 1, self.requestPolicy ? DecidePolicy : NULL,
-               self.responsePolicy ? DecidePolicy : NULL, self.customUserAgent.UTF8String);
+               self.responsePolicy ? DecidePolicy : NULL, self.customUserAgent.UTF8String,
+               [NSLocale.preferredLanguages.firstObject UTF8String]);
     if (self.handlerNames.count) {
         NSData *json = [NSJSONSerialization dataWithJSONObject:self.handlerNames options:0 error:nil];
         NSString *names = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];

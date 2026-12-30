@@ -91,6 +91,11 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 #if !LS_SYSTEM_WIDE
 static __weak WKWebView *policyView;
 
+static void LogDecisionContext(WKWebView *view) {
+    BOOL main = NSThread.isMainThread;
+    NSLog(@"LegacySE: WK action reply main=%d synchronous=%d", main, main && policyView == view);
+}
+
 void LSRecordPolicyRead(UIView *view, SEL selector) {
     if (NSThread.isMainThread && view == policyView)
         NSLog(@"LegacySE: WK policy read %@", NSStringFromSelector(selector));
@@ -128,6 +133,13 @@ static void LogNativeFrames(WKWebView *view, WKNavigationAction *action) {
           [item.URL isEqual:current], [item.initialURL isEqual:current],
           view.canGoBack, view.canGoForward, view.isLoading, view.estimatedProgress >= 1);
     NSString *agent = [request valueForHTTPHeaderField:@"User-Agent"];
+    SEL originalSelector = NSSelectorFromString(@"_originalURL");
+    if ([action respondsToSelector:originalSelector]) {
+        IMP getter = [action methodForSelector:originalSelector];
+        NSURL *original = ((NSURL *(*)(id, SEL))getter)(action, originalSelector);
+        NSLog(@"LegacySE: WK original URL present=%d request=%d current=%d",
+              original != nil, [original isEqual:request.URL], [original isEqual:current]);
+    }
     NSLog(@"LegacySE: WK action request GET=%d cookies=%d body=%d agent=%d customAgent=%d referer=%d origin=%d external=%ld appLinks=%ld userInitiated=%ld",
           [request.HTTPMethod isEqual:@"GET"], request.HTTPShouldHandleCookies,
           request.HTTPBody != nil || request.HTTPBodyStream != nil, agent.length != 0,
@@ -193,7 +205,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         }
         WKWebView *previous = policyView;
         policyView = view;
+        __weak WKWebView *observedView = view;
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
+            LogDecisionContext(observedView);
             NSLog(@"LegacySE: WK system action decision=%ld", (long)policy);
             decide(policy);
         }];
@@ -233,6 +247,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     __weak WKWebView *weakView = view;
     __block BOOL answered = NO;
     [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
+#if !LS_SYSTEM_WIDE
+        LogDecisionContext(weakView);
+#endif
         dispatch_async(dispatch_get_main_queue(), ^{
             if (answered) return;
             answered = YES;

@@ -11,6 +11,8 @@
 @property(atomic, readwrite) BOOL cookieReturned;
 @property(atomic, copy, readwrite) NSString *initialUserAgent;
 @property(atomic, copy, readwrite) NSString *redirectUserAgent;
+@property(atomic, copy, readwrite) NSString *initialLanguage;
+@property(atomic, copy, readwrite) NSString *redirectLanguage;
 @property(atomic, copy, readwrite) NSString *reportedEngine;
 @property(atomic, readwrite) NSUInteger submissions;
 @property(atomic, readwrite) NSUInteger returnRequests;
@@ -53,6 +55,7 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
     }
     if (!received && (get || post)) {
         fixture.initialUserAgent = fields[@"user-agent"];
+        fixture.initialLanguage = fields[@"accept-language"];
         return [NSString stringWithFormat:@"HTTP/1.1 302 Found\r\n%@Location: %@/return\r\n"
                 "Set-Cookie: %@; Path=%@/; HttpOnly; Max-Age=60\r\nContent-Length: 0\r\n\r\n",
                 headers, path, cookie, path];
@@ -63,6 +66,7 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
     fixture.cookieReturned = received;
     fixture.returnRequests++;
     fixture.redirectUserAgent = fields[@"user-agent"];
+    fixture.redirectLanguage = fields[@"accept-language"];
     NSString *html = received ? [NSString stringWithFormat:
         @"<meta name=viewport content='width=device-width'><title>Cookie OK</title>"
         "<a style='display:block;padding:20px' href='legacy-se-test://signin/return?state=%@'>Return to app</a>"

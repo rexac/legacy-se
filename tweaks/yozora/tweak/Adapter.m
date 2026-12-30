@@ -583,8 +583,9 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
             if (selector == @selector(reloadFromOrigin) && loadSystemRequest &&
                 ([scheme isEqual:@"http"] || [scheme isEqual:@"https"]) &&
                 [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
-                NSURLRequest *request = [NSURLRequest requestWithURL:url
+                NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
+                [request setValue:NSLocale.preferredLanguages.firstObject forHTTPHeaderField:@"Accept-Language"];
                 return LSAuthorizeRequest(host, request, page,
                                           ^BOOL(WKWebView *view, WKNavigation *identity) {
                     if (Engine(view) != page) return NO;
