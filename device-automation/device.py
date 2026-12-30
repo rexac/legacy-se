@@ -261,11 +261,14 @@ async def watch_log(device, duration):
                                   "WK response policy requested", "WK response allowed", "WK response declined",
                                   "WK provisional load", "WK document committed", "WK load finished",
                                   "WK load cancelled", "WK load failed",
+                                  "WK reload adapted", "WK reload native",
+                                  "WK reloadFromOrigin adapted", "WK reloadFromOrigin native",
                                   "using system script preferences", "WK user scripts configured",
                                   "using system file access scope", "using system document loader",
                                   "using system private data store",
                                   "using system frame message handlers",
-                                  "engine unavailable, using system navigation", "page attached"}:
+                                  "engine unavailable, using system navigation", "page attached"} or re.fullmatch(
+                        r"WK (?:native|adapted) action type=[-0-9]{1,3} main=[01] sameURL=[01] cache=[0-9]{1,2}", reason):
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
         pass

@@ -506,6 +506,8 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
         method_setImplementation(method, imp_implementationWithBlock(^WKNavigation *(WKWebView *host) {
             LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
+            if (selector == @selector(reload) || selector == @selector(reloadFromOrigin))
+                NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
             page.customUserAgent = host.customUserAgent;
             return perform(page) ? StartWK(host, page, nil) : nil;
