@@ -510,7 +510,16 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
             LSEngineView *page = Engine(host);
             if (selector == @selector(reload) || selector == @selector(reloadFromOrigin))
                 NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
-            if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            if (!page) {
+#if !LS_SYSTEM_WIDE
+                if (selector == @selector(reloadFromOrigin)) LSObserveSystemReload(host);
+#endif
+                WKNavigation *navigation = ((id (*)(id, SEL))original)(host, selector);
+#if !LS_SYSTEM_WIDE
+                if (!navigation) LSCancelAuthorization(host);
+#endif
+                return navigation;
+            }
             page.customUserAgent = host.customUserAgent;
             NSURL *url = page.URL;
             NSString *scheme = url.scheme.lowercaseString;

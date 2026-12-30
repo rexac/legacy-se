@@ -23,6 +23,9 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) NSURLRequest *request;
 @property(nonatomic, copy) BOOL (^start)(WKWebView *, WKNavigation *);
 @property(nonatomic) BOOL reload;
+#if !LS_SYSTEM_WIDE
+@property(nonatomic) BOOL observeOnly;
+#endif
 @end
 
 static char authorizationKey;
@@ -58,6 +61,17 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
            [request.HTTPMethod isEqual:initial.HTTPMethod];
 }
 
+#if !LS_SYSTEM_WIDE
+static void LogNativeFrames(WKWebView *view, WKNavigationAction *action) {
+    NSURL *current = view.URL;
+    NSURLRequest *request = action.request;
+    NSLog(@"LegacySE: WK action frames source=%d sourceMain=%d target=%d document=%d headers=%lu",
+          [action.sourceFrame.request.URL isEqual:current], action.sourceFrame.isMainFrame,
+          [action.targetFrame.request.URL isEqual:current], [request.mainDocumentURL isEqual:current],
+          (unsigned long)request.allHTTPHeaderFields.count);
+}
+#endif
+
 void LSCancelAuthorization(UIView *view) {
     LSAuthorization *gate = objc_getAssociatedObject(view, &authorizationKey);
     if (!gate) return;
@@ -78,6 +92,22 @@ void LSCancelAuthorization(UIView *view) {
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     id<WKNavigationDelegate> delegate = self.delegate;
+#if !LS_SYSTEM_WIDE
+    if (self.observeOnly) {
+        LSCancelAuthorization(view);
+        LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
+        LogNativeFrames(view, action);
+        if (![delegate respondsToSelector:_cmd]) {
+            decide(WKNavigationActionPolicyAllow);
+            return;
+        }
+        [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
+            NSLog(@"LegacySE: WK system reload decision=%ld", (long)policy);
+            decide(policy);
+        }];
+        return;
+    }
+#endif
     if (![delegate respondsToSelector:_cmd]) {
         LSCancelAuthorization(view);
         decide(WKNavigationActionPolicyCancel);
@@ -96,6 +126,9 @@ void LSCancelAuthorization(UIView *view) {
     view.navigationDelegate = delegate;
     if (self.reload) MarkReloadAction(action);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
+#if !LS_SYSTEM_WIDE
+    if (self.reload) LogNativeFrames(view, action);
+#endif
     NSLog(@"LegacySE: WK native action requested");
     __weak WKWebView *weakView = view;
     __block BOOL answered = NO;
@@ -122,14 +155,28 @@ void LSCancelAuthorization(UIView *view) {
 }
 @end
 
-WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, BOOL reload,
-                                 BOOL (^start)(WKWebView *, WKNavigation *)) {
+static LSAuthorization *InstallAuthorization(WKWebView *view) {
     LSAuthorization *gate = [LSAuthorization new];
     gate.delegate = view.navigationDelegate;
+    objc_setAssociatedObject(view, &authorizationKey, gate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return gate;
+}
+
+#if !LS_SYSTEM_WIDE
+void LSObserveSystemReload(WKWebView *view) {
+    if (![view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) return;
+    LSAuthorization *gate = InstallAuthorization(view);
+    gate.observeOnly = YES;
+    view.navigationDelegate = gate;
+}
+#endif
+
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, BOOL reload,
+                                 BOOL (^start)(WKWebView *, WKNavigation *)) {
+    LSAuthorization *gate = InstallAuthorization(view);
     gate.request = request;
     gate.start = start;
     gate.reload = reload;
-    objc_setAssociatedObject(view, &authorizationKey, gate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     view.navigationDelegate = gate;
     gate.navigation = ((WKNavigation *(*)(id, SEL, id))load)(view, @selector(loadRequest:), request);
     if (!gate.navigation) LSCancelAuthorization(view);

@@ -268,7 +268,9 @@ async def watch_log(device, duration):
                                   "using system private data store",
                                   "using system frame message handlers",
                                   "engine unavailable, using system navigation", "page attached"} or re.fullmatch(
-                        r"WK (?:native|adapted) action type=[-0-9]{1,3} main=[01] sameURL=[01] cache=[0-9]{1,2}", reason):
+                        r"WK (?:(?:native|adapted) action type=-?[0-9]{1,3} main=[01] sameURL=[01] cache=[0-9]{1,2}"
+                        r"|action frames source=[01] sourceMain=[01] target=[01] document=[01] headers=[0-9]{1,3}"
+                        r"|system reload decision=-?[0-9]{1,3})", reason):
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
         pass
