@@ -55,13 +55,15 @@ requestAnimationFrame(function() {
 
 
 @asynccontextmanager
-async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False):
+async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False):
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     if navigate:
         page = page.replace(b"report('tap')", b"location.assign('/" + session.encode("ascii") + b"/next')")
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
     start = f"/{run_id}" if run_id else "/"
+    if redirect:
+        start = f"/{session}/index.html"
     events = asyncio.Queue()
     document_requests = []
 
@@ -74,6 +76,12 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
                     return
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
+                    return
+                if redirect and path == "/":
+                    document_requests.append(path)
+                    writer.write(b"HTTP/1.1 302 Found\r\nLocation: " + start.encode("ascii") +
+                                 b"\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+                    await writer.drain()
                     return
                 agent = next((line.partition(b":")[2].strip() for line in lines
                               if line.lower().startswith(b"user-agent:")), b"")
@@ -145,7 +153,7 @@ def address_keyboard(data):
     return None
 
 
-async def exercise(device, args, events, observed):
+async def exercise(device, args, events, observed, document_requests):
     if args.reload:
         # Only a callback from this run confirms that Alook restored the page.
         # The refresh button's position opens a scanner on the home screen.
@@ -177,6 +185,8 @@ async def exercise(device, args, events, observed):
             await asyncio.sleep(1.1)
         while not events.empty():
             events.get_nowait()
+        # Discard requests from Alook restoring the previous tab at startup.
+        document_requests.clear()
         yield [0.91, 0.96]
 
     for action in ("load", "navigated" if args.navigate else "tap"):
@@ -240,6 +250,8 @@ async def refresh_menu(device, args, tap, events, document_requests, expected):
     refresh = await locate_control(menu, "refresh")
     if not refresh:
         raise RuntimeError("Alook's Refresh control was not visible.")
+    if not document_requests:
+        raise RuntimeError("Missing the document request for the current Alook page.")
     target = document_requests[-1]
     if args.navigate and not target.endswith("/next"):
         raise RuntimeError("Expected the second Alook document before refreshing.")
@@ -314,13 +326,13 @@ async def run(args):
     action = "navigated" if args.navigate else "tap"
     expected_events = [f"load-{expected}", f"{action}-{expected}"]
     async with asyncio.timeout(120), usb_device() as device, fixture(
-        device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate
+        device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect
     ) as (events, document_requests):
         if args.restart:
             await check_display(device)
             await launch_app(device, "alook", True)
         observed = []
-        actions = exercise(device, args, events, observed)
+        actions = exercise(device, args, events, observed, document_requests)
         if args.tap_helper:
             async with app_taps(device, args, "alook") as tap:
                 reference = await snapshot(device)
@@ -342,7 +354,12 @@ async def run(args):
                     await tap(point, reference)
                 with private_file(args.directory / "events.json") as output:
                     result = {"callbacks": observed, "documentRequests": len(document_requests)}
+                    if args.redirect:
+                        result["redirectRequests"] = document_requests.count("/")
+                        result["destinationRequests"] = len(document_requests) - result["redirectRequests"]
                     output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
+                if args.redirect and (not result["redirectRequests"] or not result["destinationRequests"]):
+                    raise RuntimeError("Alook did not complete the HTTP 302 redirect.")
                 if args.menu_refresh and observed == expected_events:
                     await refresh_menu(device, args, tap, events, document_requests, expected)
         else:
@@ -358,7 +375,9 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
-    parser.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
+    navigation = parser.add_mutually_exclusive_group()
+    navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
+    navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
@@ -373,6 +392,8 @@ if __name__ == "__main__":
         parser.error("Use --tap-helper with --ssh-control.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
+    if options.redirect and (not options.tap_helper or options.scheme or options.reload):
+        parser.error("Use --redirect with --tap-helper and a fresh address-bar load.")
     if options.menu_refresh and (not options.tap_helper or options.scheme):
         parser.error("Use --menu-refresh with --tap-helper and the address-bar test.")
     if options.scheme and (options.reload or options.restart):

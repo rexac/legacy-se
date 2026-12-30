@@ -183,11 +183,14 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
 
+使用 `--redirect` 从地址栏发起 HTTP 302 跳转。每轮使用独立的目标路径，`events.json` 中的 `redirectRequests` 和 `destinationRequests` 分别记录入口和目标文档的请求数。加入 `--menu-refresh` 后，刷新检查要求再次请求目标文档并收到加载回调。
+
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
 
 ```sh
 python alook.py /tmp/alook-on
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart
 ```
