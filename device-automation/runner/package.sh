@@ -12,6 +12,11 @@ app="$scratch/Payload/LegacySE-Runner.app"
 tests="$app/PlugIns/LegacySE.xctest"
 mkdir -p "$tests" "$output"
 
+xcrun --sdk iphoneos clang -target "arm64-apple-ios$minimum_os" -Os -Wall -Wextra -Werror \
+    -Wl,-no_fixup_chains -framework CoreFoundation IOKit.tbd Tap.c -o "$output/se-tap"
+codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 "$output/se-tap"
+codesign --verify "$output/se-tap"
+
 write_info() {
     local path=$1 name=$2 identifier=$3 type=$4
     cat > "$path/Info.plist" <<PLIST
@@ -55,3 +60,4 @@ cd "$scratch"
 zip -qr "$output/LegacySE-Runner.ipa" Payload
 cd "$output"
 shasum -a 256 LegacySE-Runner.ipa > LegacySE-Runner.ipa.sha256
+shasum -a 256 se-tap > se-tap.sha256

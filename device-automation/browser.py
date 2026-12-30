@@ -207,7 +207,7 @@ async def preflight(device, report):
     await require_developer_image(device)
 
 
-async def check_previous_window(device, processes):
+async def current_report(device, processes):
     bundle = APPS["browser"]
     pid = await processes.process_identifier_for_bundle_identifier(bundle)
     if not pid:
@@ -217,8 +217,13 @@ async def check_previous_window(device, processes):
         if not await files.exists(path):
             return
         previous = plistlib.loads(await files.get_file_contents(path))
-    if (isinstance(previous, dict) and previous.get("pid") == pid
-            and previous.get("stage") in ("window", "inactive", "background", "no-key-window")):
+    if isinstance(previous, dict) and previous.get("pid") == pid:
+        return previous
+
+
+async def check_previous_window(device, processes):
+    previous = await current_report(device, processes)
+    if previous and previous.get("stage") in ("window", "inactive", "background", "no-key-window"):
         raise RuntimeError("The previous SE Browser window is still inactive. Leaving its process running.")
 
 

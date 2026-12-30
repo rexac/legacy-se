@@ -9,12 +9,13 @@ import logging
 from pathlib import Path
 import secrets
 import sys
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from PIL import Image
 
-from browser import check_previous_window, preflight
-from device import APPS, DvtProvider, ProcessControl, ScreenshotService, launch_app, private_file, usb_device
+from browser import check_previous_window, current_report, preflight
+from device import APPS, DvtProvider, ProcessControl, launch_app, private_file, usb_device
+from tap import snapshot, tap_session
 from ui import check_display, interact
 from usb_ssh import forward_loopback
 
@@ -104,24 +105,20 @@ def test_button(data):
 
 
 async def exercise(device, args, events, observed):
-    async def snapshot():
-        async with ScreenshotService(device) as screen:
-            return await screen.take_screenshot()
-
     if args.reload:
         # Only a callback from this run confirms that Alook restored the page.
         # The refresh button's position opens a scanner on the home screen.
         await asyncio.sleep(1)
-    if not args.reload or events.empty() or not test_button(await snapshot()):
+    if not args.reload or events.empty() or not test_button(await snapshot(device)):
         # First-generation SE, portrait, Alook 17.7 home and iOS English keyboard.
-        with Image.open(BytesIO(await snapshot())) as image:
+        with Image.open(BytesIO(await snapshot(device))) as image:
             if image.size != (640, 1136) or image.convert("L").getpixel((15, 87)) < 210:
                 raise RuntimeError("Expected the light Alook address bar on a portrait SE.")
         yield [0.32, 0.074]
         await asyncio.sleep(0.8)
         yield [0.06, 0.96]
         await asyncio.sleep(0.5)
-        with Image.open(BytesIO(await snapshot())) as image:
+        with Image.open(BytesIO(await snapshot(device))) as image:
             keyboard = image.convert("L")
             # The 1 key has a narrow vertical stem where the Q key is hollow.
             stem = keyboard.crop((33, 762, 37, 774))
@@ -153,7 +150,7 @@ async def exercise(device, args, events, observed):
             return
         print(event, flush=True)
         await asyncio.sleep(0.7)
-        image = await snapshot()
+        image = await snapshot(device)
         point = test_button(image)
         if not point:
             print("Alook test button is not in the foreground.")
@@ -166,26 +163,35 @@ async def exercise(device, args, events, observed):
 
 
 async def open_scheme(device, args):
+    await preflight(device, True)
     run_id = str(uuid4())
+    if args.scheme == "resume":
+        async with asyncio.timeout(12), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+            report = await current_report(device, processes)
+            if not report or report.get("stage") != "alook" or report.get("status") != "running":
+                raise RuntimeError("No pending Alook request in SE Browser.")
+            run_id = str(UUID(str(report.get("run"))))
     engine = "legacy" if args.system else "modern"
     expected = {f"load-{engine}", f"navigated-{engine}"}
     async with fixture(device, args.ssh_control, run_id) as events:
-        await preflight(device, True)
-        async with asyncio.timeout(35), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
-            await check_previous_window(device, processes)
-            environment = {"SE_REPORT": run_id, "SE_ALOOK": args.scheme}
-            async with asyncio.timeout(12):
+        if args.scheme != "resume":
+            async with asyncio.timeout(20), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+                await check_previous_window(device, processes)
+                environment = {"SE_REPORT": run_id, "SE_ALOOK": args.scheme}
                 await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
-            received = set()
-            try:
-                async with asyncio.timeout(18):
-                    while received != expected:
-                        event = await events.get()
-                        if event not in expected:
-                            raise RuntimeError(f"Expected {engine}, received {event}.")
-                        received.add(event)
-            except TimeoutError:
-                raise RuntimeError(f"Missing Alook events: {sorted(expected - received)}.") from None
+        print("Waiting for Alook. Choose Open if iOS asks to open the browser.", flush=True)
+        received = set()
+        try:
+            async with asyncio.timeout(120):
+                while received != expected:
+                    event = await events.get()
+                    if event not in expected:
+                        raise RuntimeError(f"Expected {engine}, received {event}.")
+                    received.add(event)
+        except TimeoutError:
+            raise RuntimeError(f"Missing Alook events: {sorted(expected - received)}. "
+                               "Use --scheme resume if the Open prompt is still visible.") from None
+        async with asyncio.timeout(12), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
             pid = await processes.process_identifier_for_bundle_identifier(APPS["alook"])
             if not pid:
                 raise RuntimeError("Alook exited before the result check.")
@@ -197,7 +203,7 @@ async def open_scheme(device, args):
 async def run(args):
     args.directory.mkdir(mode=0o700)
     if args.scheme:
-        async with asyncio.timeout(90), usb_device() as device:
+        async with asyncio.timeout(180), usb_device() as device:
             await open_scheme(device, args)
         return
     async with asyncio.timeout(120), usb_device() as device, fixture(device, args.ssh_control) as events:
@@ -206,7 +212,15 @@ async def run(args):
             await launch_app(device, "alook", True)
         observed = []
         actions = exercise(device, args, events, observed)
-        await interact(device, APPS["alook"], [], actions=actions)
+        if args.tap_helper:
+            async with tap_session(device, args) as tap:
+                async for point in actions:
+                    reference = await snapshot(device)
+                    if observed and test_button(reference) != point:
+                        raise RuntimeError("The Alook test button moved.")
+                    await tap(point, reference)
+        else:
+            await interact(device, APPS["alook"], [], actions=actions)
     expected = "legacy" if args.system else "modern"
     if observed != [f"load-{expected}", f"tap-{expected}"]:
         raise RuntimeError(f"Expected {expected} on load and tap, received {observed}.")
@@ -219,8 +233,11 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
-    parser.add_argument("--scheme", choices=("url", "host"), help="Check Alook URL opening and page navigation")
+    parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
+    parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
+    if options.tap_helper and (not options.ssh_control or options.scheme):
+        parser.error("Use --tap-helper with --ssh-control in address bar mode.")
     if options.scheme and (options.reload or options.restart):
         parser.error("Use --scheme for a running or newly opened host with the selected plugin version.")
     logging.disable(logging.CRITICAL)

@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Send one screenshot-checked tap to a paired portrait SE over USB SSH."""
+
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+from io import BytesIO
+import logging
+from pathlib import Path
+import sys
+from uuid import uuid4
+
+from PIL import Image, ImageChops
+
+from device import (
+    AfcService, DEVICE_MEDIA, ScreenshotService, device_script, display_power,
+    private_file, require_developer_image, usb_device, verify_artifact,
+)
+
+
+TAP = r"""
+umask 077
+scratch=$(mktemp -d /var/root/legacy-se-tap.XXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+cp "$5" "$scratch/se-tap"
+if command -v sha256sum >/dev/null; then
+    actual=$(sha256sum < "$scratch/se-tap")
+elif command -v shasum >/dev/null; then
+    actual=$(shasum -a 256 < "$scratch/se-tap")
+else
+    actual=$(openssl dgst -sha256 < "$scratch/se-tap")
+    actual=${actual##* }
+fi
+[ "${actual%% *}" = "$6" ] || fail 'Unexpected tap helper digest.'
+chmod 700 "$scratch/se-tap"
+"$scratch/se-tap" "$7" "$8"
+"""
+
+
+def frame(data):
+    with Image.open(BytesIO(data)) as image:
+        if image.size != (640, 1136):
+            raise RuntimeError("Expected a portrait SE screenshot.")
+        result = image.convert("RGB")
+    if result.crop((0, 60, 640, 1076)).convert("L").getextrema()[1] < 18:
+        raise RuntimeError("Black USB frame.")
+    return result
+
+
+async def snapshot(device):
+    if not all((await display_power(device)).values()):
+        raise RuntimeError("The display is inactive.")
+    async with asyncio.timeout(5), ScreenshotService(device) as screen:
+        data = await screen.take_screenshot()
+    frame(data)
+    return data
+
+
+def check_target(reference, current, x, y):
+    if not (0 < x < 1 and 40 / 1136 < y < 1):
+        raise ValueError("Choose a point inside the application.")
+    left, top = int(640 * x), int(1136 * y)
+    area = (max(0, left - 48), max(40, top - 36), min(640, left + 48), min(1136, top + 36))
+    diff = ImageChops.difference(frame(reference), frame(current)).convert("L")
+    for region in (diff.crop(area), diff.crop((0, 40, 640, 1136))):
+        if sum(region.histogram()[24:]) > region.width * region.height * 0.01:
+            raise RuntimeError("The displayed page changed. Capture a new reference before tapping.")
+
+
+@asynccontextmanager
+async def tap_session(device, args):
+    await require_developer_image(device)
+    path, digest = args.tap_helper
+    binary = Path(path)
+    verify_artifact(binary, digest)
+    remote = f"/.legacy-se-tap-{uuid4().hex}"
+
+    async def tap(point, reference):
+        x, y = point
+        check_target(reference, await snapshot(device), x, y)
+        async with asyncio.timeout(10):
+            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, str(x), str(y))
+
+    async with AfcService(device) as files:
+        try:
+            await files.set_file_contents(remote, binary.read_bytes())
+            yield tap
+        finally:
+            if await files.exists(remote):
+                await files.rm_single(remote)
+
+
+async def run(args):
+    reference = args.reference.read_bytes()
+    with private_file(args.result) as output:
+        async with usb_device() as device, tap_session(device, args) as tap:
+            await tap(args.point, reference)
+            await asyncio.sleep(0.8)
+            output.write(await snapshot(device))
+    print("Tap dispatched. Check the resulting screenshot.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference", type=Path)
+    parser.add_argument("result", type=Path)
+    parser.add_argument("point", type=float, nargs=2, help="Normalized x and y coordinates")
+    parser.add_argument("--tap-helper", required=True, nargs=2, metavar=("BINARY", "SHA256"))
+    parser.add_argument("--ssh-control", required=True, type=Path)
+    logging.disable(logging.CRITICAL)
+    try:
+        asyncio.run(run(parser.parse_args()))
+    except TimeoutError:
+        sys.exit("USB tap timed out. Check the current screen.")
+    except (OSError, RuntimeError, ValueError) as error:
+        sys.exit(f"USB tap: {error}")
