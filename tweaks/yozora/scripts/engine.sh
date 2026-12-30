@@ -161,16 +161,22 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
     @"$kit/link.rsp" -o "$dylib"
 # Keep live symbol addresses for crash reports. Drop linker paths and dead code.
 awk '
-    /^# Symbols:/ { live=1; next }
-    /^#/ { live=0 }
-    live && /^0x/ {
+    /^# Dead Stripped Symbols/ { exit }
+    $1 ~ /^0x/ && $2 ~ /^0x/ && $3 ~ /^\[/ {
         address=$1
         size=$2
         sub(/^[^]]*\][[:space:]]*/, "")
         if (/^_/ || /^[+-]\[/) print address, size, $0
     }
 ' "$base/engine.map" > "$base/engine-symbols"
-test -s "$base/engine-symbols"
+if [[ ! -s "$base/engine-symbols" ]]; then
+    echo "The linker map has no live symbols. Reading the unstripped image."
+    "$YOZORA_TC/nm" -n "$dylib" | awk '$2 ~ /^[Tt]$/ { print "0x" $1, "0", $3 }' > "$base/engine-symbols"
+fi
+if [[ ! -s "$base/engine-symbols" ]]; then
+    echo "Could not collect engine text symbols from the link map or nm." >&2
+    exit 1
+fi
 "$YOZORA_TC/strip" -x "$dylib"
 "$YOZORA_TC/nm" -gUj "$dylib" | LC_ALL=C sort | diff -u "$base/exports" -
 "$YOZORA_TC/ldid" -S "$dylib"

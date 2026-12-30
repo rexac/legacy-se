@@ -81,6 +81,8 @@ async def run(enabled, transport=None):
         with TemporaryDirectory() as scratch:
             steps = actions(device, Path(scratch) / "settings.png", enabled)
             if transport:
+                # PreferenceLoader inserts rows while Settings is starting.
+                await asyncio.sleep(2)
                 async with app_taps(device, transport, "settings", pid) as tap:
                     async for point, reference in steps:
                         await tap(point, reference)
