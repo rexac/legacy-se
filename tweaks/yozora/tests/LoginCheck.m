@@ -33,6 +33,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL _responseCancelled;
     BOOL _unexpectedCommit;
     BOOL _allowedRequest;
+    BOOL _allowedRedirect;
     BOOL _allowedResponse;
     BOOL _observedDestination;
     BOOL _allowedReload;
@@ -113,6 +114,11 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         if (!_allowedReload) SEReport(@"post", @"failed");
         return;
     }
+    if (view == _host && [request.URL isEqual:_fixture.destination] && [_request.HTTPMethod isEqual:@"GET"]) {
+        _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect;
+        decide(_allowedRedirect ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        return;
+    }
     if (view == _probe && [request.URL.lastPathComponent isEqual:@"reject-action"]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             _actionCancelled = valid;
@@ -182,6 +188,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL policy = _allowedRequest && (!wk || (_observedDestination && _actionCancelled && _responseCancelled && _allowedResponse &&
                   !_fixture.rejectedRequestArrived && _fixture.responseRequested && !_unexpectedCommit));
     BOOL post = [_request.HTTPMethod isEqual:@"POST"];
+    if (wk && !post) policy = policy && _allowedRedirect && _fixture.returnRequests == 1;
     NSString *expectedAgent = wk && post && NSProcessInfo.processInfo.environment[@"SE_POST"] ? CustomAgent : MobileAgent;
     BOOL agentOK = [agent isEqual:expectedAgent] && [_fixture.initialUserAgent isEqual:agent] &&
                    [_fixture.redirectUserAgent isEqual:agent];

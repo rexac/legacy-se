@@ -247,7 +247,7 @@ static LSRequestCache hostCachePolicy(WebCore::ResourceRequestCachePolicy policy
 }
 
 bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::NavigationAction& action,
-    const WebCore::ResourceRequest& request, bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
+    const WebCore::ResourceRequest& request, bool redirect, bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>& decision)
 {
     auto entry = pageObservers().find(&core);
     if (entry == pageObservers().end() || !entry->second.action)
@@ -279,6 +279,7 @@ bool LSDecideAction(yozora_core& core, bool mainFrame, const WebCore::Navigation
     info.action.userGesture = action.processingUserGesture();
     info.action.appLink = isAppLink(action, request, mainFrame);
     info.action.canHandle = allowed;
+    info.action.redirect = redirect;
     auto result = allowed ? WebCore::PolicyAction::Use : WebCore::PolicyAction::Ignore;
     std::string link;
     if (info.action.appLink)

@@ -22,6 +22,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, strong) WKNavigation *navigation;
 @property(nonatomic, copy) NSURLRequest *request;
 @property(nonatomic, copy) BOOL (^start)(WKWebView *, WKNavigation *);
+@property(nonatomic, copy) LSPolicyReply redirectReply;
 @property(nonatomic) BOOL reload;
 @property(nonatomic, strong) NSURL *reloadOrigin;
 #if !LS_SYSTEM_WIDE
@@ -138,6 +139,7 @@ void LSCancelAuthorization(UIView *view) {
     WKWebView *browser = (WKWebView *)view;
     if (browser.navigationDelegate == gate) browser.navigationDelegate = gate.delegate;
     objc_setAssociatedObject(view, &authorizationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (gate.redirectReply) gate.redirectReply(NO);
 }
 
 BOOL LSAuthorizingReload(WKWebView *view) {
@@ -183,6 +185,11 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         return;
     }
     if (!MatchesRequest(action.request, self.request)) {
+        if (self.redirectReply) {
+            LSCancelAuthorization(view);
+            decide(WKNavigationActionPolicyCancel);
+            return;
+        }
         NSLog(@"LegacySE: using system transformed request");
         LSCancelAuthorization(view);
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
@@ -206,12 +213,22 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 decide(WKNavigationActionPolicyCancel);
                 return;
             }
+            LSPolicyReply redirect = self.redirectReply;
+            self.redirectReply = nil;
             LSCancelAuthorization(host);
+            BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
+            if (redirect) {
+                // The existing WebCore loader owns the redirect, cookies and navigation.
+                // Use WebKit only for the delegate action, never a second network load.
+                decide(WKNavigationActionPolicyCancel);
+                redirect(allowed);
+                return;
+            }
             if (self.reload && ![DocumentURL(host.URL) isEqual:DocumentURL(self.request.URL)]) {
                 decide(WKNavigationActionPolicyCancel);
                 return;
             }
-            if (policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink) {
+            if (allowed) {
                 NSLog(@"LegacySE: WK native action allowed");
                 if (self.start(host, self.navigation)) {
                     decide(WKNavigationActionPolicyCancel);
@@ -240,17 +257,21 @@ void LSObserveSystemReload(WKWebView *view) {
 }
 #endif
 
-WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, LSEngineView *reloadPage,
+static WKNavigation *RequestAction(WKWebView *view, LSAuthorization *gate, NSURLRequest *request) {
+    gate.request = request;
+    view.navigationDelegate = gate;
+    gate.navigation = LSLoadNativeRequest(view, request);
+    if (!gate.navigation) LSCancelAuthorization(view);
+    return gate.navigation;
+}
+
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngineView *reloadPage,
                                  BOOL (^start)(WKWebView *, WKNavigation *)) {
     LSAuthorization *gate = InstallAuthorization(view);
-    gate.request = request;
     gate.start = start;
     gate.reload = reloadPage != nil;
     gate.reloadOrigin = reloadPage.documentOrigin;
-    view.navigationDelegate = gate;
-    gate.navigation = ((WKNavigation *(*)(id, SEL, id))load)(view, @selector(loadRequest:), request);
-    if (!gate.navigation) LSCancelAuthorization(view);
-    return gate.navigation;
+    return RequestAction(view, gate, request);
 }
 
 // Public Objective-C delegate properties backed by the WebCore policy event.
@@ -299,6 +320,18 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorized
             id<WKNavigationDelegate> delegate = host.navigationDelegate;
             if (![delegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
                 reply(host != nil);
+                return;
+            }
+            if (main && details.redirect && details.canHandle && details.type == WKNavigationTypeOther &&
+                [request.HTTPMethod isEqual:@"GET"] && ([request.URL.scheme isEqual:@"https"] ||
+                                                        [request.URL.scheme isEqual:@"http"])) {
+                if (objc_getAssociatedObject(host, &authorizationKey)) {
+                    reply(NO);
+                    return;
+                }
+                LSAuthorization *gate = InstallAuthorization(host);
+                gate.redirectReply = reply;
+                RequestAction(host, gate, request);
                 return;
             }
             LSAction *action = [LSAction new];

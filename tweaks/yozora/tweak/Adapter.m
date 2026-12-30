@@ -438,6 +438,10 @@ static LSEngineView *OpenHTML(UIView *host, NSString *source, NSURL *url) {
     return Open(host, url, nil, document, NO);
 }
 
+WKNavigation *LSLoadNativeRequest(WKWebView *view, NSURLRequest *request) {
+    return ((WKNavigation *(*)(id, SEL, id))loadSystemRequest)(view, @selector(loadRequest:), request);
+}
+
 static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) return;
@@ -457,7 +461,7 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
             if (enabled && [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]
                 && Eligible(host, request.URL, request, nil)) {
                 NSURLRequest *snapshot = [request copy];
-                return LSAuthorizeRequest(host, snapshot, original, nil, ^BOOL(WKWebView *view, WKNavigation *identity) {
+                return LSAuthorizeRequest(host, snapshot, nil, ^BOOL(WKWebView *view, WKNavigation *identity) {
                     LSEngineView *page = Open(view, snapshot.URL, snapshot, nil, YES);
                     if (!page) return NO;
                     StartWK(view, page, identity);
@@ -568,7 +572,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
                 [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
                 NSURLRequest *request = [NSURLRequest requestWithURL:url
                     cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
-                return LSAuthorizeRequest(host, request, loadSystemRequest, page,
+                return LSAuthorizeRequest(host, request, page,
                                           ^BOOL(WKWebView *view, WKNavigation *identity) {
                     if (Engine(view) != page) return NO;
                     LSBindPolicy(view, page, request, YES);

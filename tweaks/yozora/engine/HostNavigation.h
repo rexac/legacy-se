@@ -45,6 +45,7 @@ typedef struct {
     int userGesture;
     int appLink;
     int canHandle;
+    int redirect;
 } LSActionDetails;
 
 typedef enum {
@@ -92,7 +93,7 @@ class ResourceResponse;
 }
 const char* LSCustomUserAgent(yozora_core&);
 bool LSDecideAction(yozora_core&, bool mainFrame, const WebCore::NavigationAction&, const WebCore::ResourceRequest&,
-    bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
+    bool redirect, bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
 bool LSDecideResponse(yozora_core&, bool mainFrame, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&, bool supported,
     WebCore::PolicyAction, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
 #endif

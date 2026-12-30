@@ -305,7 +305,7 @@
          auto custom = yozora_site_user_agent(url);
          return custom.isEmpty() ? String::fromUTF8(m_core.desktop ? yozora_desktop_user_agent() : yozora_user_agent()) : custom;
      }
-@@ -454,8 +454,8 @@
+@@ -454,32 +455,37 @@
      Ref<DocumentLoader> withPlatform(Ref<DocumentLoader>&& loader) const
      {
          // a chosen user agent names the device, and navigator.platform has to name the same one
@@ -316,12 +316,18 @@
              loader->setCustomNavigatorPlatform(String::fromUTF8(platform));
          else if (m_core.desktop)
              loader->setCustomNavigatorPlatform("MacIntel"_s);
-@@ -468,18 +469,23 @@
+         return WTF::move(loader);
+     }
+-    void dispatchDecidePolicyForNavigationAction(const NavigationAction& action, const ResourceRequest& request, const ResourceResponse&, FormState*, const String&, std::optional<NavigationIdentifier>, std::optional<HitTestResult>&&, bool, NavigationUpgradeToHTTPSBehavior, SandboxFlags, PolicyDecisionMode, FramePolicyFunction&& decision) final
++    void dispatchDecidePolicyForNavigationAction(const NavigationAction& action, const ResourceRequest& request, const ResourceResponse& redirect, FormState*, const String&, std::optional<NavigationIdentifier>, std::optional<HitTestResult>&&, bool, NavigationUpgradeToHTTPSBehavior, SandboxFlags, PolicyDecisionMode, FramePolicyFunction&& decision) final
+     {
+         // a link to a .user.js file is offered to the person as an install, the page does not open it as text
+         if (m_frame.isMainFrame() && request.httpMethod() == "GET"_s && YozoraUserscripts::offer(request.url())) {
              decision(PolicyAction::Ignore);
              return;
          }
 +        bool allowed = canHandleRequest(request) && request.url().user().isEmpty() && request.url().password().isEmpty() && request.url().string().length() < 4096;
-+        if (LSDecideAction(m_core, m_frame.isMainFrame(), action, request, allowed, decision))
++        if (LSDecideAction(m_core, m_frame.isMainFrame(), action, request, !redirect.isNull(), allowed, decision))
 +            return;
          if (core_offer_external(m_core, action, request, m_frame.isMainFrame(), decision))
              return;
