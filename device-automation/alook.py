@@ -10,14 +10,13 @@ import logging
 from pathlib import Path
 import secrets
 import sys
-from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from PIL import Image
 
 from browser import check_previous_window, current_report, preflight
 from device import APPS, DvtProvider, ProcessControl, launch_app, private_file, usb_device
-from tap import app_taps, snapshot
+from tap import app_taps, locate_control, snapshot
 from ui import check_display, interact
 from usb_ssh import forward_loopback
 
@@ -212,19 +211,6 @@ async def exercise(device, args, events, observed, document_requests):
             output.write(image)
         if action == "load":
             yield point
-
-
-async def locate_control(reference, control):
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / "prompt.png"
-        path.write_bytes(reference)
-        script = Path(__file__).with_name("alook-open.js")
-        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, control,
-                                                       stdout=asyncio.subprocess.PIPE)
-        output, _ = await process.communicate()
-        if process.returncode:
-            raise RuntimeError(f"Could not locate the Alook {control} control.")
-        return json.loads(output)
 
 
 async def confirm_open(device, args, run_id):

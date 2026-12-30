@@ -5,9 +5,11 @@ import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from io import BytesIO
+import json
 import logging
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from PIL import Image, ImageChops
@@ -125,6 +127,19 @@ async def app_taps(device, args, app, pid=None):
         async with tap_session(device, args, check_app) as tap:
             yield tap
             await check_app()
+
+
+async def locate_control(reference, control):
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "prompt.png"
+        path.write_bytes(reference)
+        script = Path(__file__).with_name("alook-open.js")
+        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path, control,
+                                                       stdout=asyncio.subprocess.PIPE)
+        output, _ = await process.communicate()
+        if process.returncode:
+            raise RuntimeError(f"Could not locate the {control} control.")
+        return json.loads(output)
 
 
 async def wake(device, args):

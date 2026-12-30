@@ -20,7 +20,7 @@ from device import (
     display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
-from tap import app_taps, snapshot
+from tap import app_taps, locate_control, snapshot
 from https_check import certificate_check
 from yozora_preference import set_preference
 
@@ -138,10 +138,11 @@ async def load_report(files, path):
             await asyncio.sleep(0.1)
 
 
-async def read_report(device, processes, directory, name, run_id, pid, expected, previous=None):
+async def read_report(device, processes, directory, name, run_id, pid, expected, previous=None, *, controls=None):
     bundle = APPS["browser"]
     path = "/Documents/SE-Result.plist"
     stage = "launch"
+    check_prompt = getattr(controls, "tap_helper", None)
     try:
         async with asyncio.timeout(28), await HouseArrestService.create(device, bundle, documents_only=True) as files:
             while True:
@@ -162,6 +163,16 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
                             raise RuntimeError("Unexpected SE Browser report.")
                         if status not in ("running", "passed"):
                             raise RuntimeError(f"SE Browser failed at {stage}.")
+                        if check_prompt and stage in ("inactive", "no-key-window"):
+                            # Allow the system alert to finish animating before matching its controls.
+                            await asyncio.sleep(0.6)
+                            reference = await snapshot(device)
+                            done = await locate_control(reference, "storage")
+                            if done:
+                                async with app_taps(device, controls, "browser", pid) as tap:
+                                    await tap(done, reference)
+                                print("Dismissed the storage alert.", flush=True)
+                            check_prompt = False
                         if status == "passed" and stage == expected:
                             current = await processes.process_identifier_for_bundle_identifier(bundle)
                             # iOS 9 can serialize a boxed Objective-C BOOL as an integer.
@@ -192,7 +203,7 @@ async def check_removal(device, processes, directory, transport, report=False):
     for stage in ("before", "after"):
         if report:
             run_id = environment["SE_REPORT"]
-            await read_report(device, processes, directory, stage, run_id, pid, stage, previous)
+            await read_report(device, processes, directory, stage, run_id, pid, stage, previous, controls=transport)
             previous = stage
         else:
             await asyncio.sleep(5)
@@ -292,7 +303,8 @@ async def check_in_app(device, directory, check, transport, report=False, system
                     expected = environment.get("SE_JIT", expected)
                 elif check == "safari":
                     expected = "safari-legacy" if system else "safari-modern"
-                await read_report(device, processes, directory, name, environment["SE_REPORT"], pid, expected)
+                await read_report(device, processes, directory, name, environment["SE_REPORT"], pid, expected,
+                                  controls=transport)
             else:
                 await asyncio.sleep(10 if check in {"stores", "documents"} else 7)
                 await check_result(device, directory / f"{name}.png", check, api.lower())
@@ -363,8 +375,8 @@ if __name__ == "__main__":
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
     if options.tap_helper:
-        if options.in_app or not options.ssh_control:
-            parser.error("Use --tap-helper with --ssh-control for the page sequence or --safari.")
+        if not options.ssh_control or (options.in_app and not options.report):
+            parser.error("Use --tap-helper with --ssh-control for page gestures or --report.")
     elif (options.in_app in {"uninstall", "https"}) != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
         parser.error("Choose one SSH transport with --uninstall or --https.")
     if options.report and not options.in_app:

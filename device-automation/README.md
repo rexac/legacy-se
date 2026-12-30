@@ -139,6 +139,8 @@ python browser.py /tmp/se-safari --safari --report
 python browser.py /tmp/se-https --https --report --ssh-usb
 ```
 
+报告模式可加 `--tap-helper ./se-tap <sha256> --ssh-control <socket>`。SE Browser 启动时若系统提示「储存空间几乎已满」，程序核对本轮进程、标题、说明和两个按钮的位置后点按「完成」，继续等待同一轮报告。
+
 `--native` 只显示 UIKit 窗口。`--page` 分别核对 WK 和 UI 的容器、脚本运算及 BigInt 结果，关闭插件后加 `--system`。这两项使用 `--report`。编辑、POST、存储、文档及前台卸载也支持 `--report`。每次选一项，首次失败即停止。
 
 报告模式检查背光和显示控制器供电。SE Browser 在窗口激活后核对 320 × 568 点的视图大小，经 USB 文件共享回传本次运行编号、进程号、前台状态、步骤和结果。Mac 核对运行编号、进程和预期步骤，保存 plist。启动超过 20 秒才激活的窗口结束本次检查。
