@@ -47,7 +47,7 @@
 - `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
 - `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
 
-打开「设置 → Yozora」。两个开关默认关闭，升级时沿用已有选择。
+打开「设置 → Yozora」。两个开关默认关闭。
 
 - **启用 Yozora** 控制应用内网页接管。开启后重新打开目标页面。关闭或卸载时，已打开的 GET 和 HTML 页面交回系统。
 - **启用 JIT** 让 JavaScriptCore 尝试即时编译。退出并重新打开应用后生效。应用使用独立的启动标记，初始化中断后下次使用解释器。重新设置开关再启动应用可重试。

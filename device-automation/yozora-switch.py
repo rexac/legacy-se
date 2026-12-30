@@ -58,16 +58,11 @@ async def locate(device, path, target):
 async def actions(device, path, enabled, key):
     for _ in range(8):
         await asyncio.sleep(1.2)
-        y, current, data = await locate(device, path, "entry")
+        y, _, data = await locate(device, path, "entry")
         if 170 <= y <= 1098:
-            if current is None:
-                yield [0.28, y / 1136], data
-                await asyncio.sleep(1)
-                y, current, data = await locate(device, path, key)
-            elif key == "JIT":
-                raise RuntimeError("The installed version has only the main switch.")
-            else:
-                key = "entry"
+            yield [0.28, y / 1136], data
+            await asyncio.sleep(1)
+            y, current, data = await locate(device, path, key)
             break
         yield [0.5, 0.87, 0.5, 0.26], data
     else:

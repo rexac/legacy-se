@@ -113,15 +113,9 @@ fi
 
 plugins=/Library/MobileSubstrate/DynamicLibraries
 prefs=/Library/PreferenceLoader/Preferences
-set -- "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"
-if [ "$mode" != install ] || [ -e "$plugins/Yozora.dylib" ]; then
-    set -- "$@" "$plugins/Yozora.dylib" "$plugins/Yozora.plist" "$prefs/Yozora.plist" \\
-           "$prefs/Yozora.png" "$prefs/Yozora@2x.png" "$prefs/Yozora@3x.png"
-fi
-if [ "$mode" != install ] || [ ! -e "$plugins/Yozora.dylib" ]; then
-    set -- "$@" "$plugins/LegacyYozora.dylib" "$plugins/LegacyYozora.plist" "$prefs/LegacyYozora.plist"
-fi
-for file in "$@"; do
+for file in "$plugins/Yozora.dylib" "$plugins/Yozora.plist" "$prefs/Yozora.plist" \\
+            "$prefs/Yozora.png" "$prefs/Yozora@2x.png" "$prefs/Yozora@3x.png" \\
+            "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"; do
     if [ "$mode" = install ]; then
         [ -s "$file" ] || fail "Missing installed file: $file"
     elif [ -e "$file" ] || [ -L "$file" ]; then
