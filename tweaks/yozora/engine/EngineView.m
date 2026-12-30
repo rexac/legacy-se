@@ -128,6 +128,10 @@ extern LSHostTask SecTaskCreateFromSelf(CFAllocatorRef);
 extern CFTypeRef SecTaskCopyValueForEntitlement(LSHostTask, CFStringRef, CFErrorRef *);
 
 static BOOL HostSupportsJIT(void) {
+    // On 9.3.4 the entitlement succeeds but executing the first generated
+    // CSS selector faults with KERN_PROTECTION_FAILURE on ARM64.
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    if (os.majorVersion == 9 && os.minorVersion == 3 && os.patchVersion == 4) return NO;
     LSHostTask task = SecTaskCreateFromSelf(NULL);
     if (!task) return NO;
     CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("dynamic-codesigning"), NULL);
@@ -138,6 +142,7 @@ static BOOL HostSupportsJIT(void) {
 }
 
 static BOOL jitSelected;
+static NSURL *jitStartupMarker;
 
 // JavaScriptCore chooses a tier once per process. An interrupted start affects
 // only this application's profile, even when several apps use the same switch.
@@ -156,14 +161,10 @@ static void StartJavaScript(NSURL *profile) {
         if (started && [changed compare:started] == NSOrderedDescending)
             [files removeItemAtURL:marker error:nil];
         requested = [NSData.data writeToURL:marker options:NSDataWritingWithoutOverwriting error:nil];
+        if (requested) jitStartupMarker = marker;
     }
     yozora_set_jit_requested(requested);
     yozora_initialize_javascript();
-    if (requested) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            [files removeItemAtURL:marker error:nil];
-        });
-    }
 }
 
 static BOOL StartEngine(void) {
@@ -572,6 +573,11 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     }
     if (event == LSHostStart || event == LSPageStart) _pending = YES;
     if (failure || event == LSFinish) _pending = NO;
+    // A successful VM start alone does not exercise generated page code.
+    if (event == LSFinish && jitStartupMarker) {
+        [NSFileManager.defaultManager removeItemAtURL:jitStartupMarker error:nil];
+        jitStartupMarker = nil;
+    }
     _callbackURL = url;
     if (self.stateChanged) self.stateChanged(self);
     if (generation != _generation) return;
