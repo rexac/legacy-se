@@ -99,6 +99,8 @@ python yozora-switch.py off --jit --tap-helper ./se-tap <sha256> --ssh-control <
 python browser.py /tmp/se-jit-off --page --report --jit off
 ```
 
+`python browser.py /tmp/se-jit-early --page --report --jit active --early-jit` 让 SE Browser 在 `UIApplicationMain` 之前初始化同一份插件引擎，用于比较原版的启动时机。先在设置中开启 JIT。
+
 已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，只修改 Yozora 的 Enabled 项，写入前比对原文件并在替换后回读。系统设置界面的操作和通知由上面的界面脚本检查。
 
 ```sh

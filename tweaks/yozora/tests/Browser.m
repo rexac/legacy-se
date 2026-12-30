@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
+#import <dlfcn.h>
 #import "SessionCheck.h"
 #import "LoginCheck.h"
 #import "Loopback.h"
@@ -12,6 +13,7 @@
 #import "HTTPSCheck.h"
 
 @protocol SEExecutionMode
++ (BOOL)prepareJavaScriptBeforeUIApplication;
 - (NSString *)javaScriptExecutionMode;
 @end
 
@@ -524,6 +526,13 @@
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (NSProcessInfo.processInfo.environment[@"SE_EARLY_JIT"]) {
+            const char *engine = "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
+            if (!dlopen(engine, RTLD_NOW | RTLD_LOCAL)) return 1;
+            Class<SEExecutionMode> page = NSClassFromString(@"LSEngineView");
+            if (![page respondsToSelector:@selector(prepareJavaScriptBeforeUIApplication)] ||
+                ![page prepareJavaScriptBeforeUIApplication]) return 1;
+        }
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(Browser.class));
     }
 }

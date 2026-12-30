@@ -268,6 +268,8 @@ async def check_in_app(device, directory, check, transport, report=False, system
             environment = {f"SE_{check.upper()}": api}
             if check == "page" and getattr(transport, "jit", None):
                 environment["SE_JIT"] = "jit-" + transport.jit
+                if transport.early_jit:
+                    environment["SE_EARLY_JIT"] = "1"
             if report:
                 environment["SE_REPORT"] = str(uuid4())
             async with asyncio.timeout(12):
@@ -326,6 +328,7 @@ if __name__ == "__main__":
     parser.add_argument("--cycle", action="store_true", help="Check live switch off and on before uninstalling")
     parser.add_argument("--restart-service", action="store_true", help="Start SafariViewService fresh after installation")
     parser.add_argument("--jit", choices=["active", "off", "unavailable"], help="Check the JavaScriptCore mode after a script runs")
+    parser.add_argument("--early-jit", action="store_true", help="Initialize the test engine before UIApplicationMain")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
@@ -345,6 +348,8 @@ if __name__ == "__main__":
         parser.error("Use --restart-service with --safari --report.")
     if options.jit and (options.in_app != "page" or options.system or not options.report):
         parser.error("Use --jit with --page --report on the Yozora engine.")
+    if options.early_jit and options.jit != "active":
+        parser.error("Use --early-jit with --page --report --jit active.")
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
     if options.tap_helper:

@@ -138,14 +138,18 @@ static BOOL HostSupportsJIT(void) {
 
 static BOOL jitSelected;
 static NSURL *jitStartupMarker;
+static dispatch_once_t jitInitialization;
 
 // JavaScriptCore chooses a tier once per process. An interrupted start affects
 // only this application's profile, even when several apps use the same switch.
-static void StartJavaScript(NSURL *profile) {
+static void StartJavaScript(NSURL *profile, BOOL beforeUIKit) {
     NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
     NSNumber *value = settings[@"JIT"];
     jitSelected = [value isKindOfClass:NSNumber.class] && value.boolValue;
-    BOOL requested = jitSelected && HostSupportsJIT();
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    // The SE Browser fixture can try early startup. The late path on 9.3.4 has faulted in generated code.
+    BOOL useInterpreter = !beforeUIKit && os.majorVersion == 9 && os.minorVersion == 3 && os.patchVersion == 4;
+    BOOL requested = jitSelected && !useInterpreter && HostSupportsJIT();
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *marker = [profile URLByAppendingPathComponent:@"JITStarting"];
     if (!requested) {
@@ -174,7 +178,7 @@ static BOOL StartEngine(void) {
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
         yozora_set_clipboard_writer(WriteClipboard);
-        StartJavaScript(profile);
+        dispatch_once(&jitInitialization, ^{ StartJavaScript(profile, NO); });
         if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) {
             NSLog(@"LegacySE: site storage unavailable");
             return;
@@ -348,6 +352,14 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     LSEngineView *_popup;
     UINavigationBar *_popupBar;
     __weak LSPagePicker *_picker;
+}
+
++ (BOOL)prepareJavaScriptBeforeUIApplication {
+    if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.rexac.legacy-se.browser"]) return NO;
+    NSURL *profile = AppDirectory(NSApplicationSupportDirectory, nil);
+    if (!profile) return NO;
+    dispatch_once(&jitInitialization, ^{ StartJavaScript(profile, YES); });
+    return YES;
 }
 
 - (NSString *)javaScriptExecutionMode {
