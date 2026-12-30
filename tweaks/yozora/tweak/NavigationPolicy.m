@@ -78,13 +78,48 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 }
 
 #if !LS_SYSTEM_WIDE
+static BOOL SameOrigin(WKSecurityOrigin *origin, NSURL *url) {
+    NSInteger port = url.port.integerValue;
+    NSInteger defaultPort = [url.scheme isEqual:@"https"] ? 443 : 80;
+    return [origin.protocol isEqual:url.scheme] && [origin.host isEqual:url.host] &&
+           (origin.port ?: defaultPort) == (port ?: defaultPort);
+}
+
+static NSInteger ActionFlag(WKNavigationAction *action, NSString *name) {
+    SEL selector = NSSelectorFromString(name);
+    IMP getter = [action respondsToSelector:selector] ? [action methodForSelector:selector] : NULL;
+    return getter ? ((BOOL (*)(id, SEL))getter)(action, selector) : -1;
+}
+
 static void LogNativeFrames(WKWebView *view, WKNavigationAction *action) {
     NSURL *current = view.URL;
     NSURLRequest *request = action.request;
+    WKFrameInfo *source = action.sourceFrame;
+    WKFrameInfo *target = action.targetFrame;
+    WKBackForwardList *history = view.backForwardList;
+    WKBackForwardListItem *item = history.currentItem;
     NSLog(@"LegacySE: WK action frames source=%d sourceMain=%d target=%d document=%d headers=%lu",
-          [action.sourceFrame.request.URL isEqual:current], action.sourceFrame.isMainFrame,
-          [action.targetFrame.request.URL isEqual:current], [request.mainDocumentURL isEqual:current],
+          [source.request.URL isEqual:current], source.isMainFrame,
+          [target.request.URL isEqual:current], [request.mainDocumentURL isEqual:current],
           (unsigned long)request.allHTTPHeaderFields.count);
+    NSLog(@"LegacySE: WK action context sourceFrame=%d targetOrigin=%d historyItem=%d historyURL=%d historyInitialURL=%d back=%d forward=%d loading=%d complete=%d",
+          source != nil, SameOrigin(target.securityOrigin, current), item != nil,
+          [item.URL isEqual:current], [item.initialURL isEqual:current],
+          view.canGoBack, view.canGoForward, view.isLoading, view.estimatedProgress >= 1);
+    NSString *agent = [request valueForHTTPHeaderField:@"User-Agent"];
+    NSLog(@"LegacySE: WK action request GET=%d cookies=%d body=%d agent=%d customAgent=%d referer=%d origin=%d external=%ld appLinks=%ld userInitiated=%ld",
+          [request.HTTPMethod isEqual:@"GET"], request.HTTPShouldHandleCookies,
+          request.HTTPBody != nil || request.HTTPBodyStream != nil, agent.length != 0,
+          agent.length != 0 && [agent isEqual:view.customUserAgent],
+          [request valueForHTTPHeaderField:@"Referer"].length != 0,
+          [request valueForHTTPHeaderField:@"Origin"].length != 0,
+          (long)ActionFlag(action, @"_shouldOpenExternalURLs"), (long)ActionFlag(action, @"_shouldOpenAppLinks"),
+          (long)ActionFlag(action, @"_isUserInitiated"));
+    NSLog(@"LegacySE: WK action headers accept=%d language=%d cacheControl=%d pragma=%d",
+          [request valueForHTTPHeaderField:@"Accept"].length != 0,
+          [request valueForHTTPHeaderField:@"Accept-Language"].length != 0,
+          [request valueForHTTPHeaderField:@"Cache-Control"].length != 0,
+          [request valueForHTTPHeaderField:@"Pragma"].length != 0);
 }
 #endif
 
@@ -164,7 +199,7 @@ void LSCancelAuthorization(UIView *view) {
                     decide(WKNavigationActionPolicyCancel);
                     return;
                 }
-            } else NSLog(@"LegacySE: WK native action declined");
+            } else NSLog(@"LegacySE: WK native action declined policy=%ld", (long)policy);
             decide(policy);
         });
     }];
