@@ -13,6 +13,7 @@
 @property(atomic, copy, readwrite) NSString *redirectUserAgent;
 @property(atomic, copy, readwrite) NSString *reportedEngine;
 @property(atomic, readwrite) NSUInteger submissions;
+@property(atomic, readwrite) NSUInteger returnRequests;
 @end
 
 static NSString *Response(NSString *request, NSDictionary *fields, NSData *body, SELoopback *fixture) {
@@ -60,6 +61,7 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
         return @"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
     fixture.cookieReturned = received;
+    fixture.returnRequests++;
     fixture.redirectUserAgent = fields[@"user-agent"];
     NSString *html = received ? [NSString stringWithFormat:
         @"<meta name=viewport content='width=device-width'><title>Cookie OK</title>"

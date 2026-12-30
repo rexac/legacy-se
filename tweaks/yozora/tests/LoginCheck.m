@@ -35,6 +35,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL _allowedRequest;
     BOOL _allowedResponse;
     BOOL _observedDestination;
+    NSUInteger _reloadStage;
 }
 
 - (void)dealloc {
@@ -156,6 +157,10 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
 }
 
 - (void)complete:(NSURL *)url title:(NSString *)title userAgent:(NSString *)agent {
+    if (_reloadStage) {
+        [self completeReload:url title:title userAgent:agent];
+        return;
+    }
     BOOL wk = [_host isKindOfClass:WKWebView.class];
     NSArray *expected = wk ? @[@"start", @"302", @"commit", @"finish"] : @[@"start", @"finish"];
     BOOL policy = _allowedRequest && (!wk || (_observedDestination && _actionCancelled && _responseCancelled && _allowedResponse &&
@@ -178,7 +183,9 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     if (post && NSProcessInfo.processInfo.environment[@"SE_REPORT"]) {
         BOOL valid = _ready && agentOK && [engine isEqual:@"Yozora"];
         SEReadPage(_host, @"typeof BigInt", ^(NSString *value) {
-            SEReport(@"post", valid && [value isEqual:@"function"] ? @"passed" : @"failed");
+            BOOL passed = valid && [value isEqual:@"function"];
+            if (passed && wk) [self reloadWithAgent:nil fromOrigin:NO];
+            else SEReport(@"post", passed ? @"passed" : @"failed");
         });
     } else if (!post && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
         NSString *stage = wk ? @"wk-return" : @"ui-return";
@@ -196,6 +203,25 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
                 SEReport(stage, @"failed");
         });
     }
+}
+
+- (void)reloadWithAgent:(NSString *)agent fromOrigin:(BOOL)fromOrigin {
+    WKWebView *view = (WKWebView *)_host;
+    view.customUserAgent = agent;
+    ++_reloadStage;
+    [_events removeAllObjects];
+    _navigation = fromOrigin ? [view reloadFromOrigin] : [view reload];
+    if (!_navigation) SEReport(@"post", @"failed");
+}
+
+- (void)completeReload:(NSURL *)url title:(NSString *)title userAgent:(NSString *)agent {
+    NSString *expectedAgent = _reloadStage == 1 ? MobileAgent : CustomAgent;
+    BOOL passed = [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
+        [_events isEqual:@[@"start", @"commit", @"finish"]] && [agent isEqual:expectedAgent] &&
+        [_fixture.redirectUserAgent isEqual:expectedAgent] && _fixture.returnRequests == _reloadStage + 1 &&
+        _fixture.submissions == 1;
+    if (passed && _reloadStage == 1) [self reloadWithAgent:CustomAgent fromOrigin:YES];
+    else SEReport(@"post", passed ? @"passed" : @"failed");
 }
 
 - (BOOL)receiveURL:(NSURL *)url {

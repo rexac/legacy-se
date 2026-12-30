@@ -7,6 +7,7 @@
 @property(nonatomic, readonly) NSURL *destination;
 @property(nonatomic, readonly) NSURLRequest *submission;
 @property(atomic, readonly) NSUInteger submissions;
+@property(atomic, readonly) NSUInteger returnRequests;
 @property(atomic, readonly) BOOL rejectedRequestArrived;
 @property(atomic, readonly) BOOL responseRequested;
 @property(atomic, readonly) BOOL cookieReturned;

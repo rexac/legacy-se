@@ -498,7 +498,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
     BOOL (^perform)(LSEngineView *) = ^BOOL(LSEngineView *page) {
         if (selector == @selector(goBack)) return [page goBack];
         if (selector == @selector(goForward)) return [page goForward];
-        if (selector == @selector(reload)) return [page reload];
+        if (selector == @selector(reload) || selector == @selector(reloadFromOrigin)) return [page reload];
         [page stopLoading];
         return NO;
     };
@@ -507,6 +507,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
             LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            page.customUserAgent = host.customUserAgent;
             return perform(page) ? StartWK(host, page, nil) : nil;
         }));
     } else {
@@ -605,6 +606,7 @@ __attribute__((constructor)) static void Install(void) {
             HookState(cls, @selector(canGoForward));
             HookState(cls, @selector(isLoading));
         }
+        HookAction(WKWebView.class, @selector(reloadFromOrigin), YES);
         HookWKProperties();
         HookUIRequest();
         HookDocuments();
