@@ -19,6 +19,7 @@ from device import APPS, DvtProvider, ProcessControl, launch_app, private_file, 
 from tap import app_taps, locate_control, snapshot
 from ui import check_display, interact
 from usb_ssh import forward_loopback
+from yozora_preference import notify_change, set_preference
 
 PORT = 18735
 ADDRESS = f"127.0.0.1:{PORT}"
@@ -302,25 +303,20 @@ async def open_scheme(device, args):
             print(f"Alook load and navigation OK ({engine}).")
 
 
-async def run(args):
-    args.directory.mkdir(mode=0o700)
-    if args.scheme:
-        async with asyncio.timeout(180), usb_device() as device:
-            await open_scheme(device, args)
-        return
+async def check_address(device, args, pid=None):
     expected = "legacy" if args.system else "modern"
     action = "navigated" if args.navigate else "tap"
     expected_events = [f"load-{expected}", f"{action}-{expected}"]
-    async with asyncio.timeout(120), usb_device() as device, fixture(
+    async with asyncio.timeout(120), fixture(
         device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect
     ) as (events, document_requests):
         if args.restart:
             await check_display(device)
-            await launch_app(device, "alook", True)
+            pid = await launch_app(device, "alook", True)
         observed = []
         actions = exercise(device, args, events, observed, document_requests)
         if args.tap_helper:
-            async with app_taps(device, args, "alook") as tap:
+            async with app_taps(device, args, "alook", pid) as tap:
                 reference = await snapshot(device)
                 if not address_bar(reference) and not test_button(reference):
                     done = await locate_control(reference, "storage")
@@ -352,6 +348,40 @@ async def run(args):
             await interact(device, APPS["alook"], [], actions=actions)
     if observed != expected_events:
         raise RuntimeError(f"Expected {expected_events}, received {observed}.")
+    return pid
+
+
+async def compare_engines(device, args):
+    system = argparse.Namespace(**vars(args))
+    system.directory = args.directory / "system"
+    system.system = True
+    system.restart = True
+    system.directory.mkdir(mode=0o700)
+    original = await set_preference(device, args, False)
+    try:
+        pid = await check_address(device, system)
+        if not pid:
+            raise RuntimeError("Missing Alook process after the system check.")
+        await set_preference(device, args, True)
+        await notify_change(device)
+        await asyncio.sleep(2)
+        await check_address(device, args, pid)
+        print("Both engines passed in the same Alook process.")
+    finally:
+        await set_preference(device, args, original)
+        await notify_change(device)
+
+
+async def run(args):
+    args.directory.mkdir(mode=0o700)
+    async with usb_device() as device:
+        if args.scheme:
+            async with asyncio.timeout(180):
+                await open_scheme(device, args)
+        elif args.compare:
+            await compare_engines(device, args)
+        else:
+            await check_address(device, args)
 
 
 if __name__ == "__main__":
@@ -367,6 +397,7 @@ if __name__ == "__main__":
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
+    parser.add_argument("--compare", action="store_true", help="Restart with system WebKit, then enable Yozora in the same process")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
@@ -376,6 +407,8 @@ if __name__ == "__main__":
     options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
+    if options.compare and (not options.tap_helper or options.system or options.restart or options.scheme or options.reload):
+        parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
     if options.redirect and (not options.tap_helper or options.scheme or options.reload):

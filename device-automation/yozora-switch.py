@@ -10,20 +10,18 @@ import sys
 from tempfile import TemporaryDirectory
 
 from PIL import Image
-from pymobiledevice3.services.notification_proxy import NotificationProxyService
 
-from device import APPS, PACKAGE_ID, ScreenshotService, add_ssh_options, launch_app, private_file, usb_device
+from device import APPS, ScreenshotService, add_ssh_options, launch_app, private_file, usb_device
 from tap import app_taps
 from ui import check_display, interact
-from yozora_preference import set_preference
+from yozora_preference import notify_change, set_preference
 
 
 async def update_preference(args):
     async with usb_device() as device:
         await set_preference(device, args, args.state == "on", args.key)
         if args.notify:
-            async with asyncio.timeout(10), NotificationProxyService(device) as service:
-                await service.notify_post(f"{PACKAGE_ID}/changed")
+            await notify_change(device)
             print(f"Yozora {args.key} {args.state}. Sent the settings notification.")
             return
     print(f"Yozora {args.key} {args.state}. Reopen the host to load it.")
