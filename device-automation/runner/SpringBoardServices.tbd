@@ -4,5 +4,5 @@ targets: [ arm64-ios ]
 install-name: '/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices'
 exports:
   - targets: [ arm64-ios ]
-    symbols: [ _SBSUndimScreen ]
+    symbols: [ _SBSUndimScreen, _SBSSpringBoardServerPort, _SBGetScreenLockStatus ]
 ...

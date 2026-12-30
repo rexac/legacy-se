@@ -26,12 +26,18 @@ python retro.py <Retro.ipa> <sha256> --screenshot /tmp/retro-ios9.png
 
 ## USB 界面操作
 
-### 唤醒显示
+### 唤醒与解锁
 
 使用 **iPhone SE UI tests** 的 `se-tap` 和配对手机的 USB SSH 连接。背光关闭时，程序向 SpringBoard 发送一次亮屏请求。随后检查显示供电和 640 × 1136 的竖屏画面，图像只在内存中处理。
 
 ```sh
 python tap.py --wake --tap-helper ./se-tap <sha256> --ssh-control <socket>
+```
+
+两台已配对且未设锁屏密码的 SE 可在测试前运行以下命令。程序检查 SpringBoard 锁屏状态，iOS 9 从左向右滑动，iOS 10 单击主屏幕按钮。已解锁时直接返回。操作完成后复查锁屏状态与竖屏画面。
+
+```sh
+python tap.py --unlock --tap-helper ./se-tap <sha256> --ssh-control <socket>
 ```
 
 ### 按截图单次点击

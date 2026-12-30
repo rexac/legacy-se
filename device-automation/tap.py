@@ -78,7 +78,8 @@ async def helper_session(device, args):
 
     async def send(*arguments):
         async with asyncio.timeout(10):
-            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, *arguments)
+            return await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, *arguments,
+                                       capture=arguments == ("lock-state",))
 
     async with AfcService(device) as files:
         try:
@@ -136,7 +137,31 @@ async def wake(device, args):
     print("Display active. Verified a portrait frame.")
 
 
+async def unlock(device, args):
+    if device.product_version.split(".")[0] not in {"9", "10"}:
+        raise RuntimeError("Unlock supports iOS 9 and 10.")
+    await wake(device, args)
+    async with helper_session(device, args) as send:
+        state = (await send("lock-state")).strip()
+        if state == b"open":
+            print("Already unlocked.")
+            return
+        if state != b"locked":
+            raise RuntimeError("Unlock requires a device with no passcode.")
+        await snapshot(device)
+        await send("unlock")
+        await asyncio.sleep(1.5)
+        if (await send("lock-state")).strip() != b"open":
+            raise RuntimeError("The device remained locked after one gesture.")
+        await snapshot(device)
+        print(f"Unlocked iOS {device.product_version}.")
+
+
 async def run(args):
+    if args.unlock:
+        async with usb_device() as device:
+            await unlock(device, args)
+        return
     if args.wake:
         async with usb_device() as device:
             await wake(device, args)
@@ -155,7 +180,9 @@ async def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wake", action="store_true", help="Request display wake and check one frame")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--unlock", action="store_true", help="Wake and unlock a passcode-free iOS 9 or 10 SE")
+    mode.add_argument("--wake", action="store_true", help="Request display wake and check one frame")
     parser.add_argument("reference", type=Path, nargs="?")
     parser.add_argument("result", type=Path, nargs="?")
     parser.add_argument("point", type=float, nargs="*", help="Normalized x and y coordinates")
@@ -163,9 +190,9 @@ if __name__ == "__main__":
     parser.add_argument("--tap-helper", required=True, nargs=2, metavar=("BINARY", "SHA256"))
     parser.add_argument("--ssh-control", required=True, type=Path)
     args = parser.parse_args()
-    if args.wake:
+    if args.wake or args.unlock:
         if args.reference or args.result or args.point or args.end:
-            parser.error("--wake runs separately from gestures")
+            parser.error("Display commands run separately from gestures")
     elif not args.reference or not args.result or len(args.point) != 2:
         parser.error("provide a reference image, output path and two coordinates")
     logging.disable(logging.CRITICAL)

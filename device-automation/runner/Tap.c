@@ -1,14 +1,19 @@
 // One portrait tap or scroll. Prepare the entire gesture before contact.
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach_time.h>
+#include <mach/mach_port.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <sys/sysctl.h>
 #include <string.h>
 #include <unistd.h>
 
 extern void SBSUndimScreen(void);
+extern mach_port_t SBSSpringBoardServerPort(void);
+extern void SBGetScreenLockStatus(mach_port_t, unsigned char *, unsigned char *);
 
 typedef CFTypeRef HIDRef;
 extern HIDRef IOHIDEventSystemClientCreate(CFAllocatorRef);
@@ -16,6 +21,7 @@ extern CFArrayRef IOHIDEventSystemClientCopyServices(HIDRef);
 extern Boolean IOHIDServiceClientConformsTo(HIDRef, uint32_t, uint32_t);
 extern CFNumberRef IOHIDServiceClientGetRegistryID(HIDRef);
 extern void IOHIDEventSystemClientDispatchEvent(HIDRef, HIDRef);
+extern HIDRef IOHIDEventCreateKeyboardEvent(CFAllocatorRef, uint64_t, uint32_t, uint32_t, boolean_t, uint32_t);
 extern HIDRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef, uint64_t, uint32_t, uint32_t,
     uint32_t, uint32_t, uint32_t, double, double, double, double, double, boolean_t, boolean_t, uint32_t);
 extern HIDRef IOHIDEventCreateDigitizerFingerEvent(CFAllocatorRef, uint64_t, uint32_t, uint32_t,
@@ -75,10 +81,56 @@ static double coordinate(const char *text) {
     return value;
 }
 
+static int lockState(void) {
+    unsigned char locked = 255, passcode = 255;
+    mach_port_t port = SBSSpringBoardServerPort();
+    if (!MACH_PORT_VALID(port)) return -1;
+    SBGetScreenLockStatus(port, &locked, &passcode);
+    if (locked > 1 || passcode > 1) return -1;
+    if (!locked) return 0;
+    return passcode ? 2 : 1;
+}
+
+static int pressHome(void) {
+    HIDRef client = IOHIDEventSystemClientCreate(NULL);
+    if (!client) return 3;
+    // Consumer Menu is the Home button on this generation of iPhone.
+    HIDRef down = IOHIDEventCreateKeyboardEvent(NULL, mach_absolute_time(), 0x0c, 0x40, true, 0);
+    HIDRef up = IOHIDEventCreateKeyboardEvent(NULL, mach_absolute_time(), 0x0c, 0x40, false, 0);
+    if (!down || !up) return 6;
+    IOHIDEventSystemClientDispatchEvent(client, down);
+    usleep(60000);
+    IOHIDEventSetTimeStamp(up, mach_absolute_time());
+    IOHIDEventSystemClientDispatchEvent(client, up);
+    CFRelease(up);
+    CFRelease(down);
+    CFRelease(client);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "wake")) {
         SBSUndimScreen();
         return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "lock-state")) {
+        int state = lockState();
+        if (state < 0) return 7;
+        puts(state == 0 ? "open" : state == 1 ? "locked" : "passcode");
+        return 0;
+    }
+    char *slide[] = { argv[0], "0.08", "0.85", "0.93", "0.85" };
+    if (argc == 2 && !strcmp(argv[1], "unlock")) {
+        char build[64];
+        size_t length = sizeof(build);
+        if (sysctlbyname("kern.osversion", build, &length, NULL, 0) || length < 3) return 7;
+        int state = lockState();
+        if (!state) return 0;
+        if (state != 1) return 7;
+        if (!strncmp(build, "14", 2)) return pressHome();
+        if (strncmp(build, "13", 2)) return 7;
+        argc = 5;
+        argv = slide;
     }
     if (argc != 3 && argc != 5) return 2;
     double x = coordinate(argv[1]);

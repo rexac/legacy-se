@@ -9,5 +9,5 @@ exports:
                _IOHIDEventSystemClientDispatchEvent, _IOHIDEventCreateDigitizerEvent,
                _IOHIDEventCreateDigitizerFingerEvent, _IOHIDEventSetIntegerValue,
                _IOHIDEventSetFloatValue, _IOHIDEventAppendEvent, _IOHIDEventSetSenderID,
-               _IOHIDEventSetTimeStamp ]
+               _IOHIDEventSetTimeStamp, _IOHIDEventCreateKeyboardEvent ]
 ...
