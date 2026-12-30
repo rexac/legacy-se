@@ -21,6 +21,7 @@ typedef void (^LSResponsePolicy)(NSURLResponse *, NSURLRequest *, BOOL mainFrame
 @property(nonatomic, copy) void (^stateChanged)(LSEngineView *page);
 @property(nonatomic, copy) LSRequestPolicy requestPolicy;
 @property(nonatomic, copy) LSResponsePolicy responsePolicy;
+@property(nonatomic, copy) NSString *customUserAgent;
 @property(nonatomic, copy) NSArray<NSString *> *handlerNames;
 @property(nonatomic, copy) void (^scriptMessage)(NSString *name, id body, NSURL *address, NSURL *origin, BOOL mainFrame);
 - (BOOL)loadRequest:(NSURLRequest *)request;

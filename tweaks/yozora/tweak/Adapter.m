@@ -263,7 +263,11 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInl
         }
         page = [[viewClass alloc] initWithFrame:PageFrame(host) privateStore:store];
     }
-    if ([host isKindOfClass:WKWebView.class]) LSBindHandlers((WKWebView *)host, page);
+    if ([host isKindOfClass:WKWebView.class]) {
+        WKWebView *view = (WKWebView *)host;
+        page.customUserAgent = view.customUserAgent;
+        LSBindHandlers(view, page);
+    }
     request = [request copy];
     LSBindPolicy(host, page, request, authorized);
     BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:request];

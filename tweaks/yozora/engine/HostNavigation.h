@@ -59,7 +59,7 @@ typedef struct {
 
 typedef void (*LSPolicyObserver)(void *, uint64_t, const LSPolicy *);
 void LSObserve(yozora_core *, LSObserver, void *);
-void LSNextLoad(yozora_core *, uint64_t, LSPolicyObserver, LSPolicyObserver);
+void LSNextLoad(yozora_core *, uint64_t, LSPolicyObserver, LSPolicyObserver, const char *userAgent);
 void LSResolvePolicy(uint64_t, int allow);
 void LSCancelPolicies(yozora_core *);
 void LSUnobserve(yozora_core *);
@@ -73,6 +73,7 @@ class NavigationAction;
 class ResourceRequest;
 class ResourceResponse;
 }
+const char* LSCustomUserAgent(yozora_core&);
 bool LSDecideAction(yozora_core&, bool mainFrame, const WebCore::NavigationAction&, const WebCore::ResourceRequest&,
     bool allowed, WTF::CompletionHandler<void(WebCore::PolicyAction)>&);
 bool LSDecideResponse(yozora_core&, bool mainFrame, const WebCore::ResourceResponse&, const WebCore::ResourceRequest&, bool supported,

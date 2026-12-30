@@ -9,6 +9,8 @@
 @property(atomic, readwrite) BOOL rejectedRequestArrived;
 @property(atomic, readwrite) BOOL responseRequested;
 @property(atomic, readwrite) BOOL cookieReturned;
+@property(atomic, copy, readwrite) NSString *initialUserAgent;
+@property(atomic, copy, readwrite) NSString *redirectUserAgent;
 @property(atomic, copy, readwrite) NSString *reportedEngine;
 @property(atomic, readwrite) NSUInteger submissions;
 @end
@@ -49,6 +51,7 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
                [body isEqualToData:fixture.submission.HTTPBody];
     }
     if (!received && (get || post)) {
+        fixture.initialUserAgent = fields[@"user-agent"];
         return [NSString stringWithFormat:@"HTTP/1.1 302 Found\r\n%@Location: %@/return\r\n"
                 "Set-Cookie: %@; Path=%@/; HttpOnly; Max-Age=60\r\nContent-Length: 0\r\n\r\n",
                 headers, path, cookie, path];
@@ -57,6 +60,7 @@ static NSString *Response(NSString *request, NSDictionary *fields, NSData *body,
         return @"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 
     fixture.cookieReturned = received;
+    fixture.redirectUserAgent = fields[@"user-agent"];
     NSString *html = received ? [NSString stringWithFormat:
         @"<meta name=viewport content='width=device-width'><title>Cookie OK</title>"
         "<a style='display:block;padding:20px' href='legacy-se-test://signin/return?state=%@'>Return to app</a>"

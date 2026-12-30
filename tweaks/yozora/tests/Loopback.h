@@ -10,5 +10,7 @@
 @property(atomic, readonly) BOOL rejectedRequestArrived;
 @property(atomic, readonly) BOOL responseRequested;
 @property(atomic, readonly) BOOL cookieReturned;
+@property(atomic, copy, readonly) NSString *initialUserAgent;
+@property(atomic, copy, readonly) NSString *redirectUserAgent;
 @property(atomic, copy, readonly) NSString *reportedEngine;
 @end

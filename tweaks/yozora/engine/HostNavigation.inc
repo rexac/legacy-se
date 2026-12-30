@@ -2,6 +2,7 @@
 // Included in yozora_core.cpp. The table belongs to the WebCore thread, so a
 // warm build can use the upstream core layout in every other translation unit.
 #include "HostNavigation.h"
+#include "yozora_useragent.h"
 #include "FormData.h"
 #include "SecurityOrigin.h"
 #include "DocumentHistory.h"
@@ -40,6 +41,7 @@ struct LSPageObserver {
     LSPolicyObserver action { nullptr };
     LSPolicyObserver response { nullptr };
     LSDocumentHistory<WebCore::SubstituteData> documents { };
+    std::string userAgent { };
 };
 
 struct PendingPolicy {
@@ -102,15 +104,28 @@ extern "C" void LSUnobserve(yozora_core* core)
     });
 }
 
-extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObserver action, LSPolicyObserver response)
+const char* LSCustomUserAgent(yozora_core& core)
 {
-    YozoraCoreThread::post([core, generation, action, response] {
+    auto entry = pageObservers().find(&core);
+    if (entry == pageObservers().end() || entry->second.userAgent.empty())
+        return nullptr;
+    return entry->second.userAgent.c_str();
+}
+
+extern "C" void LSNextLoad(yozora_core* core, uint64_t generation, LSPolicyObserver action, LSPolicyObserver response,
+    const char* userAgent)
+{
+    char clean[YOZORA_USER_AGENT_MAX + 1] { };
+    if (userAgent)
+        yozora_user_agent_normalize(userAgent, clean, sizeof clean);
+    YozoraCoreThread::post([core, generation, action, response, agent = std::string(clean)] {
         cancelPolicies(core);
         auto entry = pageObservers().find(core);
         if (entry != pageObservers().end()) {
             entry->second.requested = generation;
             entry->second.action = action;
             entry->second.response = response;
+            entry->second.userAgent = agent;
         }
     });
 }

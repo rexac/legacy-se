@@ -5,6 +5,9 @@
 #import "Loopback.h"
 
 static char URLObservation;
+static NSString *const MobileAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+static NSString *const CustomAgent = @"SEBrowserTest/1.0";
 
 // Exercise the return link through the page's normal WebCore tap path.
 @interface SEReturnTap : UITapGestureRecognizer
@@ -70,6 +73,8 @@ static char URLObservation;
         WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
         view.navigationDelegate = self;
+        if (submit && NSProcessInfo.processInfo.environment[@"SE_POST"])
+            view.customUserAgent = CustomAgent;
         [view addObserver:self forKeyPath:@"URL" options:NSKeyValueObservingOptionNew context:&URLObservation];
         _probe = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _probe.navigationDelegate = self;
@@ -142,12 +147,22 @@ static char URLObservation;
     _report.text = [_events componentsJoinedByString:@" → "];
 }
 
-- (void)complete:(NSURL *)url title:(NSString *)title {
+- (void)finish:(NSURL *)url {
+    SEReadPage(_host, @"document.title + '\\n' + navigator.userAgent", ^(NSString *value) {
+        NSArray *parts = [value componentsSeparatedByString:@"\n"];
+        [self complete:url title:parts.firstObject userAgent:parts.lastObject];
+    });
+}
+
+- (void)complete:(NSURL *)url title:(NSString *)title userAgent:(NSString *)agent {
     BOOL wk = [_host isKindOfClass:WKWebView.class];
     NSArray *expected = wk ? @[@"start", @"302", @"commit", @"finish"] : @[@"start", @"finish"];
     BOOL policy = _allowedRequest && (!wk || (_observedDestination && _actionCancelled && _responseCancelled && _allowedResponse &&
                   !_fixture.rejectedRequestArrived && _fixture.responseRequested && !_unexpectedCommit));
     BOOL post = [_request.HTTPMethod isEqual:@"POST"];
+    NSString *expectedAgent = wk && post && NSProcessInfo.processInfo.environment[@"SE_POST"] ? CustomAgent : MobileAgent;
+    BOOL agentOK = [agent isEqual:expectedAgent] && [_fixture.initialUserAgent isEqual:agent] &&
+                   [_fixture.redirectUserAgent isEqual:agent];
     _ready = policy && [_events isEqual:expected] && [url isEqual:_fixture.destination] && [title isEqual:@"Cookie OK"] &&
              _fixture.submissions == (post ? 1 : 0);
     NSString *engine = @"System";
@@ -160,13 +175,13 @@ static char URLObservation;
     _report.text = [_report.text stringByAppendingFormat:@"\n%@",
                     [_events componentsJoinedByString:@" → "]];
     if (post && NSProcessInfo.processInfo.environment[@"SE_REPORT"]) {
-        BOOL valid = _ready && [engine isEqual:@"Yozora"];
+        BOOL valid = _ready && agentOK && [engine isEqual:@"Yozora"];
         SEReadPage(_host, @"typeof BigInt", ^(NSString *value) {
             SEReport(@"post", valid && [value isEqual:@"function"] ? @"passed" : @"failed");
         });
     } else if (!post && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
         NSString *stage = wk ? @"wk-return" : @"ui-return";
-        if (!_ready || !_fixture.cookieReturned || ![engine isEqual:@"Yozora"]) {
+        if (!_ready || !agentOK || !_fixture.cookieReturned || ![engine isEqual:@"Yozora"]) {
             SEReport(stage, @"failed");
             return;
         }
@@ -210,11 +225,7 @@ static char URLObservation;
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     if (view == _probe) return;
     [self record:@"finish" navigation:navigation];
-    NSURL *url = view.URL;
-    NSString *script = @"document.title";
-    [view evaluateJavaScript:script completionHandler:^(id title, NSError *error) {
-        [self complete:url title:title];
-    }];
+    [self finish:view.URL];
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     if (view == _probe) return;
@@ -223,8 +234,7 @@ static char URLObservation;
 - (void)webViewDidStartLoad:(UIWebView *)view { [self record:@"start" navigation:nil]; }
 - (void)webViewDidFinishLoad:(UIWebView *)view {
     [self record:@"finish" navigation:nil];
-    NSString *script = @"document.title";
-    [self complete:view.request.URL title:[view stringByEvaluatingJavaScriptFromString:script]];
+    [self finish:view.request.URL];
 }
 - (void)webView:(UIWebView *)view didFailLoadWithError:(NSError *)error {
     [self record:[NSString stringWithFormat:@"failure %ld", (long)error.code] navigation:nil];

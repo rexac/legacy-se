@@ -264,6 +264,44 @@
  #include "YozoraIDB.h"
  #include "DatabaseProvider.h"
  #include "YozoraStorage.h"
+@@ -245,7 +245,7 @@
+ {
+     if (const char* custom = s_custom_user_agent.load())
+         return custom;
+-    return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1 Yozora/1";
++    return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+ }
+
+ // Safari on a Mac as sites that serve a desktop layout expect it: the platform token is frozen at 10_15_7 by Safari itself.
+@@ -254,7 +254,7 @@
+ {
+     if (const char* custom = s_custom_user_agent.load())
+         return custom;
+-    return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15 Yozora/1";
++    return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+ }
+
+ namespace WebCore {
+@@ -435,6 +435,8 @@
+     bool canShowMIMETypeAsHTML(const String& type) const final { return type == "text/html"_s || type == "application/xhtml+xml"_s; }
+     String userAgent(const URL& url) const final
+     {
++        if (auto* agent = LSCustomUserAgent(m_core))
++            return String::fromUTF8(agent);
+         auto custom = yozora_site_user_agent(url);
+         return custom.isEmpty() ? String::fromUTF8(m_core.desktop ? yozora_desktop_user_agent() : yozora_user_agent()) : custom;
+     }
+@@ -454,8 +454,8 @@
+     Ref<DocumentLoader> withPlatform(Ref<DocumentLoader>&& loader) const
+     {
+         // a chosen user agent names the device, and navigator.platform has to name the same one
+-        auto custom = yozora_site_user_agent(loader->url()).utf8();
+-        if (const char* platform = yozora_user_agent_platform(custom.length() ? custom.data() : s_custom_user_agent.load()))
++        auto agent = userAgent(loader->url()).utf8();
++        if (const char* platform = yozora_user_agent_platform(agent.data()))
+             loader->setCustomNavigatorPlatform(String::fromUTF8(platform));
+         else if (m_core.desktop)
+             loader->setCustomNavigatorPlatform("MacIntel"_s);
 @@ -468,18 +469,23 @@
              decision(PolicyAction::Ignore);
              return;
@@ -290,6 +328,16 @@
          if (download) {
              decision(PolicyAction::Download);
              return;
+@@ -580,7 +580,8 @@
+     void dispatchWillSendRequest(DocumentLoader*, ResourceLoaderIdentifier, ResourceRequest& request, const ResourceResponse&) final
+     {
+         request.setTimeoutInterval(30);
+-        request.setHTTPUserAgent(userAgent(request.url()));
++        if (request.httpUserAgent().isEmpty())
++            request.setHTTPUserAgent(userAgent(request.url()));
+     }
+     void startDownload(const ResourceRequest& request, const String& suggestedName, FromDownloadAttribute) final { beginDownload(request, suggestedName); }
+     void convertMainResourceLoadToDownload(DocumentLoader*, const ResourceRequest& request, const ResourceResponse& response) final
 --- a/core/core/YozoraLoaderStrategy.cpp
 +++ b/core/core/YozoraLoaderStrategy.cpp
 @@ -587,6 +587,13 @@
