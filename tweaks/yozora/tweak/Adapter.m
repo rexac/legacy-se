@@ -55,13 +55,16 @@ static void PublishState(WKWebView *view, LSEngineView *page) {
     CGRect frame = PageFrame(view);
     if (!CGRectEqualToRect(page.frame, frame)) page.frame = frame;
     NSDictionary *before = PageState(view);
+    BOOL provisional = LSWaitingForCommit(view);
+    NSURL *url = page.URL;
+    if (!url && provisional) url = view.backForwardList.currentItem.URL;
     NSDictionary *after = @{
-        @"URL": page.URL ?: NSNull.null,
-        @"title": page.title ?: NSNull.null,
+        @"URL": url ?: NSNull.null,
+        @"title": (provisional ? view.backForwardList.currentItem.title : page.title) ?: NSNull.null,
         @"loading": @(page.loading),
         @"estimatedProgress": @(page.progress),
-        @"canGoBack": @(page.canGoBack),
-        @"canGoForward": @(page.canGoForward)
+        @"canGoBack": @(provisional ? view.backForwardList.backItem != nil : page.canGoBack),
+        @"canGoForward": @(provisional ? view.backForwardList.forwardItem != nil : page.canGoForward)
     };
     if ([after isEqual:before]) return;
     NSMutableArray *changed = [NSMutableArray array];
@@ -110,8 +113,9 @@ static void Refresh(void) {
         navigationSource = nil;
         for (UIView *host in hosts.allObjects) {
             void (^restore)(void) = objc_getAssociatedObject(host, &restoreKey);
+            BOOL provisional = LSWaitingForCommit(host);
             Detach(host);
-            if (restore) restore();
+            if (restore && !provisional) restore();
         }
     }
 }
@@ -385,6 +389,7 @@ static WKNavigation *StartWK(WKWebView *host, LSEngineView *page, WKNavigation *
         } else if (event == LSFinish || error) {
             WKNavigation *finished = navigation;
             navigation = nil;
+            if (error && LSWaitingForCommit(view)) Detach(view);
             if (!error) {
                 if ([delegate respondsToSelector:@selector(webView:didFinishNavigation:)])
                     [delegate webView:view didFinishNavigation:finished];
@@ -556,6 +561,10 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
         method_setImplementation(method, imp_implementationWithBlock(^WKNavigation *(WKWebView *host) {
             LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
+            if (LSWaitingForCommit(host) && (selector == @selector(goBack) || selector == @selector(goForward))) {
+                Detach(host);
+                page = nil;
+            }
             if (selector == @selector(reload) || selector == @selector(reloadFromOrigin))
                 NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
             if (!page) {
@@ -598,6 +607,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
             LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
             if (!page) ((void (*)(id, SEL))original)(host, selector);
+            else if (selector == @selector(stopLoading) && LSWaitingForCommit(host)) Detach(host);
             else if (perform(page)) StartUI((UIWebView *)host, page);
         }));
     }
@@ -613,7 +623,8 @@ static void HookState(Class cls, SEL selector) {
         LSRecordPolicyRead(host, selector);
 #endif
         LSEngineView *page = Engine(host);
-        if (!page || (originReloadState && LSAuthorizingReload((WKWebView *)host)))
+        if (!page || (!originReloadState && LSWaitingForCommit(host)) ||
+            (originReloadState && LSAuthorizingReload((WKWebView *)host)))
             return ((BOOL (*)(id, SEL))original)(host, selector);
         NSDictionary *state = PageState(host);
         if (state) {
@@ -636,7 +647,7 @@ static void HookScripts(void) {
         LSRecordPolicyRead(host, evaluate);
 #endif
         LSEngineView *page = Engine(host);
-        if (page) [page evaluateScript:source completion:completion];
+        if (page && !LSWaitingForCommit(host)) [page evaluateScript:source completion:completion];
         else ((void (*)(id, SEL, id, id))originalWK)(host, evaluate, source, completion);
     }));
 
@@ -660,10 +671,11 @@ static void HookWKProperties(void) {
             LSRecordPolicyRead(host, selector);
 #endif
             LSEngineView *page = Engine(host);
-            if (!page) return ((id (*)(id, SEL))original)(host, selector);
+            if (!page || (selector == @selector(title) && LSWaitingForCommit(host)))
+                return ((id (*)(id, SEL))original)(host, selector);
             id value = PageState(host)[name];
             if (value) return value == NSNull.null ? nil : value;
-            if (selector == @selector(URL)) return page.URL;
+            if (selector == @selector(URL)) return page.URL ?: host.backForwardList.currentItem.URL;
             return page.title;
         }));
     }

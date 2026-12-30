@@ -36,13 +36,23 @@ static char historyKey;
 @end
 
 static LSHistory *History(WKBackForwardList *list) {
-    return objc_getAssociatedObject(list, &historyKey);
+    LSHistory *history = objc_getAssociatedObject(list, &historyKey);
+    return history.items.count ? history : nil;
+}
+
+BOOL LSWaitingForCommit(UIView *view) {
+    if (![view isKindOfClass:WKWebView.class]) return NO;
+    LSHistory *history = objc_getAssociatedObject(((WKWebView *)view).backForwardList, &historyKey);
+    return history && !history.items.count;
 }
 
 void LSAttachHistory(WKWebView *view, LSEngineView *page) {
     LSHistory *history = [LSHistory new];
     history.items = [NSMutableArray array];
     objc_setAssociatedObject(view.backForwardList, &historyKey, history, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak LSEngineView *pending = page;
+    // Keep the previous document and its history visible until WebCore commits.
+    page.hidden = YES;
     page.historyCommitted = ^(NSUInteger index, NSUInteger count, BOOL traversal, NSURL *initial, NSURL *url) {
         NSMutableArray *items = history.items;
         if (!traversal) {
@@ -56,6 +66,7 @@ void LSAttachHistory(WKWebView *view, LSEngineView *page) {
         if (index >= items.count) return;
         history.current = index;
         history.currentItem.URL = url;
+        pending.hidden = NO;
     };
     page.historyTitleChanged = ^(NSString *title) { history.currentItem.title = title; };
 }
@@ -91,6 +102,7 @@ void LSInstallHistory(WKNavigation *(^visit)(WKWebView *, int)) {
         LSHistory *history = History(view.backForwardList);
         if (!history) {
             if ([target isKindOfClass:LSHistoryItem.class]) return nil;
+            if (LSWaitingForCommit(view)) [view stopLoading];
             return ((id (*)(id, SEL, id))original)(view, go, target);
         }
         NSUInteger index = [history.items indexOfObjectIdenticalTo:target];

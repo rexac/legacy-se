@@ -27,7 +27,7 @@
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
 - 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。保留 Alook 等应用通过 `WKWebView.customUserAgent` 或请求头设置的值。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。WK POST 用例还在同一页面清除和恢复自定义值，检查两种刷新方法与提交次数。
 - WK 和 UI 的 `loadData` 直接传递应用提供的字节、MIME 类型和编码。支持 HTML、纯文本、XML、XHTML，以及 UTF-8、UTF-16、Windows-1252、GBK、GB18030、Big5 等编码。文件访问范围由系统文稿加载器处理。
-- [DocumentHistory.h](engine/DocumentHistory.h) 按 Yozora 导航记录保存内存文档。刷新、后退和前进按位置恢复内容，同一基址可对应多个文档。每个视图的文档历史保留最多 96 MiB，超出容量时释放旧文档，访问已释放的记录会触发加载失败回调。
+- [DocumentHistory.h](engine/DocumentHistory.h) 按 Yozora 导航记录保存内存文档。WK 首次接管时保留系统页面和历史，等新文档提交后切换。刷新、后退和前进按位置恢复内容，同一基址可对应多个文档。每个视图的文档历史保留最多 96 MiB，超出容量时释放旧文档，访问已释放的记录会触发加载失败回调。
 - [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。

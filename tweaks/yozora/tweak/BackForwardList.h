@@ -4,4 +4,5 @@
 
 void LSAttachHistory(WKWebView *, LSEngineView *);
 void LSDetachHistory(WKWebView *);
+BOOL LSWaitingForCommit(UIView *);
 void LSInstallHistory(WKNavigation *(^visit)(WKWebView *, int));

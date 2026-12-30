@@ -72,9 +72,26 @@ typedef NS_ENUM(NSUInteger, RestoreStep) { RestoreBefore, RestoreDisabled, Resto
         CFSTR("com.rexac.legacy-se.yozora/changed"), NULL, NULL, true);
     if (enabled) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            if (!self->_failed) [self loadPages];
+            if (!self->_failed) [self checkCancelledHandoff];
         });
     }
+}
+
+- (void)checkCancelledHandoff {
+    WKBackForwardListItem *item = _wk.backForwardList.currentItem;
+    WKNavigation *pending = [_wk loadHTMLString:@"<script>window.generation=99</script>" baseURL:nil];
+    if (!pending || _wk.backForwardList.currentItem != item) {
+        [self fail];
+        return;
+    }
+    [_wk stopLoading];
+    SEReadPage(_wk, @"String(window.generation)", ^(NSString *value) {
+        if (![value isEqual:@"1"] || self->_wk.backForwardList.currentItem != item) {
+            [self fail];
+            return;
+        }
+        [self loadPages];
+    });
 }
 
 - (void)finished:(UIView *)host {
