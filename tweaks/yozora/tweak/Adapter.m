@@ -234,6 +234,14 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDo
     return eligible;
 }
 
+// Alook 17.7 supplies its own Safari preset built from the system WebKit.
+static BOOL IsAlookMobilePreset(NSString *agent) {
+    if (!agent.length || ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) return NO;
+    NSString *pattern = @"^Mozilla/5\\.0 \\(iPhone; CPU iPhone OS (9|10)(_[0-9]+){1,2} like Mac OS X\\) "
+        "AppleWebKit/60[12](\\.[0-9]+)+ \\(KHTML, like Gecko\\) Version/13\\.0\\.1 Mobile/[A-Za-z0-9]+ Safari/604\\.1$";
+    return [agent rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
 static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDocument *document, BOOL authorized) {
     LSCancelAuthorization(host);
     if (!Eligible(host, url, request, document)) {
@@ -265,12 +273,19 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInl
     }
     if ([host isKindOfClass:WKWebView.class]) {
         WKWebView *view = (WKWebView *)host;
-        page.customUserAgent = view.customUserAgent;
+        NSString *agent = view.customUserAgent;
+        page.customUserAgent = IsAlookMobilePreset(agent) ? nil : agent;
         LSBindHandlers(view, page);
     }
     request = [request copy];
-    LSBindPolicy(host, page, request, authorized);
-    BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:request];
+    NSURLRequest *engineRequest = request;
+    if (IsAlookMobilePreset([request valueForHTTPHeaderField:@"User-Agent"])) {
+        NSMutableURLRequest *adjusted = [request mutableCopy];
+        [adjusted setValue:nil forHTTPHeaderField:@"User-Agent"];
+        engineRequest = adjusted;
+    }
+    LSBindPolicy(host, page, engineRequest, authorized);
+    BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:engineRequest];
     if (!started) {
         NSLog(@"LegacySE: engine unavailable, using system navigation");
         Detach(host);

@@ -159,7 +159,7 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 ## Alook
 
-使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。
+使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
 
@@ -169,7 +169,7 @@ python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart
 ```
 
-`--scheme url` 由 SE Browser 调用 Alook 的注册入口，传入完整的回环 URL。`--scheme host` 传入主机、端口和路径。iOS 首次询问时选择「打开」。程序等待两分钟，超时后若提示框仍在，使用新目录和 `--scheme resume` 恢复当前请求的回环页面。
+`--scheme url` 由 SE Browser 调用 Alook 的注册入口，传入完整的回环 URL。`--scheme host` 传入主机、端口和路径。附加 `--tap-helper ./se-tap <sha256> --ssh-control <socket>` 时，程序核对本轮请求、进程、弹窗标题与两个按钮的位置，点击「打开」后等待 20 秒。手动点击时等待两分钟。提示框仍在时，用新目录和 `--scheme resume` 恢复当前请求的回环页面。
 
 服务端只接收本轮地址。第一页脚本在渲染后请求本轮回环资源，再导航到第二页。两页的脚本结果和 Alook 运行状态均符合预期时写入 navigation.txt。按钮点击由地址栏交互流程检查。
 

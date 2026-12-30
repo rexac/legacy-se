@@ -5,10 +5,12 @@ import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from io import BytesIO
+import json
 import logging
 from pathlib import Path
 import secrets
 import sys
+from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from PIL import Image
@@ -21,6 +23,8 @@ from usb_ssh import forward_loopback
 
 PORT = 18735
 ADDRESS = f"127.0.0.1:{PORT}"
+MOBILE_AGENT = (b"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+                b"(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
 PAGE = b"""<!doctype html><meta name="viewport" content="width=device-width">
 <title>SE Browser Check</title>
 <style>body { margin:0; text-align:center }
@@ -32,6 +36,7 @@ var engine = typeof BigInt === 'function' ? 'BigInt' : 'Legacy JS';
 document.getElementById('engine').textContent=engine;
 function report(action) {
  var image = new Image();
+ if (engine === 'BigInt' && navigator.userAgent !== 'EXPECTED_AGENT') action = 'unexpected-agent';
  image.src = '/SESSION/' + action + (engine === 'BigInt' ? '-modern' : '-legacy');
 }
 report('load');
@@ -67,16 +72,22 @@ async def fixture(device, control, run_id=None):
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
                     return
+                agent = next((line.partition(b":")[2].strip() for line in lines
+                              if line.lower().startswith(b"user-agent:")), b"")
                 if path == start or (run_id and path == f"/{session}/next"):
                     content = page if path == start else destination
+                    # A modern result needs matching document, script and image request agents.
+                    expected = MOBILE_AGENT if agent == MOBILE_AGENT else b"mismatched-document-agent"
+                    content = content.replace(b"EXPECTED_AGENT", expected)
                     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
                                  b"Cache-Control: no-store\r\nConnection: close\r\n"
                                  + f"Content-Length: {len(content)}\r\n\r\n".encode() + content)
                 else:
-                    for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy",
+                    for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy", "unexpected-agent-modern",
                                   "navigated-modern", "navigated-legacy"):
                         if path == f"/{session}/{event}":
-                            events.put_nowait(event)
+                            mismatch = event.endswith("-modern") and agent != MOBILE_AGENT
+                            events.put_nowait("unexpected-agent-modern" if mismatch else event)
                     writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
                 await writer.drain()
         except (OSError, TimeoutError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
@@ -145,7 +156,8 @@ async def exercise(device, args, events, observed):
                 yield [0.25, 0.77]
             else:
                 yield [((int(character) or 10) - 0.5) / 10, 0.675]
-            await asyncio.sleep(0.15)
+            # Let the iOS 9 key popover close before comparing the next two frames.
+            await asyncio.sleep(0.45)
         while not events.empty():
             events.get_nowait()
         yield [0.91, 0.96]
@@ -175,6 +187,28 @@ async def exercise(device, args, events, observed):
             yield point
 
 
+async def confirm_open(device, args, run_id):
+    async with asyncio.timeout(12), DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+        report = await current_report(device, processes)
+        if not report or (report.get("run"), report.get("stage"), report.get("status")) != (run_id, "alook", "running"):
+            raise RuntimeError("SE Browser has no matching Alook request.")
+    reference = await snapshot(device)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "prompt.png"
+        path.write_bytes(reference)
+        script = Path(__file__).with_name("alook-open.js")
+        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, path,
+                                                       stdout=asyncio.subprocess.PIPE)
+        output, _ = await process.communicate()
+        if process.returncode:
+            raise RuntimeError("Could not check the Open button.")
+        point = json.loads(output)
+    if point:
+        async with app_taps(device, args, "browser", report["pid"]) as tap:
+            await tap(point, reference)
+        print("Confirmed Open for Alook.", flush=True)
+
+
 async def open_scheme(device, args):
     await preflight(device, True)
     run_id = str(uuid4())
@@ -192,10 +226,15 @@ async def open_scheme(device, args):
                 await check_previous_window(device, processes)
                 environment = {"SE_REPORT": run_id, "SE_ALOOK": args.scheme}
                 await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
-        print("Waiting for Alook. Choose Open if iOS asks to open the browser.", flush=True)
+        if args.tap_helper:
+            await asyncio.sleep(2)
+            if events.empty():
+                await confirm_open(device, args, run_id)
+        else:
+            print("Waiting for Alook. Choose Open if iOS asks to open the browser.", flush=True)
         received = set()
         try:
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(20 if args.tap_helper else 120):
                 while received != expected:
                     event = await events.get()
                     if event not in expected:
@@ -253,8 +292,8 @@ if __name__ == "__main__":
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
-    if options.tap_helper and (not options.ssh_control or options.scheme):
-        parser.error("Use --tap-helper with --ssh-control in address bar mode.")
+    if options.tap_helper and not options.ssh_control:
+        parser.error("Use --tap-helper with --ssh-control.")
     if options.scheme and (options.reload or options.restart):
         parser.error("Use --scheme for a running or newly opened host with the selected plugin version.")
     logging.disable(logging.CRITICAL)
