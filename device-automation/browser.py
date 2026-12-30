@@ -19,6 +19,7 @@ from device import (
     display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
+from tap import app_taps, snapshot
 from https_check import certificate_check
 from yozora_preference import set_preference
 
@@ -61,7 +62,8 @@ async def browser_actions(device, directory, system, safari_only=False):
     # Coordinates are relative to the full 320 x 568 pt window.
     if safari_only:
         for stage, point in (("closed", [0.077, 0.068]), ("returned", [0.22, 0.18])):
-            yield [0.89, 0.078]
+            # Leave room above the target for the device's bandwidth overlay.
+            yield [0.89, 0.094]
             path = await capture(f"safari-{stage}-page", 4)
             await check_safari(path, "page", system)
             yield point
@@ -101,7 +103,12 @@ async def browser_actions(device, directory, system, safari_only=False):
     yield [0.5, 0.077]
     await capture("private", 2)
     yield test_button
-    await capture("stores", 10)
+    stores = await capture("stores", 10)
+    if not system:
+        script = Path(__file__).with_name("browser-results.js")
+        process = await asyncio.create_subprocess_exec("osascript", "-l", "JavaScript", script, stores, "--stores")
+        if await process.wait():
+            raise RuntimeError("Check the Stores result before continuing to HTTPS.")
     yield [0.68, 0.077]
     await capture("https", 5)
 
@@ -279,9 +286,15 @@ async def run(directory, system, safari_only=False, in_app=None, transport=None,
         if in_app:
             await check_in_app(device, directory, in_app, transport, report, system)
             return
-        await launch_app(device, "browser", True)
+        pid = await launch_app(device, "browser", True)
         actions = browser_actions(device, directory, system, safari_only)
-        await interact(device, APPS["browser"], [], actions=actions)
+        if getattr(transport, "tap_helper", None):
+            await asyncio.sleep(1.5)
+            async with app_taps(device, transport, "browser", pid) as tap:
+                async for point in actions:
+                    await tap(point, await snapshot(device))
+        else:
+            await interact(device, APPS["browser"], [], actions=actions)
     print(f"Review the page results in {directory}.")
 
 
@@ -291,6 +304,7 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
     parser.add_argument("--report", action="store_true", help="Collect application results over USB file sharing")
     parser.add_argument("--cycle", action="store_true", help="Check live switch off and on before uninstalling")
+    parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
     for name, description in (("native", "UIKit window only"), ("page", "Engine attachment and JavaScript"),
@@ -307,7 +321,10 @@ if __name__ == "__main__":
         options.in_app = "safari"
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
-    if (options.in_app in {"uninstall", "https"}) != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
+    if options.tap_helper:
+        if options.in_app or not options.ssh_control:
+            parser.error("Use --tap-helper with --ssh-control for the page sequence or --safari.")
+    elif (options.in_app in {"uninstall", "https"}) != bool(options.ssh_control or options.ssh_usb or options.ssh_host):
         parser.error("Choose one SSH transport with --uninstall or --https.")
     if options.report and not options.in_app:
         parser.error("Select an application check with --report.")

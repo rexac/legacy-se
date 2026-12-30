@@ -153,12 +153,24 @@ dylib="$out/LegacyEngine.dylib"
 # The adapter finds one Objective-C class at runtime. Keep C++ symbols private to the engine.
 printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$base/exports"
 "${cc[@]}" -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip -Wl,-search_paths_first \
-    -Wl,-exported_symbols_list,"$base/exports" \
+    -Wl,-exported_symbols_list,"$base/exports" -Wl,-map,"$base/engine.map" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
     "$base"/objects/*.o "${embedded[@]}" \
     -framework UIKit -framework QuartzCore -framework AVFoundation \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
+# Keep live symbol addresses for crash reports. Drop linker paths and dead code.
+awk '
+    /^# Symbols:/ { live=1; next }
+    /^#/ { live=0 }
+    live && /^0x/ {
+        address=$1
+        size=$2
+        sub(/^[^]]*\][[:space:]]*/, "")
+        if (/^_/ || /^[+-]\[/) print address, size, $0
+    }
+' "$base/engine.map" > "$base/engine-symbols"
+test -s "$base/engine-symbols"
 "$YOZORA_TC/strip" -x "$dylib"
 "$YOZORA_TC/nm" -gUj "$dylib" | LC_ALL=C sort | diff -u "$base/exports" -
 "$YOZORA_TC/ldid" -S "$dylib"
@@ -168,4 +180,5 @@ cp -R app/fonts app/ca-bundle.crt app/LICENSE-*.txt app/NOTICE-*.txt LICENSE "$o
 cp "$adapter/upstream.lock" "$out/"
 cd "$out"
 sha256sum LegacyEngine.dylib > SHA256SUMS
+cat SHA256SUMS "$base/engine-symbols" | gzip -n > "$GITHUB_WORKSPACE/dist/LegacyEngine.symbols.gz"
 finish_package

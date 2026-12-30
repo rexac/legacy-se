@@ -13,7 +13,7 @@ from uuid import uuid4
 from PIL import Image, ImageChops
 
 from device import (
-    AfcService, DEVICE_MEDIA, ScreenshotService, device_script, display_power,
+    APPS, AfcService, DEVICE_MEDIA, DvtProvider, ProcessControl, ScreenshotService, device_script, display_power,
     private_file, require_developer_image, usb_device, verify_artifact,
 )
 
@@ -33,7 +33,8 @@ else
 fi
 [ "${actual%% *}" = "$6" ] || fail 'Unexpected tap helper digest.'
 chmod 700 "$scratch/se-tap"
-"$scratch/se-tap" "$7" "$8"
+shift 6
+"$scratch/se-tap" "$@"
 """
 
 
@@ -68,7 +69,7 @@ def check_target(reference, current, x, y):
 
 
 @asynccontextmanager
-async def tap_session(device, args):
+async def tap_session(device, args, check_app=None):
     await require_developer_image(device)
     path, digest = args.tap_helper
     binary = Path(path)
@@ -76,10 +77,15 @@ async def tap_session(device, args):
     remote = f"/.legacy-se-tap-{uuid4().hex}"
 
     async def tap(point, reference):
-        x, y = point
-        check_target(reference, await snapshot(device), x, y)
+        if len(point) not in (2, 4):
+            raise ValueError("Choose one tap or a start and end point.")
+        current = await snapshot(device)
+        for index in range(0, len(point), 2):
+            check_target(reference, current, point[index], point[index + 1])
+        if check_app:
+            await check_app()
         async with asyncio.timeout(10):
-            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, str(x), str(y))
+            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, *map(str, point))
 
     async with AfcService(device) as files:
         try:
@@ -90,12 +96,33 @@ async def tap_session(device, args):
                 await files.rm_single(remote)
 
 
+@asynccontextmanager
+async def app_taps(device, args, app, pid=None):
+    bundle = APPS[app]
+    async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
+        if pid is None:
+            pid = await processes.process_identifier_for_bundle_identifier(bundle)
+        if not pid:
+            raise RuntimeError(f"Open {app} before starting the test.")
+        setup.reschedule(None)
+
+        async def check_app():
+            async with asyncio.timeout(5):
+                current = await processes.process_identifier_for_bundle_identifier(bundle)
+            if current != pid:
+                raise RuntimeError(f"{app} exited or restarted. Stopping the gesture sequence.")
+
+        async with tap_session(device, args, check_app) as tap:
+            yield tap
+            await check_app()
+
+
 async def run(args):
     reference = args.reference.read_bytes()
     if args.result.exists():
         raise FileExistsError(args.result)
     async with usb_device() as device, tap_session(device, args) as tap:
-        await tap(args.point, reference)
+        await tap(args.point + args.end, reference)
         await asyncio.sleep(0.8)
         data = await snapshot(device)
     with private_file(args.result) as output:
@@ -108,6 +135,7 @@ if __name__ == "__main__":
     parser.add_argument("reference", type=Path)
     parser.add_argument("result", type=Path)
     parser.add_argument("point", type=float, nargs=2, help="Normalized x and y coordinates")
+    parser.add_argument("--end", type=float, nargs=2, default=[], help="Scroll to this point before lifting")
     parser.add_argument("--tap-helper", required=True, nargs=2, metavar=("BINARY", "SHA256"))
     parser.add_argument("--ssh-control", required=True, type=Path)
     logging.disable(logging.CRITICAL)

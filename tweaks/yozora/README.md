@@ -40,7 +40,7 @@
 
 ## 当前测试范围
 
-构建生成 `yozora.deb`、`Browser.ipa` 和两份 SHA-256。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
+构建生成 `yozora.deb`、`Browser.ipa`、两份 SHA-256 和 `LegacyEngine.symbols.gz`。符号表首行给出引擎摘要，后续行按地址列出链接符号和长度。分析退出记录时用同一引擎的模块内偏移查找函数。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
 
 - `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
 - `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。

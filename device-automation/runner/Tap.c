@@ -1,4 +1,4 @@
-// One portrait tap on the paired iPhone SE. Both events are ready before contact.
+// One portrait tap or scroll. Prepare the entire gesture before contact.
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach_time.h>
 #include <math.h>
@@ -24,7 +24,7 @@ extern void IOHIDEventSetTimeStamp(HIDRef, uint64_t);
 extern void IOHIDEventAppendEvent(HIDRef, HIDRef, uint32_t);
 
 enum {
-    Hand = 3, RangeChanged = 1, TouchChanged = 2,
+    Hand = 3, RangeChanged = 1, TouchChanged = 2, PositionChanged = 4,
     Digitizer = 11 << 16, MajorRadius = Digitizer + 20,
     MinorRadius = Digitizer + 21, DisplayIntegrated = Digitizer + 25
 };
@@ -45,12 +45,13 @@ static int64_t screenID(HIDRef client) {
     return result;
 }
 
-static HIDRef contact(int64_t screen, double x, double y, boolean_t down, uint64_t time) {
-    HIDRef hand = IOHIDEventCreateDigitizerEvent(NULL, time, Hand, 0, 0, TouchChanged,
+static HIDRef contact(int64_t screen, double x, double y, boolean_t down, bool moving, uint64_t time) {
+    uint32_t mask = moving ? PositionChanged : TouchChanged;
+    HIDRef hand = IOHIDEventCreateDigitizerEvent(NULL, time, Hand, 0, 0, mask,
         0, 0, 0, 0, 0, 0, false, down, 0);
     if (!hand) return NULL;
     HIDRef finger = IOHIDEventCreateDigitizerFingerEvent(NULL, time, 1, 2,
-        RangeChanged | TouchChanged, x, y, 0, 0, 0, down, down, 0);
+        moving ? mask : mask | RangeChanged, x, y, 0, 0, 0, down, down, 0);
     if (!finger) {
         CFRelease(hand);
         return NULL;
@@ -72,26 +73,37 @@ static double coordinate(const char *text) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 5) return 2;
     double x = coordinate(argv[1]);
     double y = coordinate(argv[2]);
+    bool scroll = argc == 5;
+    double endX = scroll ? coordinate(argv[3]) : x;
+    double endY = scroll ? coordinate(argv[4]) : y;
     HIDRef client = IOHIDEventSystemClientCreate(NULL);
     if (!client) return 3;
     int64_t screen = screenID(client);
     if (!screen) return 4;
     mach_timebase_info_data_t scale;
     if (mach_timebase_info(&scale) != KERN_SUCCESS || !scale.numer) return 5;
+    enum { Steps = 24 };
+    HIDRef events[Steps + 2];
+    int last = scroll ? Steps + 1 : 1;
+    uint64_t interval = (scroll ? 16000000ULL : 60000000ULL) * scale.denom / scale.numer;
     uint64_t start = mach_absolute_time();
-    uint64_t end = start + 60000000ULL * scale.denom / scale.numer;
-    HIDRef down = contact(screen, x, y, true, start);
-    HIDRef up = contact(screen, x, y, false, end);
-    if (!down || !up) return 6;
-    IOHIDEventSystemClientDispatchEvent(client, down);
-    mach_wait_until(end);
-    IOHIDEventSetTimeStamp(up, mach_absolute_time());
-    IOHIDEventSystemClientDispatchEvent(client, up);
-    CFRelease(up);
-    CFRelease(down);
+    for (int i = 0; i <= last; ++i) {
+        double fraction = i == last ? 1.0 : (double)i / Steps;
+        // Ease out near the destination to keep the Settings list in view.
+        fraction *= 2.0 - fraction;
+        events[i] = contact(screen, x + (endX - x) * fraction, y + (endY - y) * fraction,
+                            i < last, i > 0 && i < last, start + interval * i);
+        if (!events[i]) return 6;
+    }
+    for (int i = 0; i <= last; ++i) {
+        if (i) mach_wait_until(start + interval * i);
+        IOHIDEventSetTimeStamp(events[i], mach_absolute_time());
+        IOHIDEventSystemClientDispatchEvent(client, events[i]);
+    }
+    for (int i = 0; i <= last; ++i) CFRelease(events[i]);
     CFRelease(client);
     return 0;
 }

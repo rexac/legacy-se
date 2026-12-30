@@ -15,7 +15,7 @@ from PIL import Image
 
 from browser import check_previous_window, current_report, preflight
 from device import APPS, DvtProvider, ProcessControl, launch_app, private_file, usb_device
-from tap import snapshot, tap_session
+from tap import app_taps, snapshot
 from ui import check_display, interact
 from usb_ssh import forward_loopback
 
@@ -226,7 +226,7 @@ async def run(args):
         observed = []
         actions = exercise(device, args, events, observed)
         if args.tap_helper:
-            async with tap_session(device, args) as tap:
+            async with app_taps(device, args, "alook") as tap:
                 async for point in actions:
                     reference = await snapshot(device)
                     if observed and test_button(reference) != point:

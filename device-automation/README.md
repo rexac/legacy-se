@@ -35,6 +35,14 @@ python tap.py /tmp/alook-home.png /tmp/alook-address.png 0.32 0.074 --tap-helper
 
 查看第一张截图并核对目标位置。点击前脚本复查显示供电、分辨率、页面和目标区域，画面变化时重新取图。手机端程序发送一次按下和抬起，随后退出。脚本清理临时程序并保存第二张截图。使用新文件名保存每次操作的结果。
 
+`tap.py` 可用 `--end x y` 指定滑动终点。设置流程会滑动查找 Yozora，识别标签和开关后按目标状态点击，再读取开关颜色。页面流程依次检查 WK、UI、私密会话和 HTTPS。
+
+```sh
+python yozora-switch.py on --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python browser.py /tmp/se-pages --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python browser.py /tmp/se-safari --safari --tap-helper ./se-tap <sha256> --ssh-control <socket>
+```
+
 ### XCTest 交互会话
 
 在 iOS 9.3.4 上选择 `9.0` 构建目标，使用 `iOS9-UI-tests` 归档。安装后在会话中输入 `tap x y`、`hold x y`、`drag x y x y` 或 `done`。运行器第 10 版起支持原地长按 0.8 秒。
