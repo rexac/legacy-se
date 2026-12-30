@@ -29,22 +29,38 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @end
 
 static char authorizationKey;
-static char reloadActionKey;
+static char reloadFrameKey;
+static char reloadDocumentKey;
 
-// The original loadRequest: creates the system action. The host's explicit
-// refresh supplies its type, and every other system action keeps its own type.
-static void MarkReloadAction(WKNavigationAction *action) {
+// The native loader has no committed document for an adapted view. Describe
+// the visible document on this action's real target frame before asking the host.
+static void MarkReloadAction(WKNavigationAction *action, NSURL *document) {
+    WKFrameInfo *target = action.targetFrame;
+    if (!target || !document) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        SEL selector = @selector(navigationType);
-        Method method = class_getInstanceMethod(WKNavigationAction.class, selector);
-        IMP original = method_getImplementation(method);
-        method_setImplementation(method, imp_implementationWithBlock(^WKNavigationType(WKNavigationAction *sender) {
-            if (objc_getAssociatedObject(sender, &reloadActionKey)) return WKNavigationTypeReload;
-            return ((WKNavigationType (*)(id, SEL))original)(sender, selector);
+        SEL typeSelector = @selector(navigationType);
+        Method type = class_getInstanceMethod(WKNavigationAction.class, typeSelector);
+        IMP originalType = method_getImplementation(type);
+        method_setImplementation(type, imp_implementationWithBlock(^WKNavigationType(WKNavigationAction *sender) {
+            if (objc_getAssociatedObject(sender, &reloadFrameKey)) return WKNavigationTypeReload;
+            return ((WKNavigationType (*)(id, SEL))originalType)(sender, typeSelector);
+        }));
+        SEL frameSelector = @selector(targetFrame);
+        Method frame = class_getInstanceMethod(WKNavigationAction.class, frameSelector);
+        IMP originalFrame = method_getImplementation(frame);
+        method_setImplementation(frame, imp_implementationWithBlock(^WKFrameInfo *(WKNavigationAction *sender) {
+            return objc_getAssociatedObject(sender, &reloadFrameKey) ?: ((id (*)(id, SEL))originalFrame)(sender, frameSelector);
+        }));
+        SEL requestSelector = @selector(request);
+        Method request = class_getInstanceMethod(WKFrameInfo.class, requestSelector);
+        IMP originalRequest = method_getImplementation(request);
+        method_setImplementation(request, imp_implementationWithBlock(^NSURLRequest *(WKFrameInfo *sender) {
+            return objc_getAssociatedObject(sender, &reloadDocumentKey) ?: ((id (*)(id, SEL))originalRequest)(sender, requestSelector);
         }));
     });
-    objc_setAssociatedObject(action, &reloadActionKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(target, &reloadDocumentKey, [NSURLRequest requestWithURL:document], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(action, &reloadFrameKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // WKWebView canonicalizes an empty HTTP path before asking the delegate.
@@ -124,7 +140,7 @@ void LSCancelAuthorization(UIView *view) {
         return;
     }
     view.navigationDelegate = delegate;
-    if (self.reload) MarkReloadAction(action);
+    if (self.reload) MarkReloadAction(action, view.URL);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
 #if !LS_SYSTEM_WIDE
     if (self.reload) LogNativeFrames(view, action);
