@@ -13,7 +13,7 @@ tests="$app/PlugIns/LegacySE.xctest"
 mkdir -p "$tests" "$output"
 
 xcrun --sdk iphoneos clang -target "arm64-apple-ios$minimum_os" -Os -Wall -Wextra -Werror \
-    -Wl,-no_fixup_chains -framework CoreFoundation IOKit.tbd Tap.c -o "$output/se-tap"
+    -Wl,-no_fixup_chains -framework CoreFoundation IOKit.tbd SpringBoardServices.tbd Tap.c -o "$output/se-tap"
 codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 \
     --entitlements Tap.entitlements "$output/se-tap"
 codesign --verify "$output/se-tap"

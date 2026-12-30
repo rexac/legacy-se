@@ -5,7 +5,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
+
+extern void SBSUndimScreen(void);
 
 typedef CFTypeRef HIDRef;
 extern HIDRef IOHIDEventSystemClientCreate(CFAllocatorRef);
@@ -73,6 +76,10 @@ static double coordinate(const char *text) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "wake")) {
+        SBSUndimScreen();
+        return 0;
+    }
     if (argc != 3 && argc != 5) return 2;
     double x = coordinate(argv[1]);
     double y = coordinate(argv[2]);

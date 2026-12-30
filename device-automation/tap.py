@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send one screenshot-checked tap to a paired portrait SE over USB SSH."""
+"""Request display wake or send a screenshot-checked gesture over USB SSH."""
 
 import argparse
 import asyncio
@@ -69,13 +69,28 @@ def check_target(reference, current, x, y):
 
 
 @asynccontextmanager
-async def tap_session(device, args, check_app=None):
+async def helper_session(device, args):
     await require_developer_image(device)
     path, digest = args.tap_helper
     binary = Path(path)
     verify_artifact(binary, digest)
     remote = f"/.legacy-se-tap-{uuid4().hex}"
 
+    async def send(*arguments):
+        async with asyncio.timeout(10):
+            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, *arguments)
+
+    async with AfcService(device) as files:
+        try:
+            await files.set_file_contents(remote, binary.read_bytes())
+            yield send
+        finally:
+            if await files.exists(remote):
+                await files.rm_single(remote)
+
+
+@asynccontextmanager
+async def tap_session(device, args, check_app=None):
     async def tap(point, reference):
         if len(point) not in (2, 4):
             raise ValueError("Choose one tap or a start and end point.")
@@ -84,16 +99,10 @@ async def tap_session(device, args, check_app=None):
             check_target(reference, current, point[index], point[index + 1])
         if check_app:
             await check_app()
-        async with asyncio.timeout(10):
-            await device_script(device, args, TAP, "tap", DEVICE_MEDIA + remote, digest, *map(str, point))
+        await send(*map(str, point))
 
-    async with AfcService(device) as files:
-        try:
-            await files.set_file_contents(remote, binary.read_bytes())
-            yield tap
-        finally:
-            if await files.exists(remote):
-                await files.rm_single(remote)
+    async with helper_session(device, args) as send:
+        yield tap
 
 
 @asynccontextmanager
@@ -117,7 +126,21 @@ async def app_taps(device, args, app, pid=None):
             await check_app()
 
 
+async def wake(device, args):
+    power = await display_power(device)
+    if power["AppleARMBacklight"] == 0:
+        async with helper_session(device, args) as send:
+            await send("wake")
+        await asyncio.sleep(1)
+    await snapshot(device)
+    print("Display active. Verified a portrait frame.")
+
+
 async def run(args):
+    if args.wake:
+        async with usb_device() as device:
+            await wake(device, args)
+        return
     reference = args.reference.read_bytes()
     if args.result.exists():
         raise FileExistsError(args.result)
@@ -132,15 +155,22 @@ async def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reference", type=Path)
-    parser.add_argument("result", type=Path)
-    parser.add_argument("point", type=float, nargs=2, help="Normalized x and y coordinates")
+    parser.add_argument("--wake", action="store_true", help="Request display wake and check one frame")
+    parser.add_argument("reference", type=Path, nargs="?")
+    parser.add_argument("result", type=Path, nargs="?")
+    parser.add_argument("point", type=float, nargs="*", help="Normalized x and y coordinates")
     parser.add_argument("--end", type=float, nargs=2, default=[], help="Scroll to this point before lifting")
     parser.add_argument("--tap-helper", required=True, nargs=2, metavar=("BINARY", "SHA256"))
     parser.add_argument("--ssh-control", required=True, type=Path)
+    args = parser.parse_args()
+    if args.wake:
+        if args.reference or args.result or args.point or args.end:
+            parser.error("--wake runs separately from gestures")
+    elif not args.reference or not args.result or len(args.point) != 2:
+        parser.error("provide a reference image, output path and two coordinates")
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(run(parser.parse_args()))
+        asyncio.run(run(args))
     except TimeoutError:
         sys.exit("USB tap timed out. Check the current screen.")
     except (OSError, RuntimeError, ValueError) as error:
