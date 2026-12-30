@@ -6,6 +6,7 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #include <fcntl.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 @interface WKWebView (LegacySEViewport)
@@ -234,6 +235,33 @@ static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDo
     return eligible;
 }
 
+// Alook 17.7 writes its generated mobile preset to customUserAgent even
+// when Default is selected. Match the local OS and build as well as the preset.
+static BOOL IsAlookDefaultAgent(NSString *agent) {
+    NSBundle *app = NSBundle.mainBundle;
+    if (!agent.length || ![app.bundleIdentifier isEqual:@"com.ld.TakeBrowser"] ||
+        ![[app objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"17.7"]) return NO;
+    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
+    if (os.majorVersion != 9 && os.majorVersion != 10) return NO;
+    char build[32] = {0};
+    size_t length = sizeof(build);
+    if (sysctlbyname("kern.osversion", build, &length, NULL, 0) != 0 ||
+        !length || length > sizeof(build) || build[length - 1] != '\0') return NO;
+    NSString *version = os.patchVersion == 0 ? [NSString stringWithFormat:@"%ld_%ld", (long)os.majorVersion, (long)os.minorVersion]
+        : [NSString stringWithFormat:@"%ld_%ld_%ld", (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion];
+    NSString *prefix = [NSString stringWithFormat:@"Mozilla/5.0 (iPhone; CPU iPhone OS %@ like Mac OS X) AppleWebKit/", version];
+    NSString *suffix = [NSString stringWithFormat:@" (KHTML, like Gecko) Version/13.0.1 Mobile/%s Safari/604.1", build];
+    if (![agent hasPrefix:prefix] || ![agent hasSuffix:suffix] || agent.length <= prefix.length + suffix.length) return NO;
+    NSString *webkit = [agent substringWithRange:NSMakeRange(prefix.length, agent.length - prefix.length - suffix.length)];
+    NSString *pattern = os.majorVersion == 9 ? @"^601(\\.[0-9]+)+$" : @"^602(\\.[0-9]+)+$";
+    return [webkit rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+static NSString *EngineUserAgent(WKWebView *view) {
+    NSString *agent = view.customUserAgent;
+    return IsAlookDefaultAgent(agent) ? nil : agent;
+}
+
 static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDocument *document, BOOL authorized) {
     LSCancelAuthorization(host);
     if (!Eligible(host, url, request, document)) {
@@ -265,12 +293,19 @@ static LSEngineView *Open(UIView *host, NSURL *url, NSURLRequest *request, LSInl
     }
     if ([host isKindOfClass:WKWebView.class]) {
         WKWebView *view = (WKWebView *)host;
-        page.customUserAgent = view.customUserAgent;
+        page.customUserAgent = EngineUserAgent(view);
         LSBindHandlers(view, page);
     }
     request = [request copy];
-    LSBindPolicy(host, page, request, authorized);
-    BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:request];
+    NSURLRequest *engineRequest = request;
+    NSString *requestAgent = [request valueForHTTPHeaderField:@"User-Agent"];
+    if (!page.customUserAgent && IsAlookDefaultAgent(requestAgent)) {
+        NSMutableURLRequest *adjusted = [request mutableCopy];
+        [adjusted setValue:nil forHTTPHeaderField:@"User-Agent"];
+        engineRequest = adjusted;
+    }
+    LSBindPolicy(host, page, engineRequest, authorized);
+    BOOL started = document ? [document loadInPage:page baseURL:url] : [page loadRequest:engineRequest];
     if (!started) {
         NSLog(@"LegacySE: engine unavailable, using system navigation");
         Detach(host);
@@ -520,7 +555,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
 #endif
                 return navigation;
             }
-            page.customUserAgent = host.customUserAgent;
+            page.customUserAgent = EngineUserAgent(host);
             NSURL *url = page.URL;
             NSString *scheme = url.scheme.lowercaseString;
             if (selector == @selector(reloadFromOrigin) && loadSystemRequest &&
