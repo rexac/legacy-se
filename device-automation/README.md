@@ -34,13 +34,13 @@ python retro.py <Retro.ipa> <sha256> --screenshot /tmp/retro-ios9.png
 python tap.py --wake --tap-helper ./se-tap <sha256> --ssh-control <socket>
 ```
 
-两台已配对且未设锁屏密码的 SE 可在测试前运行以下命令。程序检查 SpringBoard 锁屏状态，iOS 9 从左向右滑动，iOS 10 单击主屏幕按钮。已解锁时直接返回。操作完成后复查锁屏状态与竖屏画面。
+已配对且未设锁屏密码的 SE 可在测试前运行以下命令。程序检查 SpringBoard 锁屏状态，已解锁时只检查显示。iOS 9 唤醒后从左向右滑动。iOS 10 熄屏时先短按 Home 唤醒，确认亮屏且仍锁定后再短按一次 Home。操作完成后复查锁屏状态与竖屏画面。
 
 ```sh
 python tap.py --unlock --tap-helper ./se-tap <sha256> --ssh-control <socket>
 ```
 
-用 `--check-unlock` 代替 `--unlock` 可检查一次完整流程。程序先核对密码状态，再让 SpringBoard 锁屏，读取锁定状态后执行唤醒和解锁。
+用 `--check-unlock` 代替 `--unlock` 可检查一次完整流程。iOS 9 可由程序自动锁屏。iOS 10 从已锁定状态开始，可通过辅助触控的「设备 → 锁定屏幕」进入。程序确认锁定后执行唤醒和解锁。
 
 ### 按截图单次点击
 

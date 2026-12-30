@@ -138,29 +138,38 @@ async def wake(device, args):
 
 
 async def unlock(device, args):
-    if device.product_version.split(".")[0] not in {"9", "10"}:
+    major = device.product_version.split(".")[0]
+    if major not in {"9", "10"}:
         raise RuntimeError("Unlock supports iOS 9 and 10.")
-    if args.check_unlock:
-        if await device.get_value(key="PasswordProtected") is not False:
-            raise RuntimeError("The lock cycle needs a paired device with no passcode.")
-        async with helper_session(device, args) as send:
-            if (await send("lock-state")).strip() == b"open":
-                await send("lock-test")
-                await asyncio.sleep(2)
-            if (await send("lock-state")).strip() != b"locked":
-                raise RuntimeError("SpringBoard did not confirm a locked screen.")
-            print("Confirmed locked screen.", flush=True)
-    await wake(device, args)
+    if await device.get_value(key="PasswordProtected") is not False:
+        raise RuntimeError("Unlock requires a paired device with no passcode.")
     async with helper_session(device, args) as send:
         state = (await send("lock-state")).strip()
+        if args.check_unlock and state == b"open":
+            if major == "10":
+                raise RuntimeError("Start the iOS 10 unlock check with the screen locked.")
+            await send("lock-test")
+            await asyncio.sleep(2)
+            state = (await send("lock-state")).strip()
+        if args.check_unlock and state != b"locked":
+            raise RuntimeError("SpringBoard did not confirm a locked screen.")
         if state == b"open":
+            await wake(device, args)
             print("Already unlocked.")
             return
         if state != b"locked":
             raise RuntimeError("Unlock requires a device with no passcode.")
-        await snapshot(device)
-        await send("unlock")
-        await asyncio.sleep(1.5)
+        print("Confirmed locked screen.", flush=True)
+        # On iOS 10 the first Home press wakes a dark display.
+        if major == "10" and (await display_power(device))["AppleARMBacklight"] == 0:
+            await send("unlock")
+            await asyncio.sleep(1.5)
+            await snapshot(device)
+        else:
+            await wake(device, args)
+        if (await send("lock-state")).strip() == b"locked":
+            await send("unlock")
+            await asyncio.sleep(1.5)
         if (await send("lock-state")).strip() != b"open":
             raise RuntimeError("The device remained locked after one gesture.")
         await snapshot(device)
@@ -191,7 +200,7 @@ async def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check-unlock", action="store_true", help="Lock a passcode-free SE and verify unlock")
+    mode.add_argument("--check-unlock", action="store_true", help="Verify unlock from a locked screen (iOS 9 can lock automatically)")
     mode.add_argument("--unlock", action="store_true", help="Wake and unlock a passcode-free iOS 9 or 10 SE")
     mode.add_argument("--wake", action="store_true", help="Request display wake and check one frame")
     parser.add_argument("reference", type=Path, nargs="?")
