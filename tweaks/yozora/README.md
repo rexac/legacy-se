@@ -22,7 +22,7 @@
 - [EngineView.m](engine/EngineView.m) 管理每页的引擎实例、绘制、触控、键盘与前后台切换。弹窗沿用 WebCore 创建的子页面，保留 opener 关系和脚本上下文。
 - [PageScript.cpp](engine/PageScript.cpp) 在 WebCore 线程访问页面脚本环境。WK 异步返回 JSON 兼容的值、空结果或错误，UI 同步返回字符串。每个 frame 在页面脚本运行前安装注册的消息接口，发送时由当前文档提供来源和主框架信息。
 - [FrameMessages.m](tweak/FrameMessages.m) 用系统 WKScriptMessage 将正文、名称、宿主视图、frame 和来源传给注册的处理器。移除处理器后撤销排队的消息。每次宿主加载页面时按注册顺序同步 WKUserScript，由 WebCore 根据文档开始、结束和主框架范围执行。
-- [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。主框架 HTTP GET 重定向由 WebCore 标识，宿主提供导航动作，原有加载器按委托决定继续或取消，并沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
+- [NavigationPolicy.m](tweak/NavigationPolicy.m) 在宿主 WKWebView 发出请求前，把原生 WKNavigationAction 交给应用委托。主框架 HTTP GET 重定向和 reloadFromOrigin 通过独立的临时 WKWebView 获取原生动作。临时导航在发出网络请求前取消，应用委托接收原视图，WebCore 按委托决定处理加载。重定向沿用本次 WKNavigation。页面内导航和响应使用 WebCore 提供的请求、frame 和响应信息。停止加载或切换页面时撤销旧决定。
 - [EngineView.m](engine/EngineView.m) 按次传递 GET、内存正文 POST、超时和请求头。支持 Accept、Accept-Language、Content-Type、User-Agent 和 X- 自定义字段。主文档默认采用设备首选语言，应用可在请求中指定 Accept-Language。跨源重定向移除主请求的 X- 字段。带自定义字段的请求跳过磁盘缓存，流式正文及其他请求策略由系统处理。关闭开关时只自动恢复 GET 和本地页面。
 - [Adapter.m](tweak/Adapter.m) 向观察 WKWebView 的应用发送 URL、标题、加载状态、进度和前进后退状态的 KVO 通知。Login 用例核对 302 后的 URL 通知。
 - 默认 User-Agent 使用上游的移动版或桌面版 Safari 18 字符串，结尾为 Safari 版本号。保留 Alook 等应用通过 `WKWebView.customUserAgent` 或请求头设置的值。Login 和 POST 用例比对首次请求、302 跳转和 `navigator.userAgent`。WK POST 用例还在同一页面清除和恢复自定义值，检查两种刷新方法与提交次数。

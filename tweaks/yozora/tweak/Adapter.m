@@ -624,8 +624,8 @@ static void HookState(Class cls, SEL selector) {
         LSRecordPolicyRead(host, selector);
 #endif
         LSEngineView *page = Engine(host);
-        if (!page || (!originReloadState && LSWaitingForCommit(host)) ||
-            (originReloadState && LSAuthorizingReload((WKWebView *)host)))
+        if (originReloadState && LSAuthorizingReload((WKWebView *)host)) return YES;
+        if (!page || (!originReloadState && LSWaitingForCommit(host)))
             return ((BOOL (*)(id, SEL))original)(host, selector);
         NSDictionary *state = PageState(host);
         if (state) {
@@ -688,7 +688,8 @@ static void HookWKProperties(void) {
         LSRecordPolicyRead(host, selector);
 #endif
         LSEngineView *page = Engine(host);
-        if (!page || LSAuthorizingReload(host)) return ((double (*)(id, SEL))original)(host, selector);
+        if (LSAuthorizingReload(host)) return 0.05;
+        if (!page) return ((double (*)(id, SEL))original)(host, selector);
         NSNumber *progress = PageState(host)[@"estimatedProgress"];
         return progress ? progress.doubleValue : page.progress;
     }));

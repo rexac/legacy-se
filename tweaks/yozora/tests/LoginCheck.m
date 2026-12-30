@@ -24,6 +24,17 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
 @interface LoginCheck () <WKNavigationDelegate, UIWebViewDelegate>
 @end
 
+@interface SELoginWebView : WKWebView
+@property(nonatomic) NSUInteger delegateChanges;
+@end
+
+@implementation SELoginWebView
+- (void)setNavigationDelegate:(id<WKNavigationDelegate>)delegate {
+    if (self.navigationDelegate != delegate) ++_delegateChanges;
+    [super setNavigationDelegate:delegate];
+}
+@end
+
 @implementation LoginCheck {
     SELoopback *_fixture;
     NSURLRequest *_request;
@@ -42,6 +53,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL _observedDestination;
     BOOL _allowedReload;
     NSUInteger _reloadStage;
+    NSUInteger _delegateChanges;
 }
 
 - (void)dealloc {
@@ -83,7 +95,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         _request = custom;
     }
     if (wk) {
-        WKWebView *view = [[WKWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
+        WKWebView *view = [[SELoginWebView alloc] initWithFrame:frame configuration:[WKWebViewConfiguration new]];
         _host = view;
         view.navigationDelegate = self;
         if (submit && NSProcessInfo.processInfo.environment[@"SE_POST"])
@@ -111,7 +123,8 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
         WKSecurityOrigin *origin = action.targetFrame.securityOrigin;
         WKBackForwardListItem *current = view.backForwardList.currentItem;
-        _allowedReload = [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject] &&
+        _allowedReload = ((SELoginWebView *)view).delegateChanges == _delegateChanges &&
+            [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject] &&
             [current.URL isEqual:_fixture.destination] && [current.initialURL isEqual:_request.URL] &&
             !view.backForwardList.backItem && !view.backForwardList.forwardItem &&
             action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
@@ -126,6 +139,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     }
     if (view == _host && [request.URL isEqual:_fixture.destination] && [_request.HTTPMethod isEqual:@"GET"]) {
         _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect &&
+            ((SELoginWebView *)view).delegateChanges == _delegateChanges &&
             (![action respondsToSelector:@selector(_originalURL)] || [[action _originalURL] isEqual:_request.URL]) &&
             [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject];
         decide(_allowedRedirect ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
@@ -143,6 +157,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         return;
     }
     if (view == _host && [request.URL isEqual:_request.URL]) {
+        _delegateChanges = ((SELoginWebView *)view).delegateChanges;
         _allowedRequest = valid && [request.HTTPMethod isEqual:_request.HTTPMethod];
         // Both target systems support allowing the URL in this browser.
         decide((WKNavigationActionPolicy)(WKNavigationActionPolicyAllow + 2));
