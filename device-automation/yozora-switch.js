@@ -15,8 +15,11 @@ function run(args) {
         const match = result.topCandidates(1);
         if (!match.count) continue;
         const label = ObjC.unwrap(match.firstObject.string).replace(/\s/g, "");
-        const target = {entry: "Yozora", Enabled: "启用Yozora", JIT: "启用JIT"}[args[1]];
-        if (label !== target) continue;
+        const targets = {
+            entry: ["Yozora"], group: ["插件设置", "Tweaks"],
+            Enabled: ["启用Yozora"], JIT: ["启用JIT"]
+        }[args[1]];
+        if (!targets.includes(label)) continue;
         const box = result.boundingBox;
         if (box.origin.x < 0.24 && box.size.width < 0.45)
             return Math.round(1136 * (1 - box.origin.y - box.size.height / 2));

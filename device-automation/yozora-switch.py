@@ -59,6 +59,7 @@ async def actions(device, path, enabled, key):
     # Settings can restore the detail page across launches.
     y, current, data = await locate(device, path, key)
     if current is None:
+        opened_group = False
         for _ in range(8):
             y, _, data = await locate(device, path, "entry")
             if 170 <= y <= 1098:
@@ -66,6 +67,13 @@ async def actions(device, path, enabled, key):
                 await asyncio.sleep(1)
                 y, current, data = await locate(device, path, key)
                 break
+            if not opened_group:
+                y, _, data = await locate(device, path, "group")
+                if 170 <= y <= 1098:
+                    yield [0.28, y / 1136], data
+                    await asyncio.sleep(1)
+                    opened_group = True
+                    continue
             yield [0.5, 0.87, 0.5, 0.26], data
             await asyncio.sleep(2.4)
         else:

@@ -45,7 +45,7 @@ python tap.py /tmp/alook-home.png /tmp/alook-address.png 0.32 0.074 --tap-helper
 
 查看第一张截图并核对目标位置。点击前脚本复查显示供电、分辨率、页面和目标区域，画面变化时重新取图。手机端程序发送一次按下和抬起，随后退出。脚本清理临时程序并保存第二张截图。使用新文件名保存每次操作的结果。
 
-`tap.py` 可用 `--end x y` 指定滑动终点。设置流程会滑动查找 Yozora，识别标签和开关后按目标状态点击，再读取开关颜色。页面流程依次检查 WK、UI、私密会话和 HTTPS。
+`tap.py` 可用 `--end x y` 指定滑动终点。设置流程会查找 Yozora，支持 PreferenceOrganizer 2 的「插件设置」分组，识别标签和开关后按目标状态点击，再读取开关颜色。页面流程依次检查 WK、UI、私密会话和 HTTPS。
 
 ```sh
 python yozora-switch.py on --tap-helper ./se-tap <sha256> --ssh-control <socket>
