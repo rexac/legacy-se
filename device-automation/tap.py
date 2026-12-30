@@ -59,6 +59,10 @@ async def snapshot(device):
     return data
 
 
+class FrameChanged(RuntimeError):
+    """The screen moved before the gesture was sent."""
+
+
 def check_target(reference, current, x, y):
     if not (0 < x < 1 and 40 / 1136 < y < 1):
         raise ValueError("Choose a point inside the application.")
@@ -67,7 +71,7 @@ def check_target(reference, current, x, y):
     diff = ImageChops.difference(frame(reference), frame(current)).convert("L")
     for region in (diff.crop(area), diff.crop((0, 40, 640, 1136))):
         if sum(region.histogram()[24:]) > region.width * region.height * 0.01:
-            raise RuntimeError("The displayed page changed. Capture a new reference before tapping.")
+            raise FrameChanged("The displayed page changed. Capture a new reference before tapping.")
 
 
 @asynccontextmanager

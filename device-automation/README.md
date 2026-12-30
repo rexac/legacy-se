@@ -14,6 +14,8 @@ python device.py info
 
 同时连接设备时，用 `idevice_id -l` 查看 UDID，通过 `ideviceinfo -u <UDID> -k ProductVersion` 对照系统版本。在各自的终端会话设置 `export LEGACY_SE_UDID=<UDID>`。之后安装、卸载、截图和测试命令会使用该设备。
 
+两台设备可并行运行 Alook 和 HTTPS 检查。每台使用各自的 SSH 控制套接字和结果目录。手机端分别访问回环端口 18735 和 18736，Mac 为每轮检查分配独立的本地端口。
+
 应用启动、屏幕读取和系统符号读取使用 Apple 开发者服务。用 libimobiledevice 的 `ideviceimagemounter -u <UDID> mount <image.dmg> <image.dmg.signature>` 挂载对应 iOS 版本的签名开发者镜像。
 
 ## Retro 安装与启动
@@ -189,12 +191,15 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 使用 `--redirect` 从地址栏发起 HTTP 302 跳转。每轮使用独立的目标路径，`events.json` 中的 `redirectRequests` 和 `destinationRequests` 分别记录入口和目标文档的请求数。加入 `--menu-refresh` 后，刷新检查要求再次请求目标文档并收到加载回调。
 
+使用 `--https-redirect --restart` 单次检查从回环入口跳转到 `https://example.org/` 的过程。脚本按 Alook 进程号核对跳转放行、响应、文档提交和完成事件，并识别页面标题与正文。加入 `--menu-refresh` 后还会检查菜单刷新事件和刷新后的画面。结果写入 `https.json`。
+
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
 
 ```sh
 python alook.py /tmp/alook-on
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-https --restart --https-redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-compare --compare --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart

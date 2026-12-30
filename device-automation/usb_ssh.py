@@ -35,8 +35,8 @@ def usb_options(udid):
 
 
 @asynccontextmanager
-async def forward_loopback(device, control, port):
-    address = f"127.0.0.1:{port}"
+async def forward_loopback(device, control, port, *, local_port=None):
+    destination = f"127.0.0.1:{local_port or port}"
 
     async def ssh(*arguments):
         proc = await asyncio.create_subprocess_exec("ssh", *arguments)
@@ -45,7 +45,7 @@ async def forward_loopback(device, control, port):
 
     with TemporaryDirectory(prefix="se-usb-", dir="/tmp") as scratch:
         channel = ["-S", str(control or Path(scratch) / "usb")]
-        tunnel = ["-R", f"{address}:{address}"]
+        tunnel = ["-R", f"127.0.0.1:{port}:{destination}"]
         existing = ["-F", "/dev/null", *channel, "-o", "ProxyCommand=false"]
         if control:
             await ssh(*existing, "-O", "forward", *tunnel, "root@legacy-se-usb")

@@ -55,10 +55,10 @@ async def certificate_check(device, control):
     context = await asyncio.to_thread(test_context)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", PORT))
+        listener.bind(("127.0.0.1", 0))
         listener.listen(2)
         listener.setblocking(False)
-        async with forward_loopback(device, control, PORT):
+        async with forward_loopback(device, control, PORT, local_port=listener.getsockname()[1]):
             async with asyncio.TaskGroup() as tasks:
                 observer = tasks.create_task(observe_rejections(listener, context))
                 yield

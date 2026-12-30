@@ -10,6 +10,7 @@ function run(args) {
     if (!handler.performRequestsError($.NSArray.arrayWithObject(request), null))
         throw Error("Cannot inspect the Alook prompt");
     const title = [];
+    const example = new Set();
     const refreshLabels = new Set();
     let refresh;
     let open, cancel;
@@ -22,6 +23,12 @@ function run(args) {
         const x = box.origin.x + box.size.width / 2;
         const y = 1 - box.origin.y - box.size.height / 2;
         const text = ObjC.unwrap(match.firstObject.string).toLowerCase().replace(/[^a-z一-龥]/g, "");
+        if (args[1] === "example") {
+            if (text === "exampledomain") example.add("title");
+            if (y > 0.11 && text.includes("thisdomainisfor")) example.add("intro");
+            if (y > 0.11 && text.includes("documentation")) example.add("body");
+            continue;
+        }
         if (args[1] === "refresh") {
             if (y > 0.61 && y < 0.69 && /^(下载管理|downloads|夜间模式|nightmode)$/.test(text))
                 refreshLabels.add(text);
@@ -46,6 +53,7 @@ function run(args) {
         if (text === "打开" || text === "open") open = [x, y];
         if (text === "取消" || text === "cancel") cancel = [x, y];
     }
+    if (args[1] === "example") return JSON.stringify(example.size === 3);
     if (args[1] === "refresh") return JSON.stringify(refreshLabels.size === 2 && refresh ? refresh : []);
     if (args[1] === "storage") return JSON.stringify(
         storageTitle && storageDetails > storageTitle && done && settings && Math.abs(done[1] - settings[1]) < 0.015 ? done : []);

@@ -15,14 +15,15 @@ from uuid import UUID, uuid4
 from PIL import Image
 
 from browser import check_previous_window, current_report, preflight
-from device import APPS, DvtProvider, ProcessControl, launch_app, private_file, usb_device
-from tap import app_taps, locate_control, snapshot
+from device import APPS, DvtProvider, ProcessControl, SyslogService, launch_app, private_file, usb_device
+from tap import FrameChanged, app_taps, locate_control, snapshot
 from ui import check_display, interact
 from usb_ssh import forward_loopback
 from yozora_preference import notify_change, set_preference
 
 PORT = 18735
 ADDRESS = f"127.0.0.1:{PORT}"
+GO = [0.91, 0.96]
 MOBILE_AGENT = (b"Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
                 b"(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
 PAGE = b"""<!doctype html><meta name="viewport" content="width=device-width">
@@ -55,7 +56,8 @@ requestAnimationFrame(function() {
 
 
 @asynccontextmanager
-async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False):
+async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
+                  https_redirect=False):
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     if navigate:
@@ -77,9 +79,10 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
                     return
-                if redirect and path == "/":
+                if (redirect or https_redirect) and path == "/":
                     document_requests.append(path)
-                    writer.write(b"HTTP/1.1 302 Found\r\nLocation: " + start.encode("ascii") +
+                    location = b"https://example.org/" if https_redirect else start.encode("ascii")
+                    writer.write(b"HTTP/1.1 302 Found\r\nReferrer-Policy: no-referrer\r\nLocation: " + location +
                                  b"\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
                     await writer.drain()
                     return
@@ -108,8 +111,10 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
         finally:
             writer.close()
 
-    async with await asyncio.start_server(respond, "127.0.0.1", PORT), forward_loopback(device, control, PORT):
-        yield events, document_requests
+    async with await asyncio.start_server(respond, "127.0.0.1", 0) as server:
+        local_port = server.sockets[0].getsockname()[1]
+        async with forward_loopback(device, control, PORT, local_port=local_port):
+            yield events, document_requests
 
 
 def test_button(data):
@@ -187,7 +192,9 @@ async def exercise(device, args, events, observed, document_requests):
             events.get_nowait()
         # Discard requests from Alook restoring the previous tab at startup.
         document_requests.clear()
-        yield [0.91, 0.96]
+        if args.https_redirect:
+            return
+        yield GO
 
     for action in ("load", "navigated" if args.navigate else "tap"):
         try:
@@ -227,16 +234,69 @@ async def confirm_open(device, args, run_id):
         print("Confirmed Open for Alook.", flush=True)
 
 
-async def refresh_menu(device, args, tap, events, document_requests, expected):
-    reference = await snapshot(device)
-    if not test_button(reference):
-        raise RuntimeError("The Alook test page is not in the foreground.")
+async def open_refresh(device, tap, reference):
     await tap((0.5, 0.962), reference)
     await asyncio.sleep(0.6)
     menu = await snapshot(device)
     refresh = await locate_control(menu, "refresh")
     if not refresh:
         raise RuntimeError("Alook's Refresh control was not visible.")
+    return refresh, menu
+
+
+async def https_navigation(device, pid, tap, point, reference, stages):
+    pending = [*stages, "WK response allowed", "WK document committed", "WK load finished"]
+    async with SyslogService(device) as log:
+        await tap(point, reference)
+        try:
+            async with asyncio.timeout(25):
+                async for line in log.watch():
+                    if not isinstance(line, str):
+                        continue
+                    prefix, _, message = line.partition("LegacySE: ")
+                    if f"[{pid}]" not in prefix:
+                        continue
+                    label = message.strip()
+                    if label.startswith(("WK native action declined", "WK redirect decision=0", "WK load failed")):
+                        raise RuntimeError("Alook declined or failed the HTTPS navigation.")
+                    if label == pending[0]:
+                        pending.pop(0)
+                        if not pending:
+                            break
+        except TimeoutError:
+            pass
+    if pending:
+        raise RuntimeError(f"Missing Alook navigation event: {pending[0]}")
+    await asyncio.sleep(0.8)
+    frame = await snapshot(device)
+    if not await locate_control(frame, "example"):
+        raise RuntimeError("Expected the Example Domain heading and body in Alook.")
+    return frame
+
+
+async def check_https(device, args, pid, tap, document_requests):
+    reference = await snapshot(device)
+    if address_keyboard(reference) != "numbers":
+        raise RuntimeError("The address keyboard changed.")
+    frame = await https_navigation(device, pid, tap, GO, reference, ["WK redirect decision=1"])
+    if document_requests != ["/"]:
+        raise RuntimeError("Expected one Alook redirect request.")
+    if args.menu_refresh:
+        point, menu = await open_refresh(device, tap, frame)
+        await https_navigation(device, pid, tap, point, menu, ["WK reloadFromOrigin adapted", "WK native action allowed"])
+        if document_requests != ["/"]:
+            raise RuntimeError("Refresh returned to the redirect entry.")
+    with private_file(args.directory / "https.json") as output:
+        result = {"redirectRequests": 1, "httpsDocument": True, "menuRefresh": args.menu_refresh}
+        output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
+    print("Alook HTTPS redirect and document OK." + (" Menu refresh OK." if args.menu_refresh else ""))
+
+
+async def refresh_menu(device, args, tap, events, document_requests, expected):
+    reference = await snapshot(device)
+    if not test_button(reference):
+        raise RuntimeError("The Alook test page is not in the foreground.")
+    refresh, menu = await open_refresh(device, tap, reference)
     if not document_requests:
         raise RuntimeError("Missing the document request for the current Alook page.")
     target = document_requests[-1]
@@ -308,7 +368,8 @@ async def check_address(device, args, pid=None):
     action = "navigated" if args.navigate else "tap"
     expected_events = [f"load-{expected}", f"{action}-{expected}"]
     async with asyncio.timeout(120), fixture(
-        device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect
+        device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect,
+        https_redirect=args.https_redirect
     ) as (events, document_requests):
         if args.restart:
             await check_display(device)
@@ -335,7 +396,20 @@ async def check_address(device, args, pid=None):
                         keyboard = "letters" if point == [0.06, 0.96] else "numbers"
                         if address_keyboard(reference) != keyboard:
                             raise RuntimeError("The address keyboard changed.")
-                    await tap(point, reference)
+                    try:
+                        await tap(point, reference)
+                    except FrameChanged:
+                        # Address suggestions may arrive after the keyboard has settled.
+                        if observed or point[1] < 0.65:
+                            raise
+                        await asyncio.sleep(0.8)
+                        reference = await snapshot(device)
+                        if address_keyboard(reference) != keyboard:
+                            raise
+                        await tap(point, reference)
+                if args.https_redirect:
+                    await check_https(device, args, pid, tap, document_requests)
+                    return pid
                 with private_file(args.directory / "events.json") as output:
                     result = {"callbacks": observed, "documentRequests": len(document_requests)}
                     if args.redirect:
@@ -396,6 +470,7 @@ if __name__ == "__main__":
     navigation = parser.add_mutually_exclusive_group()
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
+    navigation.add_argument("--https-redirect", action="store_true", help="Verify an explicit redirect to https://example.org/")
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
@@ -413,6 +488,9 @@ if __name__ == "__main__":
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
+    if options.https_redirect and (not options.restart or not options.tap_helper or options.system or options.reload
+                                   or options.scheme or options.user_agent):
+        parser.error("Use --https-redirect with --restart, --tap-helper and the default Yozora User-Agent.")
     if options.redirect and (not options.tap_helper or options.scheme or options.reload):
         parser.error("Use --redirect with --tap-helper and a fresh address-bar load.")
     if options.menu_refresh and (not options.tap_helper or options.scheme):
