@@ -22,9 +22,27 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, strong) WKNavigation *navigation;
 @property(nonatomic, copy) NSURLRequest *request;
 @property(nonatomic, copy) BOOL (^start)(WKWebView *, WKNavigation *);
+@property(nonatomic) BOOL reload;
 @end
 
 static char authorizationKey;
+static char reloadActionKey;
+
+// The original loadRequest: creates the system action. The host's explicit
+// refresh supplies its type, and every other system action keeps its own type.
+static void MarkReloadAction(WKNavigationAction *action) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SEL selector = @selector(navigationType);
+        Method method = class_getInstanceMethod(WKNavigationAction.class, selector);
+        IMP original = method_getImplementation(method);
+        method_setImplementation(method, imp_implementationWithBlock(^WKNavigationType(WKNavigationAction *sender) {
+            if (objc_getAssociatedObject(sender, &reloadActionKey)) return WKNavigationTypeReload;
+            return ((WKNavigationType (*)(id, SEL))original)(sender, selector);
+        }));
+    });
+    objc_setAssociatedObject(action, &reloadActionKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 // WKWebView canonicalizes an empty HTTP path before asking the delegate.
 // Keep the authority, query and fragment intact when comparing the action.
@@ -76,6 +94,7 @@ void LSCancelAuthorization(UIView *view) {
         return;
     }
     view.navigationDelegate = delegate;
+    if (self.reload) MarkReloadAction(action);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
     NSLog(@"LegacySE: WK native action requested");
     __weak WKWebView *weakView = view;
@@ -103,12 +122,13 @@ void LSCancelAuthorization(UIView *view) {
 }
 @end
 
-WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load,
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, BOOL reload,
                                  BOOL (^start)(WKWebView *, WKNavigation *)) {
     LSAuthorization *gate = [LSAuthorization new];
     gate.delegate = view.navigationDelegate;
     gate.request = request;
     gate.start = start;
+    gate.reload = reload;
     objc_setAssociatedObject(view, &authorizationKey, gate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     view.navigationDelegate = gate;
     gate.navigation = ((WKNavigation *(*)(id, SEL, id))load)(view, @selector(loadRequest:), request);

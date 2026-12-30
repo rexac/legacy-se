@@ -4,5 +4,5 @@
 
 void LSBindPolicy(UIView *host, LSEngineView *page, NSURLRequest *request, BOOL authorized);
 void LSCancelAuthorization(UIView *view);
-WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load,
+WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, IMP load, BOOL reload,
                                  BOOL (^start)(WKWebView *, WKNavigation *));

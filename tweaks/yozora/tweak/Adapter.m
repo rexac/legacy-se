@@ -16,6 +16,7 @@ static NSString *const Library = @"/Library/Application Support/LegacySE/Yozora/
 static NSHashTable<UIView *> *hosts;
 static WKWebView *navigationSource;
 static WKNavigation *(*loadSystemHTML)(WKWebView *, SEL, NSString *, NSURL *);
+static IMP loadSystemRequest;
 static BOOL enabled;
 static BOOL engineRemoved;
 static dispatch_source_t engineWatch;
@@ -410,12 +411,13 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
             return ((id (*)(id, SEL, id, id))original)(host, selector, source, url);
         };
     } else if (wk) {
+        loadSystemRequest = original;
         block = ^WKNavigation *(WKWebView *host, NSURLRequest *request) {
             LSCancelAuthorization(host);
             if (enabled && [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]
                 && Eligible(host, request.URL, request, nil)) {
                 NSURLRequest *snapshot = [request copy];
-                return LSAuthorizeRequest(host, snapshot, original, ^BOOL(WKWebView *view, WKNavigation *identity) {
+                return LSAuthorizeRequest(host, snapshot, original, NO, ^BOOL(WKWebView *view, WKNavigation *identity) {
                     LSEngineView *page = Open(view, snapshot.URL, snapshot, nil, YES);
                     if (!page) return NO;
                     StartWK(view, page, identity);
@@ -510,6 +512,25 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
                 NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
             page.customUserAgent = host.customUserAgent;
+            NSURL *url = page.URL;
+            NSString *scheme = url.scheme.lowercaseString;
+            if (selector == @selector(reloadFromOrigin) && loadSystemRequest &&
+                ([scheme isEqual:@"http"] || [scheme isEqual:@"https"]) &&
+                [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
+                NSURLRequest *request = [NSURLRequest requestWithURL:url
+                    cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
+                return LSAuthorizeRequest(host, request, loadSystemRequest, YES,
+                                          ^BOOL(WKWebView *view, WKNavigation *identity) {
+                    if (Engine(view) != page) return NO;
+                    LSBindPolicy(view, page, request, YES);
+                    if (!perform(page)) {
+                        LSBindPolicy(view, page, nil, NO);
+                        return NO;
+                    }
+                    StartWK(view, page, identity);
+                    return YES;
+                });
+            }
             return perform(page) ? StartWK(host, page, nil) : nil;
         }));
     } else {

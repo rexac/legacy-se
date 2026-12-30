@@ -100,7 +100,8 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         [request.URL isEqual:request.mainDocumentURL];
     if (view == _host && _reloadStage && [request.URL isEqual:_fixture.destination]) {
         _allowedReload = action.targetFrame.isMainFrame && action.navigationType == WKNavigationTypeReload &&
-            request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData;
+            request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData &&
+            (_reloadStage != 2 || [action isKindOfClass:WKNavigationAction.class]);
         decide(_allowedReload ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         if (!_allowedReload) SEReport(@"post", @"failed");
         return;
