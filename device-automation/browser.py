@@ -15,7 +15,7 @@ from uuid import uuid4
 from PIL import Image
 
 from device import (
-    APPS, DvtProvider, HouseArrestService, ProcessControl, ScreenshotService, add_ssh_options,
+    APPS, SAFARI_SERVICE_BUNDLE, DvtProvider, HouseArrestService, ProcessControl, ScreenshotService, add_ssh_options,
     display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
@@ -234,10 +234,27 @@ async def check_previous_window(device, processes):
         raise RuntimeError("The previous SE Browser window is still inactive. Leaving its process running.")
 
 
+async def stop_safari_service(processes):
+    # The remote view can outlive SE Browser and retain the previous installation.
+    bundle = SAFARI_SERVICE_BUNDLE
+    pid = await processes.process_identifier_for_bundle_identifier(bundle)
+    if not pid:
+        return
+    if pid <= 1 or await processes.process_identifier_for_bundle_identifier(bundle) != pid:
+        raise RuntimeError("SafariViewService changed during the check.")
+    # iOS 9 and 10 use killPid: for developer process control.
+    await processes.service.kill_pid_(pid)
+    while await processes.process_identifier_for_bundle_identifier(bundle) == pid:
+        await asyncio.sleep(0.2)
+    print("Stopped the previous SafariViewService.")
+
+
 async def check_in_app(device, directory, check, transport, report=False, system=False):
     async with asyncio.timeout(12) as setup, DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         if report:
             await check_previous_window(device, processes)
+        if check == "safari" and getattr(transport, "restart_service", False):
+            await stop_safari_service(processes)
         setup.reschedule(None)
         if check == "uninstall":
             await check_removal(device, processes, directory, transport, report)
@@ -307,6 +324,7 @@ if __name__ == "__main__":
     parser.add_argument("--system", action="store_true", help="Run the switch-off or uninstall sequence")
     parser.add_argument("--report", action="store_true", help="Collect application results over USB file sharing")
     parser.add_argument("--cycle", action="store_true", help="Check live switch off and on before uninstalling")
+    parser.add_argument("--restart-service", action="store_true", help="Start SafariViewService fresh after installation")
     parser.add_argument("--jit", choices=["active", "off", "unavailable"], help="Check the JavaScriptCore mode after a script runs")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     modes = parser.add_mutually_exclusive_group()
@@ -323,6 +341,8 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.safari and options.report:
         options.in_app = "safari"
+    if options.restart_service and options.in_app != "safari":
+        parser.error("Use --restart-service with --safari --report.")
     if options.jit and (options.in_app != "page" or options.system or not options.report):
         parser.error("Use --jit with --page --report on the Yozora engine.")
     if options.in_app == "https" and options.ssh_host:

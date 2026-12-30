@@ -15,7 +15,9 @@ function readScreen(path) {
         const match = request.results.objectAtIndex(i).topCandidates(1);
         if (match.count) words.push(ObjC.unwrap(match.firstObject.string));
     }
-    return words.join(" ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    // Vision sometimes reads the capital I in the test's BigInt label as a lowercase L.
+    return words.join(" ").replace(/\bBiglnt\b/g, "BigInt")
+        .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function checkSafari(path, stage, system) {

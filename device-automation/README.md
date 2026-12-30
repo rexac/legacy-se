@@ -131,6 +131,7 @@ python browser.py /tmp/se-https --https --report --ssh-usb
 
 - `--login --report` 在同一进程中先核对 WK 主框架和沙盒 iframe 消息，再让 WK 和 UI 依次完成回环登录。页面的轻点处理方法把点击交给 WebCore，应用收到本轮 scheme 和 state 后确认回跳。
 - `--safari --report` 打开 Safari 登录页。页面在渲染时将脚本引擎结果回传到本轮地址，回环服务核对 HttpOnly Cookie。宿主核对初始加载回调，关闭面板后保存报告。系统组加 `--system`。完成按钮和回跳链接的点击使用上方 `--safari` 交互流程。
+- 重装插件后，关闭正在使用的 Safari 面板，首次检查使用 `--safari --report --restart-service`。该选项结束上次驻留的 SafariViewService，系统在打开面板时重新加载服务。开关和卸载检查直接复用现有服务。
 - `--https --report --ssh-usb` 依次检查 WK 和 UI 的 HTTPS。每个视图先加载 example.org，核对页面来源、标题和 BigInt，再通过 USB 回环端口 18736 访问临时自签证书。Mac 使用支持 `req -addext` 的 OpenSSL，临时文件在服务启动前清理。每个视图须上报 TLS 错误，且对应连接返回 unknown CA 警报或在发送应用数据前关闭。两次检查通过后保存报告。
 
 - `--editing` 在 WK 和 UI 表单调用页面长按处理方法，用系统菜单动作复制示例词并粘贴到用户名和密码框，结束后还原剪贴板。截图应显示 Edit menus OK 和 Both fields OK。
