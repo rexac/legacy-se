@@ -427,11 +427,21 @@ async def create_using_usbmux(*, serial, connection_type, pair_timeout, label="L
         raise
 
 
+async def connected_usb_devices():
+    connected = await usbmux.select_devices_by_connection_type("USB")
+    target = os.environ.get("LEGACY_SE_UDID")
+    if target:
+        connected = [device for device in connected if device.serial.casefold() == target.casefold()]
+        if not connected:
+            raise RuntimeError("The device selected by LEGACY_SE_UDID is absent from USB.")
+    return connected
+
+
 @asynccontextmanager
 async def usb_device():
-    connected = await usbmux.select_devices_by_connection_type("USB")
+    connected = await connected_usb_devices()
     if len(connected) != 1:
-        raise RuntimeError("Connect exactly one USB test device.")
+        raise RuntimeError("Connect a USB test device or set LEGACY_SE_UDID to select one.")
 
     async with await create_using_usbmux(serial=connected[0].serial, connection_type="USB",
                                          label="LegacySE-device-test", pair_timeout=0) as device:

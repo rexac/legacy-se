@@ -14,7 +14,7 @@ from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 
 from device import (
     APPS, DvtProvider, HouseArrestService, InstallationProxyService, ScreenshotService,
-    create_using_usbmux, launch_app, private_file, usbmux, verify_artifact,
+    connected_usb_devices, create_using_usbmux, launch_app, private_file, verify_artifact,
 )
 
 
@@ -23,7 +23,7 @@ BUNDLE = APPS["retro"]
 
 async def select_phone(ios_version):
     matches = []
-    for device in await usbmux.select_devices_by_connection_type("USB"):
+    for device in await connected_usb_devices():
         try:
             async with await create_using_usbmux(
                 serial=device.serial, connection_type="USB", pair_timeout=2

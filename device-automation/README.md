@@ -12,7 +12,9 @@ cd device-automation
 python device.py info
 ```
 
-应用启动、屏幕读取和系统符号读取使用 Apple 开发者服务。用 libimobiledevice 的 `ideviceimagemounter mount <image.dmg> <image.dmg.signature>` 挂载对应 iOS 版本的签名开发者镜像。
+同时连接设备时，用 `idevice_id -l` 查看 UDID，通过 `ideviceinfo -u <UDID> -k ProductVersion` 对照系统版本。在各自的终端会话设置 `export LEGACY_SE_UDID=<UDID>`。之后安装、卸载、截图和测试命令会使用该设备。
+
+应用启动、屏幕读取和系统符号读取使用 Apple 开发者服务。用 libimobiledevice 的 `ideviceimagemounter -u <UDID> mount <image.dmg> <image.dmg.signature>` 挂载对应 iOS 版本的签名开发者镜像。
 
 ## Retro 安装与启动
 

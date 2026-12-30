@@ -61,10 +61,11 @@ async def forward_loopback(device, control, port):
 
 async def pass_socket(alias):
     devices = await usbmux.select_devices_by_connection_type("USB")
-    if len(devices) != 1 or device_alias(devices[0].serial) != alias:
+    matches = [device for device in devices if device_alias(device.serial) == alias]
+    if len(matches) != 1:
         sys.exit("The paired USB device changed before SSH connected.")
 
-    with await devices[0].connect(22) as phone, socket.socket(fileno=1) as client:
+    with await matches[0].connect(22) as phone, socket.socket(fileno=1) as client:
         phone.setblocking(True)
         client.sendmsg([b"\0"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array("i", [phone.fileno()]))])
 
