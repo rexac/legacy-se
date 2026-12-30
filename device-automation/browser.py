@@ -11,6 +11,7 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+from xml.parsers.expat import ExpatError
 
 from PIL import Image
 
@@ -125,6 +126,18 @@ async def check_result(device, path, check, stage):
         raise RuntimeError(f"Review {path}.")
 
 
+async def load_report(files, path):
+    # The app can replace the file between AFC's size lookup and its read.
+    for attempt in range(3):
+        data = await files.get_file_contents(path)
+        try:
+            return plistlib.loads(data)
+        except (plistlib.InvalidFileException, ExpatError):
+            if attempt == 2:
+                raise RuntimeError("Invalid SE Browser result file.") from None
+            await asyncio.sleep(0.1)
+
+
 async def read_report(device, processes, directory, name, run_id, pid, expected, previous=None):
     bundle = APPS["browser"]
     path = "/Documents/SE-Result.plist"
@@ -133,10 +146,7 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
         async with asyncio.timeout(28), await HouseArrestService.create(device, bundle, documents_only=True) as files:
             while True:
                 if await files.exists(path):
-                    try:
-                        record = plistlib.loads(await files.get_file_contents(path))
-                    except plistlib.InvalidFileException:
-                        raise RuntimeError("Invalid SE Browser result file.") from None
+                    record = await load_report(files, path)
                     if not isinstance(record, dict):
                         raise RuntimeError("Unexpected SE Browser result format.")
                     if record.get("run") == run_id:
@@ -223,7 +233,7 @@ async def current_report(device, processes):
     async with await HouseArrestService.create(device, bundle, documents_only=True) as files:
         if not await files.exists(path):
             return
-        previous = plistlib.loads(await files.get_file_contents(path))
+        previous = await load_report(files, path)
     if isinstance(previous, dict) and previous.get("pid") == pid:
         return previous
 
