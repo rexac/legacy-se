@@ -407,7 +407,14 @@
  #include <wtf/CrossThreadCopier.h>
  #include <wtf/FastMalloc.h>
  #include <wtf/MainThread.h>
-@@ -136,11 +137,11 @@
+@@ -54,3 +55,6 @@
+ class ServerSide final : public IDBServer::IDBConnectionToClientDelegate {
++    // WebKit's destroying delete must name the concrete delegate.
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(ServerSide);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(ServerSide);
+ public:
+     ServerSide(Hub& hub, IDBConnectionIdentifier identifier);
+@@ -136,11 +140,11 @@
  class Hub final {
      WTF_DEPRECATED_MAKE_FAST_ALLOCATED(Hub);
  public:
@@ -421,7 +428,7 @@
          String directory = isPrivate ? String() : storage_directory();
          if (!directory.isEmpty())
              mkdir(directory.utf8().data(), 0700);
-@@ -162,6 +163,27 @@
+@@ -162,6 +166,27 @@
          m_queue->dispatch([this, work = WTF::move(work)]() mutable { work(*m_server); });
      }
 
@@ -449,7 +456,7 @@
      bool hasOpenDatabases() const
      {
          ASSERT(isMainThread());
-@@ -185,6 +207,7 @@
+@@ -185,6 +210,7 @@
 
  private:
      // touched only on the core thread, before handing requests or replies to WebCore
@@ -457,7 +464,7 @@
      HashSet<IDBResourceIdentifier> m_pendingOpens;
      HashSet<IDBDatabaseConnectionIdentifier> m_openDatabases;
      Ref<WorkQueue> m_queue;
-@@ -218,7 +241,10 @@
+@@ -218,7 +244,10 @@
 
  void ServerSide::toClient(Function<void(IDBClient::IDBConnectionToServer&)>&& work)
  {
@@ -469,7 +476,7 @@
  }
 
  void ServerSide::result(void (IDBClient::IDBConnectionToServer::*function)(const IDBResultData&), const IDBResultData& data)
-@@ -449,6 +475,45 @@
+@@ -449,6 +478,45 @@
      m_hub.onDatabaseThread([identifier, request = request.isolatedCopy(), origin = origin.isolatedCopy()](auto& server) { server.getAllDatabaseNamesAndVersions(identifier, request, origin); });
  }
 
@@ -515,7 +522,7 @@
  class Provider final : public DatabaseProvider {
  public:
      static Ref<Provider> create(bool isPrivate) { return adoptRef(*new Provider(isPrivate)); }
-@@ -480,9 +545,18 @@
+@@ -480,9 +548,18 @@
      return *instance;
  }
 
@@ -534,7 +541,7 @@
      for (bool isPrivate : { false, true }) {
          auto& instance = hubStorage(isPrivate);
          if (instance && instance->hasOpenDatabases())
-@@ -498,6 +572,8 @@
+@@ -498,6 +575,8 @@
 
  void clearPrivate()
  {

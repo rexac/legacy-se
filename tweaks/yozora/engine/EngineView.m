@@ -11,76 +11,48 @@
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
 
+// The engine delivers copied text on the WebCore thread.
+static void WriteClipboard(const char *bytes, size_t length) {
+    NSString *text = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    if (!text) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIPasteboard.generalPasteboard.string = text;
+    });
+}
+
 @interface YZPageView (LSGestures)
 - (void)tap:(UITapGestureRecognizer *)gesture;
-- (void)longPress:(UILongPressGestureRecognizer *)gesture;
+- (CGPoint)viewportPointForScreenPoint:(CGPoint)point;
 @end
 
-// YZPageView already manages selection handles and the keyboard. A caret in
-// an empty field or a password input has no public selection rectangle.
 @interface LSEditablePageView : YZPageView
 @end
 
-@implementation LSEditablePageView {
-    CGPoint _menuPoint;
-    CFTimeInterval _menuTime;
-}
+@implementation LSEditablePageView
 
 - (void)tap:(UITapGestureRecognizer *)gesture {
-    BOOL editing = self.isFirstResponder && !_selectionActive;
+    BOOL editing = self.isFirstResponder && !_selectionActive && _inputKind != YOZORA_INPUT_NONE;
     [UIMenuController.sharedMenuController setMenuVisible:NO animated:NO];
     [super tap:gesture];
-    _menuPoint = [gesture locationInView:self];
-    _menuTime = editing ? CACurrentMediaTime() + 0.12 : 0;
-}
-
-- (void)longPress:(UILongPressGestureRecognizer *)gesture {
-    [super longPress:gesture];
-    _menuPoint = [gesture locationInView:self];
-    _menuTime = gesture.state == UIGestureRecognizerStateEnded ? CACurrentMediaTime() + 0.12 : 0;
-}
-
-- (void)updateSelection {
-    [super updateSelection];
-    if (!_menuTime || CACurrentMediaTime() < _menuTime) return;
-    _menuTime = 0;
-    if (_selectionActive || !self.isFirstResponder || _inputKind == YOZORA_INPUT_NONE ||
-        !self.window || self.active) return;
-    _selectionMenuWanted = NO;
-    UIMenuController *menu = UIMenuController.sharedMenuController;
-    menu.menuItems = nil;
-    [menu setTargetRect:CGRectMake(_menuPoint.x, _menuPoint.y - 10, 1, 20) inView:self];
-    [menu setMenuVisible:YES animated:YES];
+    if (editing) {
+        _selectionAnchor = [self viewportPointForScreenPoint:[gesture locationInView:self]];
+        _selectionMenuWanted = YES;
+    }
 }
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
-    BOOL editing = self.isFirstResponder && _inputKind != YOZORA_INPUT_NONE;
-    if (action == @selector(paste:))
-        return editing && [UIPasteboard.generalPasteboard containsPasteboardTypes:UIPasteboardTypeListString];
-    if (action == @selector(selectAll:) && editing) return YES;
-    if (action == @selector(copy:) || action == @selector(shareSelection:))
-        return _selectionActive && _inputKind != YOZORA_INPUT_PASSWORD;
+    if (action == @selector(selectAll:) && _inputKind == YOZORA_INPUT_PASSWORD)
+        return self.isFirstResponder;
+    if (action == @selector(paste:) &&
+        ![UIPasteboard.generalPasteboard containsPasteboardTypes:UIPasteboardTypeListString])
+        return NO;
     return [super canPerformAction:action withSender:sender];
 }
 
-- (void)paste:(id)sender {
-    if (![self canPerformAction:_cmd withSender:sender]) return;
-    NSString *text = UIPasteboard.generalPasteboard.string;
-    if (_inputKind != YOZORA_INPUT_MULTILINE)
-        text = [[text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@""];
-    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
-    if (!data.length) return;
-    [self unmarkText];
-    LSPasteText(self.core, data.bytes, data.length, _inputKind);
-}
-
 - (void)selectAll:(id)sender {
+    // A password selection uses the caret menu, even after a long pause.
+    if (_inputKind == YOZORA_INPUT_PASSWORD) _tapTime = CACurrentMediaTime();
     [super selectAll:sender];
-    if (_inputKind == YOZORA_INPUT_PASSWORD) _menuTime = CACurrentMediaTime() + 0.2;
-}
-
-- (void)copySelection {
-    if (_inputKind != YOZORA_INPUT_PASSWORD) [super copySelection];
 }
 @end
 
@@ -160,6 +132,7 @@ static BOOL StartEngine(void) {
         }
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
+        yozora_set_clipboard_writer(WriteClipboard);
         yozora_set_jit_requested(0);
         yozora_initialize_javascript();
         if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) {

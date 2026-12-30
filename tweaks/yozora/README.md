@@ -1,8 +1,8 @@
 # Yozora · iOS 9 / 10 ARM64
 
-本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/bfb3aacdfb6fdc6f2bdb66870955779846451308) v2.6.0-stable 的 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
+本组件采用 [sqmrak/yozora](https://github.com/sqmrak/yozora/tree/28be625bd324c661856d081346cad98bbc889047) v2.7.0-stable 后的提交 `28be625b`，使用 WebKit 2.54.3 移植、页面输入和 Core Animation 场景视图。上游和本目录适配代码按 [GPLv3](LICENSE) 提供。字体、证书包及第三方库沿用各自许可。
 
-[上游嵌入指南](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。应用内使用解释器，站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
+[上游嵌入指南](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/CONTRIBUTORS.md#put-the-engine-into-your-app)说明 C 接口、链接顺序、页面显示、后台处理和私密会话。升级时同步核对这份指南和头文件。应用内使用解释器，站点数据存放在宿主容器。HTTP 和字节码缓存各设 64 MiB 上限，应用进入后台后由串行队列保存。
 
 ## 目录
 
@@ -30,13 +30,13 @@
 - [SafariService.m](tweak/SafariService.m) 根据远程视图控制器的宿主标识选择 Safari 页面。SafariViewService 复用 WK 请求处理、响应委托和状态通知。
 - [HostNavigation.patch](engine/HostNavigation.patch) 从上游主框架取得加载、重定向、提交、完成和错误事件。[HostNavigation.inc](engine/HostNavigation.inc) 按页面和加载次序跟踪回调，在 UIKit 主队列调用宿主委托。主框架内点击的自定义链接按应用注册的 scheme 交给宿主，其他应用的链接由用户选择打开。
 - [PagePicker.m](engine/PagePicker.m) 按请求编号响应单选、多选和文件选择。文件列表来自当前应用文稿目录的顶层，选中后点击完成交给网页。
-- 长按文本框或再次轻点已聚焦的输入框可打开编辑菜单。用户名支持复制选区和粘贴，密码框提供全选和粘贴。WebCore 按纯文本执行一次粘贴，单行框过滤换行符。
-- [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/bfb3aacdfb6fdc6f2bdb66870955779846451308/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
+- 长按文本框或再次轻点已聚焦的输入框可打开编辑菜单。上游 YZPageView 在当前 frame 内复制选区、粘贴纯文本。宿主通过 `yozora_set_clipboard_writer` 将复制结果写入系统剪贴板。密码框提供全选和粘贴。
+- [embedding.py](scripts/embedding.py) 按[上游图形说明](https://github.com/sqmrak/yozora/blob/28be625bd324c661856d081346cad98bbc889047/docs/graphics.md)选用 Skia 的 CPU 绘制路径，Core Animation 负责图层合成。上游的 Metal 绘制从 iOS 11 开始支持。
 - [cookies.py](scripts/cookies.py) 校验上游清单中的 CookieJarDB.cpp 摘要，按解析器使用的 Unix 时间检查 Cookie 过期时间。写入 `Max-Age=0` 时立即删除，读取时排除已到期的记录。
 
 - [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。首次访问 IndexedDB 时为该容器创建内存数据库，容器及其页面释放后在存储队列关闭连接。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。下载交接仅支持普通页面。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。嵌入代码变化时，根据 [engine.sh](scripts/engine.sh) 的 sources 列表和 Cookie 数据库目标重编对应对象。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。从 v2.6.0 升级到 `28be625b` 时，工作流按版本键复用相同的 WebKit、ICU 和依赖。[engine.sh](scripts/engine.sh) 按 Ninja 目标重建整份 YozoraCore 静态库、字体匹配和 Cookie 数据库对象，确保各文件使用同一份输入状态结构。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
 
 ## 当前测试范围
 

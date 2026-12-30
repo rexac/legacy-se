@@ -58,12 +58,7 @@ for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
 done
 
 objects="$kit/embed-${EMBED_REV:?Missing embedding revision}"
-sources=(YozoraRaster PageScript yozora_core YozoraPageClient PrivateSession
-         YozoraCookies YozoraStorage YozoraCacheStorage YozoraIDB YozoraLoaderStrategy YozoraWebSocketChannel YozoraMedia)
-embedded=("$objects/cookies.o")
-for source in "${sources[@]}"; do
-    embedded+=("$objects/$source.cpp.o")
-done
+embedded=("$objects/cookies.o" "$objects/FontManagerYozora.cpp.o")
 ready=true
 for file in "$kit/link.rsp" "${embedded[@]}"; do
     if [[ ! -s "$file" ]]; then ready=false; fi
@@ -118,28 +113,28 @@ if [[ "$ready" == false ]]; then
         python3 -B scripts/export_link_line.py "$tree" "$kit/link.rsp"
         echo 'stage=full' >> "$GITHUB_OUTPUT"
     fi
-    # Rebuild only the embedded sources and their generated dependencies.
+    # The shared input state changes the layout seen by every YozoraCore
+    # translation unit. Rebuild the whole small archive, retaining WebKit.
     ninja -C "$tree" -t targets all > "$base/targets"
-    targets=()
-    for source in "${sources[@]}"; do
-        match="$(sed -nE "s@^(.*YozoraCore\.dir/.*/$source\.cpp\.o): .*@\1@p" "$base/targets")"
-        if [[ -z "$match" || "$match" == *$'\n'* ]]; then
-            echo "Expected one YozoraCore object for $source" >&2
-            exit 1
-        fi
-        targets+=("$match")
-    done
+    mapfile -t targets < <(sed -nE 's@^(.*YozoraCore\.dir/.*\.o): .*@\1@p' "$base/targets")
+    mapfile -t libraries < <(sed -nE 's@^([^:]*libYozoraCore\.a): .*STATIC_LIBRARY_LINKER.*@\1@p' "$base/targets")
+    mapfile -t fonts < <(sed -nE 's@^(.*WebCore\.dir/.*/FontManagerYozora\.cpp\.o): .*@\1@p' "$base/targets")
+    if (( ! ${#targets[@]} || ${#libraries[@]} != 1 || ${#fonts[@]} != 1 )); then
+        echo "Check the upstream YozoraCore archive and WebCore font targets" >&2
+        exit 1
+    fi
     cookie_target="$(ninja -C "$tree" -t compdb | python3 -B "$adapter/scripts/cookies.py")"
-    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "$cookie_target"
+    ninja -C "$tree" -j "$YOZORA_CORE_JOBS" "${targets[@]}" "${fonts[0]}" "$cookie_target"
     mkdir -p "$objects"
     cp "$tree/$cookie_target" "$objects/cookies.o"
-    for target in "${targets[@]}"; do
-        cp "$tree/$target" "$objects/"
-    done
-    for file in "${embedded[@]}"; do
-        test -s "$file"
-    done
-    llvm-nm-23 -u "$objects/YozoraRaster.cpp.o" > "$base/raster-imports"
+    cp "$tree/${fonts[0]}" "$objects/FontManagerYozora.cpp.o"
+    (
+        cd "$tree"
+        archive="${libraries[0]}"
+        "$YOZORA_CORE_AR" --format=darwin rcs "$archive.tmp" "${targets[@]}"
+        mv "$archive.tmp" "$archive"
+        llvm-nm-23 -u "$archive" > "$base/raster-imports"
+    )
     if grep -q yozora_metal_tile "$base/raster-imports"; then
         echo "Unexpected Metal dependency in the iOS 9/10 renderer" >&2
         exit 1

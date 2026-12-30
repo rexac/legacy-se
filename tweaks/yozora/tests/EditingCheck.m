@@ -5,10 +5,14 @@
 NSString *SEEditingHTML(void) {
     return @"<meta name=viewport content='width=device-width'>"
         "<style>body{margin:0}input{display:block;width:100%;height:48px;font-size:18px;box-sizing:border-box}</style>"
-        "<input value='Harbor'><input placeholder='Username'><input type=password placeholder='Password'>"
+        "<input value='Harbor'>"
+        "<iframe style='border:0;width:100%;height:48px;display:block' srcdoc=\""
+        "<body style='margin:0'><input style='width:100%;height:48px;font-size:18px;box-sizing:border-box' "
+        "placeholder='Username' oninput='parent.check()'>\"></iframe>"
+        "<input type=password placeholder='Password' oninput='check()'>"
         "<p id=result>Editing</p><script>"
-        "document.oninput=function(){var f=document.querySelectorAll('input');"
-        "if(f[1].value==='Harbor' && f[2].value==='Harbor')"
+        "function check(){var user=frames[0].document.querySelector('input');"
+        "if(user.value==='Harbor' && document.querySelector('input[type=password]').value==='Harbor')"
         "document.getElementById('result').textContent='Both fields OK'}</script>";
 }
 
@@ -43,13 +47,25 @@ static void CheckField(UIView *host, UIView *view, UILabel *result, NSUInteger i
             [view canPerformAction:action withSender:menu];
         if (index) ready = ready && [board.string isEqual:@"Harbor"];
         if (index == 2) ready = ready && ![view canPerformAction:@selector(copy:) withSender:menu];
+        NSInteger previous = board.changeCount;
         if (ready) {
             [menu setMenuVisible:NO animated:NO];
             ready = [app sendAction:action to:nil from:menu forEvent:nil];
         }
-        if (ready && !index) ready = [board.string isEqual:@"Harbor"];
-        if (ready && index < 2) {
-            CheckField(host, view, result, index + 1, saved);
+        if (ready && !index) {
+            // WebCore copies on its own thread and the writer posts back to UIKit.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                if (board.changeCount == previous || ![board.string isEqual:@"Harbor"]) {
+                    result.text = @"Check clipboard";
+                    SEReport(stage, @"failed");
+                    return;
+                }
+                CheckField(host, view, result, 1, saved);
+            });
+            return;
+        }
+        if (ready && index == 1) {
+            CheckField(host, view, result, 2, saved);
             return;
         }
         if ([board.string isEqual:@"Harbor"]) board.items = saved;

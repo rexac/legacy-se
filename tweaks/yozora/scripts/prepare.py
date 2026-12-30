@@ -36,4 +36,5 @@ replace("scripts/build_webcore_ios.sh",
 replace("scripts/build_webcore_ios.sh", "yozora-page yozora-js YozoraCore", "YozoraCore")
 # The browser's theme and translation catalog belong to the standalone app.
 replace("app/YZPageView.m", "[YZTheme accentColor]", "[UIColor blueColor]")
+replace("app/YZPageView.m", "[YZSettings hdPages]", "NO")
 replace("app/YZPageView.m", 'YZT(@"Поделиться")', '@"分享"')

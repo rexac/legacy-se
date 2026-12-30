@@ -32,10 +32,10 @@ jobs:
           key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/cookies.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/DocumentHistory.h', 'tweaks/yozora/engine/PrivateSession.*') }}
           restore-keys: |
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-
-            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-cpu-
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
             yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
+            ${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') == 'b5dab17752192b93be3e6d77cbdebdd23f24083c4565b02963997ddde06f486b' && 'yozora-dcef149280275a4199e7a8a4bf84969ceb74655e42972e5c3ac1d8b6dbc970bf-embed-' || '' }}
           path: &libraries |
             build/kit
             build/yozora/build/core/deps/host/tools

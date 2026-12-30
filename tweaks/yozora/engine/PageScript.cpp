@@ -7,8 +7,6 @@
 #include "Document.h"
 #include "DocumentInlines.h"
 #include "DocumentPage.h"
-#include "Editor.h"
-#include "FocusController.h"
 #include "FrameDestructionObserverInlines.h"
 #include "JSDOMWindowBase.h"
 #include "LocalFrame.h"
@@ -27,22 +25,6 @@
 #include <vector>
 
 using namespace WebCore;
-
-extern "C" void LSPasteText(yozora_core* core, const char* bytes, size_t length, yozora_input_kind kind)
-{
-    if (!core || !length || kind == YOZORA_INPUT_NONE)
-        return;
-    YozoraCoreThread::post([core, text = std::string(bytes, length), kind] {
-        if (!yozora_core_is_live(core) || !core->page || yozora_core_input_kind(core) != kind)
-            return;
-        RefPtr frame = core->page->focusController().focusedOrMainFrame();
-        if (!frame || !frame->editor().canEdit())
-            return;
-        // Insert once as a paste. A line break in the clipboard must not act as Return.
-        frame->editor().pasteAsPlainText(String::fromUTF8(std::span<const char> { text.data(), text.size() }), false);
-        core->rendering = true;
-    });
-}
 
 extern "C" void LSResetUserScripts(yozora_core* core)
 {

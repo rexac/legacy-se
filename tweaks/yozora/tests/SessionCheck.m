@@ -57,7 +57,11 @@
     [_stores removeAllObjects];
     _fixture = nil;
     if (_step < 7) _report.text = [_report.text stringByAppendingFormat:@"\nFailed at step %lu", (unsigned long)_step + 1];
-    SEReport(@"stores", passed && !_usedSystem ? @"passed" : @"failed");
+    // Give the database queue and its reply to the core time to retire both stores.
+    BOOL verified = passed && !_usedSystem;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        SEReport(@"stores", verified ? @"passed" : @"failed");
+    });
     completion(passed);
 }
 
