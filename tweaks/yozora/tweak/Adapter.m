@@ -470,6 +470,10 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
             }
             LSEngineView *page = Open(host, request.URL, request, nil, NO);
             if (page) return StartWK(host, page, nil);
+#if !LS_SYSTEM_WIDE
+            if (!enabled && [request.URL.host isEqual:@"127.0.0.1"] && request.URL.port.integerValue == 18735)
+                LSObserveSystemNavigation(host, YES);
+#endif
             return ((id (*)(id, SEL, id))original)(host, selector, request);
         };
     } else if (html) {
@@ -556,7 +560,7 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
                 NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
             if (!page) {
 #if !LS_SYSTEM_WIDE
-                if (selector == @selector(reloadFromOrigin)) LSObserveSystemReload(host);
+                if (selector == @selector(reloadFromOrigin)) LSObserveSystemNavigation(host, NO);
 #endif
                 WKNavigation *navigation = ((id (*)(id, SEL))original)(host, selector);
 #if !LS_SYSTEM_WIDE
@@ -588,6 +592,9 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
         }));
     } else {
         method_setImplementation(method, imp_implementationWithBlock(^(UIView *host) {
+#if !LS_SYSTEM_WIDE
+            if (cls == WKWebView.class && selector == @selector(stopLoading)) NSLog(@"LegacySE: WK stop requested");
+#endif
             LSCancelAuthorization(host);
             LSEngineView *page = Engine(host);
             if (!page) ((void (*)(id, SEL))original)(host, selector);
@@ -602,6 +609,9 @@ static void HookState(Class cls, SEL selector) {
     IMP original = method_getImplementation(method);
     BOOL originReloadState = cls == WKWebView.class && selector == @selector(isLoading);
     method_setImplementation(method, imp_implementationWithBlock(^BOOL(UIView *host) {
+#if !LS_SYSTEM_WIDE
+        LSRecordPolicyRead(host, selector);
+#endif
         LSEngineView *page = Engine(host);
         if (!page || (originReloadState && LSAuthorizingReload((WKWebView *)host)))
             return ((BOOL (*)(id, SEL))original)(host, selector);
@@ -622,6 +632,9 @@ static void HookScripts(void) {
     IMP originalWK = method_getImplementation(wk);
     method_setImplementation(wk, imp_implementationWithBlock(^(WKWebView *host, NSString *source,
                                                                void (^completion)(id, NSError *)) {
+#if !LS_SYSTEM_WIDE
+        LSRecordPolicyRead(host, evaluate);
+#endif
         LSEngineView *page = Engine(host);
         if (page) [page evaluateScript:source completion:completion];
         else ((void (*)(id, SEL, id, id))originalWK)(host, evaluate, source, completion);
@@ -643,6 +656,9 @@ static void HookWKProperties(void) {
         Method method = class_getInstanceMethod(WKWebView.class, selector);
         IMP original = method_getImplementation(method);
         method_setImplementation(method, imp_implementationWithBlock(^id(WKWebView *host) {
+#if !LS_SYSTEM_WIDE
+            LSRecordPolicyRead(host, selector);
+#endif
             LSEngineView *page = Engine(host);
             if (!page) return ((id (*)(id, SEL))original)(host, selector);
             id value = PageState(host)[name];
@@ -655,6 +671,9 @@ static void HookWKProperties(void) {
     Method method = class_getInstanceMethod(WKWebView.class, selector);
     IMP original = method_getImplementation(method);
     method_setImplementation(method, imp_implementationWithBlock(^double(WKWebView *host) {
+#if !LS_SYSTEM_WIDE
+        LSRecordPolicyRead(host, selector);
+#endif
         LSEngineView *page = Engine(host);
         if (!page || LSAuthorizingReload(host)) return ((double (*)(id, SEL))original)(host, selector);
         NSNumber *progress = PageState(host)[@"estimatedProgress"];

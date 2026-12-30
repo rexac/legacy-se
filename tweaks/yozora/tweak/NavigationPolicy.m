@@ -27,6 +27,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, strong) NSURL *reloadOrigin;
 #if !LS_SYSTEM_WIDE
 @property(nonatomic) BOOL observeOnly;
+@property(nonatomic) BOOL followRedirect;
 #endif
 @end
 
@@ -88,6 +89,13 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 }
 
 #if !LS_SYSTEM_WIDE
+static __weak WKWebView *policyView;
+
+void LSRecordPolicyRead(UIView *view, SEL selector) {
+    if (NSThread.isMainThread && view == policyView)
+        NSLog(@"LegacySE: WK policy read %@", NSStringFromSelector(selector));
+}
+
 static BOOL SameOrigin(WKSecurityOrigin *origin, NSURL *url) {
     NSInteger port = url.port.integerValue;
     NSInteger defaultPort = [url.scheme isEqual:@"https"] ? 443 : 80;
@@ -108,6 +116,9 @@ static void LogNativeFrames(WKWebView *view, WKNavigationAction *action) {
     WKFrameInfo *target = action.targetFrame;
     WKBackForwardList *history = view.backForwardList;
     WKBackForwardListItem *item = history.currentItem;
+    NSLog(@"LegacySE: WK action state url=%d targetURL=%d documentMatch=%d title=%d visible=%d",
+          current != nil, target.request.URL != nil, [request.mainDocumentURL isEqual:request.URL],
+          view.title.length > 0, view.window != nil);
     NSLog(@"LegacySE: WK action frames source=%d sourceMain=%d target=%d document=%d headers=%lu",
           [source.request.URL isEqual:current], source.isMainFrame,
           [target.request.URL isEqual:current], [request.mainDocumentURL isEqual:current],
@@ -139,7 +150,10 @@ void LSCancelAuthorization(UIView *view) {
     WKWebView *browser = (WKWebView *)view;
     if (browser.navigationDelegate == gate) browser.navigationDelegate = gate.delegate;
     objc_setAssociatedObject(view, &authorizationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (gate.redirectReply) gate.redirectReply(NO);
+    if (gate.redirectReply) {
+        NSLog(@"LegacySE: WK redirect revoked");
+        gate.redirectReply(NO);
+    }
 }
 
 BOOL LSAuthorizingReload(WKWebView *view) {
@@ -156,22 +170,34 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     return self.delegate;
 }
 
+#if !LS_SYSTEM_WIDE
+- (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    id<WKNavigationDelegate> delegate = self.delegate;
+    if (self.observeOnly && view.navigationDelegate == self) LSCancelAuthorization(view);
+    if ([delegate respondsToSelector:_cmd]) [delegate webView:view didCommitNavigation:navigation];
+}
+#endif
+
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     id<WKNavigationDelegate> delegate = self.delegate;
 #if !LS_SYSTEM_WIDE
     if (self.observeOnly) {
-        LSCancelAuthorization(view);
+        if (!self.followRedirect) LSCancelAuthorization(view);
+        self.followRedirect = NO;
         LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
         LogNativeFrames(view, action);
         if (![delegate respondsToSelector:_cmd]) {
             decide(WKNavigationActionPolicyAllow);
             return;
         }
+        WKWebView *previous = policyView;
+        policyView = view;
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
-            NSLog(@"LegacySE: WK system reload decision=%ld", (long)policy);
+            NSLog(@"LegacySE: WK system action decision=%ld", (long)policy);
             decide(policy);
         }];
+        policyView = previous;
         return;
     }
 #endif
@@ -199,7 +225,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     if (self.reload) MarkReloadAction(action, self.request.URL, self.reloadOrigin);
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
 #if !LS_SYSTEM_WIDE
-    if (self.reload) LogNativeFrames(view, action);
+    LogNativeFrames(view, action);
+    WKWebView *previous = policyView;
+    policyView = view;
 #endif
     NSLog(@"LegacySE: WK native action requested");
     __weak WKWebView *weakView = view;
@@ -210,6 +238,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             answered = YES;
             WKWebView *host = weakView;
             if (!host || objc_getAssociatedObject(host, &authorizationKey) != self) {
+                NSLog(@"LegacySE: WK stale action decision");
                 decide(WKNavigationActionPolicyCancel);
                 return;
             }
@@ -218,6 +247,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             LSCancelAuthorization(host);
             BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
             if (redirect) {
+                NSLog(@"LegacySE: WK redirect decision=%ld", (long)policy);
                 // The existing WebCore loader owns the redirect, cookies and navigation.
                 // Use WebKit only for the delegate action, never a second network load.
                 decide(WKNavigationActionPolicyCancel);
@@ -238,6 +268,9 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             decide(policy);
         });
     }];
+#if !LS_SYSTEM_WIDE
+    policyView = previous;
+#endif
 }
 @end
 
@@ -249,10 +282,11 @@ static LSAuthorization *InstallAuthorization(WKWebView *view) {
 }
 
 #if !LS_SYSTEM_WIDE
-void LSObserveSystemReload(WKWebView *view) {
+void LSObserveSystemNavigation(WKWebView *view, BOOL followRedirect) {
     if (![view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) return;
     LSAuthorization *gate = InstallAuthorization(view);
     gate.observeOnly = YES;
+    gate.followRedirect = followRedirect;
     view.navigationDelegate = gate;
 }
 #endif

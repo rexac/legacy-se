@@ -261,6 +261,7 @@ async def watch_log(device, duration):
                                   "WK response policy requested", "WK response allowed", "WK response declined",
                                   "WK provisional load", "WK document committed", "WK load finished",
                                   "WK load cancelled", "WK load failed",
+                                  "WK redirect revoked", "WK stale action decision", "WK stop requested",
                                   "WK reload adapted", "WK reload native",
                                   "WK reloadFromOrigin adapted", "WK reloadFromOrigin native",
                                   "using system script preferences", "WK user scripts configured",
@@ -270,12 +271,14 @@ async def watch_log(device, duration):
                                   "engine unavailable, using system navigation", "page attached"} or re.fullmatch(
                         r"WK (?:(?:native|adapted) action type=-?[0-9]{1,3} main=[01] sameURL=[01] cache=[0-9]{1,2}"
                         r"|action frames source=[01] sourceMain=[01] target=[01] document=[01] headers=[0-9]{1,3}"
+                        r"|action state url=[01] targetURL=[01] documentMatch=[01] title=[01] visible=[01]"
+                        r"|policy read (?:URL|title|isLoading|canGoBack|canGoForward|estimatedProgress|evaluateJavaScript:completionHandler:)"
                         r"|action context sourceFrame=[01] targetOrigin=[01] historyItem=[01] historyURL=[01]"
                         r" historyInitialURL=[01] back=[01] forward=[01] loading=[01] complete=[01]"
                         r"|action request GET=[01] cookies=[01] body=[01] agent=[01] customAgent=[01] referer=[01] origin=[01]"
                         r" external=(?:-1|[01]) appLinks=(?:-1|[01]) userInitiated=(?:-1|[01])"
                         r"|action headers accept=[01] language=[01] cacheControl=[01] pragma=[01]"
-                        r"|(?:system reload decision|native action declined policy)=-?[0-9]{1,3})", reason):
+                        r"|(?:system (?:action|reload) decision|redirect decision|native action declined policy)=-?[0-9]{1,3})", reason):
                         print(f"LegacySE: {reason}", flush=True)
     except TimeoutError:
         pass

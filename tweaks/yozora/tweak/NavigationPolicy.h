@@ -9,5 +9,6 @@ WKNavigation *LSLoadNativeRequest(WKWebView *view, NSURLRequest *request);
 WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngineView *reloadPage,
                                  BOOL (^start)(WKWebView *, WKNavigation *));
 #if !LS_SYSTEM_WIDE
-void LSObserveSystemReload(WKWebView *view);
+void LSObserveSystemNavigation(WKWebView *view, BOOL followRedirect);
+void LSRecordPolicyRead(UIView *view, SEL selector);
 #endif
