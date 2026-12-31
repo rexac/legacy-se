@@ -264,12 +264,12 @@ static BOOL server_is_screen_off(id server) {
  * standby battery behaviour matches stock. */
 static void (*orig_stop_proximity9)(id, SEL);
 static void hook_stop_proximity9(id self, SEL _cmd) {
-    g_scan_enabled = NO;
-    g_scan_started = NO;
-    watchdog_stop();
     Ivar iv = class_getInstanceVariable([self class], "_proximity");
     id proximity = iv ? object_getIvar(self, iv) : nil;
     if (server_is_screen_off(self)) {
+        g_scan_enabled = NO;
+        g_scan_started = NO;
+        watchdog_stop();
         if (orig_stop_proximity9) orig_stop_proximity9(self, _cmd);
         return;
     }
@@ -281,12 +281,12 @@ static void hook_stop_proximity9(id self, SEL _cmd) {
 
 static void (*orig_stop_proximity10)(id, SEL);
 static void hook_stop_proximity10(id self, SEL _cmd) {
-    g_scan_enabled = NO;
-    g_scan_started = NO;
-    watchdog_stop();
     Ivar iv = class_getInstanceVariable([self class], "_proximity");
     id proximity = iv ? object_getIvar(self, iv) : nil;
     if (server_is_screen_off(self)) {
+        g_scan_enabled = NO;
+        g_scan_started = NO;
+        watchdog_stop();
         if (orig_stop_proximity10) orig_stop_proximity10(self, _cmd);
         return;
     }
