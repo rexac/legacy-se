@@ -76,9 +76,9 @@ async def lan_endpoints(device, args):
 
 @asynccontextmanager
 async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
-                  https_target=None, lan=None):
+                  https_target=None, lan=None, loopback_port=PORT):
     host, port, peer = lan or ("127.0.0.1", 0, None)
-    address = f"{host}:{port}" if lan else ADDRESS
+    address = f"{host}:{port if lan else loopback_port}"
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     if navigate:
@@ -139,7 +139,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
             yield events, document_requests
             return
         local_port = server.sockets[0].getsockname()[1]
-        async with forward_loopback(device, control, PORT, local_port=local_port):
+        async with forward_loopback(device, control, loopback_port, local_port=local_port):
             yield events, document_requests
 
 

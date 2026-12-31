@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+import secrets
 import sys
 
 from alook import GO, address_keyboard, fixture, test_button, type_address
@@ -17,13 +18,16 @@ async def check(args):
     async with asyncio.timeout(120), usb_device() as device:
         pid = await launch_app(device, "safari", args.restart)
         await asyncio.sleep(5)
+        # Keep restored tabs and address-bar suggestions off this run's endpoint.
+        port = 20000 + secrets.randbelow(20000)
+        address = f"127.0.0.1:{port}"
         async with (
-            fixture(device, args.ssh_control) as (events, requests),
+            fixture(device, args.ssh_control, loopback_port=port) as (events, requests),
             app_taps(device, args, "safari", pid) as tap,
             capture_session(device),
         ):
             await tap([0.5, 0.073], await snapshot(device))
-            async for point in type_address(device, events, requests):
+            async for point in type_address(device, events, requests, address):
                 frame = await snapshot(device)
                 if address_keyboard(frame) != ("letters" if point == [0.06, 0.96] else "numbers"):
                     raise RuntimeError("Safari address keyboard changed.")
