@@ -3,6 +3,11 @@
 #import "CheckResult.h"
 #import <WebKit/WebKit.h>
 
+@protocol SafariHistoryMetadata <NSObject>
+- (id)_sf_securityInfo;
+- (void)_sf_setSecurityInfo:(id)info;
+@end
+
 @interface DocumentCheck () <WKNavigationDelegate, UIWebViewDelegate>
 @end
 
@@ -91,6 +96,15 @@
     if (![current isKindOfClass:WKBackForwardListItem.class]) {
         NSString *preview = @"safari_quickLookDocument";
         if (![current respondsToSelector:NSSelectorFromString(preview)] || [current valueForKey:preview]) return NO;
+        id<SafariHistoryMetadata> entry = (id)current;
+        if (![entry respondsToSelector:@selector(_sf_securityInfo)] ||
+            ![entry respondsToSelector:@selector(_sf_setSecurityInfo:)]) return NO;
+        if (_step == 0 || _step == 1 || _step == 6) {
+            if ([entry _sf_securityInfo]) return NO;
+            [entry _sf_setSecurityInfo:@(_step)];
+        }
+        NSArray *entries = @[@0, @1, @1, @0, @1, @0, @6];
+        if (![[entry _sf_securityInfo] isEqual:entries[_step]]) return NO;
     }
     if (_step == 0) {
         _first = current;

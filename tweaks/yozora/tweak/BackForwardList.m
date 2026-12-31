@@ -10,6 +10,8 @@ static char historyKey;
 @property(nonatomic, copy) NSURL *initialURL;
 @property(nonatomic, copy) NSURL *URL;
 @property(nonatomic, copy) NSString *title;
+// iOS 10 SafariServices stores its own security metadata on each history entry.
+@property(nonatomic, strong, getter=_sf_securityInfo, setter=_sf_setSecurityInfo:) id securityInfo;
 @end
 @implementation LSHistoryItem
 // MobileSafari asks the current item for its preview during didCommitNavigation:.
