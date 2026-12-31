@@ -218,6 +218,8 @@ python alook.py /tmp/alook-off --system --reload --restart
 
 `--compare` 会记录总开关原值，关闭接管并重启 Alook，把系统 WebKit 的结果写入 `system/`。随后通过 USB 发送开关通知，在同一进程重复地址栏操作，把 Yozora 的结果写入指定目录。程序在每次触控前核对进程号，结束时恢复总开关。去掉 `--redirect --menu-refresh` 可单独对照加载和点按。
 
+若 USB 中断，重新连接原设备，使用同一结果目录执行 `python alook.py /tmp/alook-compare --restore-switch --ssh-control <socket>`。程序按设备匹配开关记录，在恢复原值并发送通知后删除记录。
+
 `--scheme url` 由 SE Browser 调用 Alook 的注册入口，传入完整的回环 URL。`--scheme host` 传入主机、端口和路径。附加 `--tap-helper ./se-tap <sha256> --ssh-control <socket>` 时，程序核对本轮请求、进程、弹窗标题与两个按钮的位置，点击「打开」后等待 20 秒。手动点击时等待两分钟。提示框仍在时，用新目录和 `--scheme resume` 恢复当前请求的回环页面。
 
 服务端只接收本轮地址。第一页脚本在渲染后请求本轮回环资源，再导航到第二页。两页的脚本结果和 Alook 运行状态均符合预期时写入 navigation.txt。按钮点击由地址栏交互流程检查。

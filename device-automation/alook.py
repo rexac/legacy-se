@@ -19,7 +19,7 @@ from device import APPS, DvtProvider, ProcessControl, SyslogService, launch_app,
 import https_check
 from tap import FrameChanged, app_taps, locate_control, snapshot
 from ui import check_display, interact
-from usb_ssh import forward_loopback
+from usb_ssh import device_alias, forward_loopback
 from yozora_preference import notify_change, set_preference
 
 PORT = 18735
@@ -250,34 +250,34 @@ async def open_refresh(device, tap, reference):
     return refresh, menu
 
 
-async def navigation_events(device, pid, tap, point, reference, stages):
+async def navigation_events(lines, pid, tap, point, reference, stages):
     pending = list(stages)
-    async with SyslogService(device) as log:
-        await tap(point, reference)
-        try:
-            async with asyncio.timeout(25):
-                async for line in log.watch():
-                    if not isinstance(line, str):
-                        continue
-                    prefix, _, message = line.partition("LegacySE: ")
-                    if f"[{pid}]" not in prefix:
-                        continue
-                    label = message.strip()
-                    if label == pending[0]:
-                        pending.pop(0)
-                        if not pending:
-                            break
-                    elif label.startswith(("WK native action declined", "WK redirect decision=0", "WK load failed",
-                                           "WK load cancelled", "WK document committed", "WK load finished")):
-                        raise RuntimeError(f"Unexpected navigation while waiting for {pending[0]}.")
-        except TimeoutError:
-            pass
+    terminal = ("WK native action declined", "WK redirect decision=0", "WK load failed",
+                "WK load cancelled", "WK document committed", "WK load finished")
+    await tap(point, reference)
+    try:
+        async with asyncio.timeout(25):
+            async for line in lines:
+                if not isinstance(line, str):
+                    continue
+                prefix, _, message = line.partition("LegacySE: ")
+                if f"[{pid}]" not in prefix:
+                    continue
+                label = message.strip()
+                if label == pending[0]:
+                    pending.pop(0)
+                    if not pending:
+                        break
+                elif len(pending) < len(stages) and label.startswith(terminal):
+                    raise RuntimeError(f"Unexpected navigation while waiting for {pending[0]}.")
+    except TimeoutError:
+        pass
     if pending:
         raise RuntimeError(f"Missing Alook navigation event: {pending[0]}")
 
 
-async def https_navigation(device, pid, tap, point, reference, stages):
-    await navigation_events(device, pid, tap, point, reference,
+async def https_navigation(device, lines, pid, tap, point, reference, stages):
+    await navigation_events(lines, pid, tap, point, reference,
                             [*stages, "WK response allowed", "WK document committed", "WK load finished"])
     await asyncio.sleep(0.8)
     frame = await snapshot(device)
@@ -290,24 +290,26 @@ async def check_https(device, args, pid, tap, document_requests):
     reference = await snapshot(device)
     if address_keyboard(reference) != "numbers":
         raise RuntimeError("The address keyboard changed.")
-    if args.reject_certificate:
-        async with https_check.certificate_check(device, args.ssh_control, count=1):
-            await navigation_events(device, pid, tap, GO, reference, ["WK redirect decision=1", "WK load failed"])
+    async with SyslogService(device) as log:
+        lines = log.watch()
+        if args.reject_certificate:
+            async with https_check.certificate_check(device, args.ssh_control, count=1):
+                await navigation_events(lines, pid, tap, GO, reference, ["WK redirect decision=1", "WK load failed"])
+            if document_requests != ["/"]:
+                raise RuntimeError("Expected one Alook redirect request.")
+            with private_file(args.directory / "tls.json") as output:
+                result = {"redirectRequests": 1, "redirectAllowed": True, "untrustedCertificateRejected": True}
+                output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
+            print("Alook followed the redirect and rejected the untrusted certificate.")
+            return
+        frame = await https_navigation(device, lines, pid, tap, GO, reference, ["WK redirect decision=1"])
         if document_requests != ["/"]:
             raise RuntimeError("Expected one Alook redirect request.")
-        with private_file(args.directory / "tls.json") as output:
-            result = {"redirectRequests": 1, "redirectAllowed": True, "untrustedCertificateRejected": True}
-            output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
-        print("Alook followed the redirect and rejected the untrusted certificate.")
-        return
-    frame = await https_navigation(device, pid, tap, GO, reference, ["WK redirect decision=1"])
-    if document_requests != ["/"]:
-        raise RuntimeError("Expected one Alook redirect request.")
-    if args.menu_refresh:
-        point, menu = await open_refresh(device, tap, frame)
-        await https_navigation(device, pid, tap, point, menu, ["WK reloadFromOrigin adapted", "WK native action allowed"])
-        if document_requests != ["/"]:
-            raise RuntimeError("Refresh returned to the redirect entry.")
+        if args.menu_refresh:
+            point, menu = await open_refresh(device, tap, frame)
+            await https_navigation(device, lines, pid, tap, point, menu, ["WK reloadFromOrigin adapted", "WK native action allowed"])
+            if document_requests != ["/"]:
+                raise RuntimeError("Refresh returned to the redirect entry.")
     with private_file(args.directory / "https.json") as output:
         result = {"redirectRequests": 1, "httpsDocument": True, "menuRefresh": args.menu_refresh}
         output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
@@ -449,14 +451,32 @@ async def check_address(device, args, pid=None):
     return pid
 
 
+def switch_checkpoint(device, args):
+    return args.directory / (device_alias(device.udid) + ".switch")
+
+
+async def restore_switch(device, args):
+    checkpoint = switch_checkpoint(device, args)
+    if not checkpoint.is_file():
+        raise RuntimeError("No pending switch restoration for this device in the selected directory.")
+    value = checkpoint.read_bytes()
+    if value not in (b"on", b"off"):
+        raise RuntimeError("Invalid switch checkpoint.")
+    await set_preference(device, args, value == b"on")
+    await notify_change(device)
+    checkpoint.unlink()
+    print("Restored the original Yozora switch.")
+
+
 async def compare_engines(device, args):
     system = argparse.Namespace(**vars(args))
     system.directory = args.directory / "system"
     system.system = True
     system.restart = True
     system.directory.mkdir(mode=0o700)
-    original = await set_preference(device, args, False)
+    checkpoint = switch_checkpoint(device, args)
     try:
+        await set_preference(device, args, False, checkpoint=checkpoint)
         pid = await check_address(device, system)
         if not pid:
             raise RuntimeError("Missing Alook process after the system check.")
@@ -466,14 +486,21 @@ async def compare_engines(device, args):
         await check_address(device, args, pid)
         print("Both engines passed in the same Alook process.")
     finally:
-        await set_preference(device, args, original)
-        await notify_change(device)
+        if checkpoint.exists():
+            try:
+                await restore_switch(device, args)
+            except Exception:
+                print("Reconnect this phone and run --restore-switch with the same result directory.", file=sys.stderr)
+                raise
 
 
 async def run(args):
-    args.directory.mkdir(mode=0o700)
+    if not args.restore_switch:
+        args.directory.mkdir(mode=0o700)
     async with usb_device() as device:
-        if args.scheme:
+        if args.restore_switch:
+            await restore_switch(device, args)
+        elif args.scheme:
             async with asyncio.timeout(180):
                 await open_scheme(device, args)
         elif args.compare:
@@ -498,9 +525,13 @@ if __name__ == "__main__":
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
     parser.add_argument("--compare", action="store_true", help="Restart with system WebKit, then enable Yozora in the same process")
+    navigation.add_argument("--restore-switch", action="store_true", help="Restore the switch after an interrupted comparison")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
+    if options.restore_switch and (not options.ssh_control or options.compare or options.scheme or options.tap_helper
+                                   or options.restart or options.reload or options.system or options.user_agent):
+        parser.error("Use --restore-switch with the interrupted comparison directory and --ssh-control.")
     if options.user_agent is not None and (options.system or not options.user_agent
                                           or not options.user_agent.isascii() or not options.user_agent.isprintable()):
         parser.error("--user-agent requires a printable ASCII value and the Yozora engine.")

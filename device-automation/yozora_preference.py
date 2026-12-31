@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pymobiledevice3.services.notification_proxy import NotificationProxyService
 
-from device import DEVICE_MEDIA, PACKAGE_ID, AfcService, device_script
+from device import DEVICE_MEDIA, PACKAGE_ID, AfcService, device_script, private_file
 
 
 PREFERENCE_SCRIPT = """\
@@ -31,7 +31,7 @@ async def notify_change(device):
         await service.notify_post(f"{PACKAGE_ID}/changed")
 
 
-async def set_preference(device, args, enabled, key="Enabled"):
+async def set_preference(device, args, enabled, key="Enabled", *, checkpoint=None):
     if key not in {"Enabled", "JIT"}:
         raise ValueError("Unknown Yozora switch.")
     async with asyncio.timeout(60):
@@ -40,6 +40,9 @@ async def set_preference(device, args, enabled, key="Enabled"):
         if not isinstance(settings, dict) or not {"Enabled", "JIT"}.intersection(settings):
             raise ValueError("Expected a Yozora switch preference.")
         previous = settings.get(key, False)
+        if checkpoint is not None:
+            with private_file(checkpoint) as output:
+                output.write(b"on" if previous else b"off")
         if previous != enabled:
             settings[key] = enabled
             updated = plistlib.dumps(settings, fmt=plistlib.FMT_BINARY)
