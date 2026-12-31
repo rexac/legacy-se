@@ -103,15 +103,16 @@ jailbroken iPhones usable with AirDrop on modern iOS and macOS.
      wake it again. New iPhones do not reliably trigger the legacy BTLE
      callback, so once the 15s window expired iOS 10 (and sometimes iOS 9)
      disappeared from modern AirDrop even though the HTTP server stayed up.
-   - **Event-driven scanning (1.3.2):** no periodic refresh timer. The tweak
-     adds the optional WPAWDL delegate callbacks at runtime. On start it kicks
-     scanning and retries once per second (up to 8 times) until the delegate
-     reports `awdlStartedScanning:`; if `awdlStoppedScanning:` is reported
-     while AirDrop is active it starts the same retry loop. Once started, no
-     periodic calls or reset wakeups are issued while AirDrop stays open.
-   - AirDrop off explicitly stops the scan and clears the enabled flag before
-     stopping so the callback does not restart it; lock/blank runs the stock
-     teardown and releases WPAWDL.
+   - **Final behaviour (1.2.10):** while AirDrop is enabled and the screen is
+     on, `startProximityScanner` immediately calls
+     `startConnectionlessAWDLServiceScanning` and starts a 2-second refresh
+     timer. Testing showed 5s was too slow: WPAWDL went dormant and the device
+     disappeared from Bonjour/AirDrop within a minute. AirDrop off explicitly
+     stops the scan and cancels the timer; lock/blank runs the stock teardown
+     and releases WPAWDL, so standby power stays stock-like.
+   - Intermediate no-timer experiments (1.2.5–1.2.8) removed the periodic
+     refresh; both devices became unreachable after a while, so 1.2.10 restored
+     the immediate kick + 2s refresh.
    - On iOS 9, `clock_gettime` is not available (it caused a dyld crash loop in
      1.2.0); timing uses `CFAbsoluteTimeGetCurrent` instead.
    - Note: legacy devices only have the older AWDL + BLE discovery stack, so
@@ -138,7 +139,7 @@ jailbroken iPhones usable with AirDrop on modern iOS and macOS.
 ```sh
 ./build.sh
 python3 tools/make_deb.py
-# -> dist/airdrop_legacy_1.3.2_iphoneos-arm.deb
+# -> dist/airdrop_legacy_1.2.10_iphoneos-arm.deb
 ```
 
 Requirements: Xcode iPhoneOS SDK, `ldid` (Legacy-iOS-Kit's copy is used by
@@ -151,7 +152,7 @@ MobileSubstrate.
 On device as root:
 
 ```sh
-dpkg -i airdrop_legacy_1.3.2_iphoneos-arm.deb
+dpkg -i airdrop_legacy_1.2.10_iphoneos-arm.deb
 dpkg -r com.airdroplegacy.fix
 ```
 
