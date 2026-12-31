@@ -35,6 +35,9 @@ def candidate_files(directory, output):
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
         plugins = "Library/MobileSubstrate/DynamicLibraries"
         paths = [f"{plugins}/Yozora.dylib", "Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"]
+        adapter = "Library/Application Support/LegacySE/Yozora/Adapter.dylib"
+        if "./" + adapter in package.getnames():
+            paths.append(adapter)
         with package.extractfile(f"./{plugins}/Yozora.plist") as member:
             targets = plistlib.load(member)["Filter"]
         if targets == {"Bundles": ["com.apple.UIKit", SAFARI_SERVICE_BUNDLE]}:

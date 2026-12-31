@@ -38,6 +38,7 @@ APPS = {
     "safari": "com.apple.mobilesafari",
     "alook": "com.ld.TakeBrowser",
     "browser": "com.rexac.legacy-se.browser",
+    "yozora": "com.sqmrak.yozora",
     "filza": "com.tigisoftware.Filza",
     "zebra": "xyz.willy.Zebra",
     "settings": "com.apple.Preferences",
@@ -45,7 +46,7 @@ APPS = {
 
 
 SAFARI_SERVICE_BUNDLE = "com.apple.SafariViewService"
-CRASH_REPORT_APPS = {name: APPS[name] for name in ("retro", "alook", "browser", "safari")}
+CRASH_REPORT_APPS = {name: APPS[name] for name in ("retro", "alook", "browser", "safari", "yozora")}
 CRASH_REPORT_APPS["safari-service"] = SAFARI_SERVICE_BUNDLE
 CRASH_REPORT_MAX_BYTES = 2 * 1024 * 1024
 PACKAGE_ID = "com.rexac.legacy-se.yozora"
@@ -113,6 +114,15 @@ fi
 
 plugins=/Library/MobileSubstrate/DynamicLibraries
 prefs=/Library/PreferenceLoader/Preferences
+adapter="/Library/Application Support/LegacySE/Yozora/Adapter.dylib"
+if [ "$mode" = install ]; then
+    files=$(dpkg-query -L "$package")
+    if printf '%s\\n' "$files" | grep -Fx "$adapter" >/dev/null; then
+        [ -s "$adapter" ] || fail 'Missing installed adapter.'
+    fi
+elif [ -e "$adapter" ] || [ -L "$adapter" ]; then
+    fail 'Adapter remains after removal.'
+fi
 for file in "$plugins/Yozora.dylib" "$plugins/Yozora.plist" "$prefs/Yozora.plist" \\
             "$prefs/Yozora.png" "$prefs/Yozora@2x.png" "$prefs/Yozora@3x.png" \\
             "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib"; do

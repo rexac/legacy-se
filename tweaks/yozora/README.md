@@ -6,6 +6,8 @@
 
 ## 目录
 
+系统范围包先识别宿主，再加载链接系统 WebKit 的 Adapter.dylib。原版 Yozora 浏览器使用自己的 JavaScriptCore 和应用内 JIT 设置。
+
 | 目录 | 内容 |
 | --- | --- |
 | [engine](engine/) | Yozora 引擎生命周期、页面呈现和输入 |

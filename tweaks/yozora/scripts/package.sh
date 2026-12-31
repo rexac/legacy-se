@@ -43,12 +43,16 @@ Icon: file:///Library/PreferenceLoader/Preferences/Yozora.png
 Depends: firmware (>= 9.0), firmware (<< 11.0), mobilesubstrate, preferenceloader
 Description: $description
 EOF
-"${cc[@]}" -DLS_SYSTEM_WIDE="$system_wide" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
+"${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name /Library/MobileSubstrate/DynamicLibraries/Yozora.dylib \
+    "$adapter/tweak/loader/Loader.m" -framework Foundation -o "$plugins/Yozora.dylib"
+"$YOZORA_TC/ldid" -S "$plugins/Yozora.dylib"
+"${cc[@]}" -DLS_SYSTEM_WIDE="$system_wide" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
+    -install_name "/Library/Application Support/LegacySE/Yozora/Adapter.dylib" \
     "$adapter/tweak/"*.m -framework UIKit -framework Foundation -framework WebKit \
     -framework CoreFoundation -framework CoreGraphics \
-    -o "$plugins/Yozora.dylib"
-"$YOZORA_TC/ldid" -S "$plugins/Yozora.dylib"
+    -o "$out/Adapter.dylib"
+"$YOZORA_TC/ldid" -S "$out/Adapter.dylib"
 
 app="$base/Payload/Browser.app"
 mkdir -p "$app"
