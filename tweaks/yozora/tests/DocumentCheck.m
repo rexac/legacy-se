@@ -88,6 +88,10 @@
     WKBackForwardListItem *current = _history.currentItem;
     if (!current || current != [_history itemAtIndex:0] || ![current.URL isEqual:_wk.URL] ||
         ![current.initialURL isEqual:_wk.URL] || [_history itemAtIndex:-2] || [_history itemAtIndex:2]) return NO;
+    if (![current isKindOfClass:WKBackForwardListItem.class]) {
+        NSString *preview = @"safari_quickLookDocument";
+        if (![current respondsToSelector:NSSelectorFromString(preview)] || [current valueForKey:preview]) return NO;
+    }
     if (_step == 0) {
         _first = current;
         return !_history.backList.count && !_history.forwardList.count;

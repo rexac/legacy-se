@@ -12,6 +12,9 @@ static char historyKey;
 @property(nonatomic, copy) NSString *title;
 @end
 @implementation LSHistoryItem
+// MobileSafari asks the current item for its preview during didCommitNavigation:.
+// WebCore history entries represent rendered pages and have no Quick Look document.
+- (id)safari_quickLookDocument { return nil; }
 @end
 
 @interface LSHistory : NSObject
