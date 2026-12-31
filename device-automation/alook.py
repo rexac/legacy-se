@@ -3,12 +3,13 @@
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from io import BytesIO
 from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
 from pathlib import Path
+import re
 import secrets
 import sys
 from uuid import UUID, uuid4
@@ -485,15 +486,56 @@ def switch_checkpoint(device, args):
 
 async def restore_switch(device, args):
     checkpoint = switch_checkpoint(device, args)
+    key = "Enabled"
+    if checkpoint.with_suffix(".jit").is_file():
+        checkpoint = checkpoint.with_suffix(".jit")
+        key = "JIT"
     if not checkpoint.is_file():
         raise RuntimeError("No pending switch restoration for this device in the selected directory.")
     value = checkpoint.read_bytes()
     if value not in (b"on", b"off"):
         raise RuntimeError("Invalid switch checkpoint.")
-    await set_preference(device, args, value == b"on")
+    await set_preference(device, args, value == b"on", key=key)
     await notify_change(device)
     checkpoint.unlink()
     print("Restored the original Yozora switch.")
+
+
+async def check_jit_fallback(device, args):
+    # Subscribe before launch. The entitlement check may run before launch_app returns.
+    rejected = set()
+
+    async def collect(log):
+        async for line in log.watch():
+            if not isinstance(line, str):
+                continue
+            prefix, _, reason = line.partition("LegacySE: ")
+            if reason.strip() == "JIT host entitlement unavailable":
+                match = re.search(r"\[(\d+)\]", prefix)
+                if match:
+                    rejected.add(int(match[1]))
+
+    checkpoint = switch_checkpoint(device, args).with_suffix(".jit")
+    try:
+        await set_preference(device, args, True, key="JIT", checkpoint=checkpoint)
+        async with SyslogService(device) as log:
+            watcher = asyncio.create_task(collect(log))
+            try:
+                pid = await check_address(device, args)
+            finally:
+                watcher.cancel()
+                with suppress(asyncio.CancelledError):
+                    await watcher
+        if pid not in rejected:
+            raise RuntimeError("Alook did not report a missing JIT entitlement. Execution mode unconfirmed.")
+        with private_file(args.directory / "jit.json") as output:
+            result = {"ios": device.product_version, "pid": pid, "jitRequested": True,
+                      "mode": "interpreter", "reason": "JIT host entitlement unavailable"}
+            output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
+        print("Alook used the Yozora interpreter with JIT requested.")
+    finally:
+        if checkpoint.exists():
+            await restore_switch(device, args)
 
 
 async def compare_engines(device, args):
@@ -536,6 +578,8 @@ async def run(args):
                 await open_scheme(device, args)
         elif args.compare:
             await compare_engines(device, args)
+        elif args.jit_fallback:
+            await check_jit_fallback(device, args)
         else:
             await check_address(device, args)
 
@@ -556,6 +600,7 @@ if __name__ == "__main__":
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
+    parser.add_argument("--jit-fallback", action="store_true", help="Check interpreter fallback in Alook without dynamic signing")
     parser.add_argument("--compare", action="store_true", help="Start with system WebKit, then enable Yozora in the same process")
     navigation.add_argument("--restore-switch", action="store_true", help="Restore the switch after an interrupted comparison")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
@@ -578,6 +623,10 @@ if __name__ == "__main__":
     options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
+    if options.jit_fallback and (not options.restart or not options.tap_helper or options.compare or options.scheme
+                                 or options.restore_switch or options.system or options.reload or options.https_redirect
+                                 or options.reject_certificate):
+        parser.error("Use --jit-fallback with --restart, --tap-helper and a fresh HTTP page.")
     if options.compare and (not options.tap_helper or options.system or options.scheme or options.reload):
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:

@@ -213,6 +213,7 @@ python safari.py /tmp/mobile-safari --restart --tap-helper ./se-tap <sha256> --s
 python alook.py /tmp/alook-on
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-jit --jit-fallback --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-https --restart --https-redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-tls --restart --reject-certificate --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-compare --compare --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
@@ -223,7 +224,9 @@ python alook.py /tmp/alook-off --system --reload --restart
 
 `--compare` 会记录总开关原值，关闭接管并通知 Alook，优先沿用现有进程，把系统 WebKit 的结果写入 `system/`。随后通过 USB 发送开关通知，在同一进程重复地址栏操作，把 Yozora 的结果写入指定目录。每组操作共用一个截图连接，每次触控前核对画面与进程号，结束时恢复总开关。安装新版后加 `--restart` 可在第一组开始前重启 Alook。去掉 `--redirect --menu-refresh` 可单独对照加载和点按。
 
-若 USB 中断，重新连接原设备，使用同一结果目录执行 `python alook.py /tmp/alook-compare --restore-switch --ssh-control <socket>`。程序按设备匹配开关记录，在恢复原值并发送通知后删除记录。
+`--jit-fallback` 用于检查缺少动态签名权限的 Alook。开启接管后运行，工具临时打开 JIT、重启 Alook，将同一进程的权限日志与新引擎网页回调配对，写入 `jit.json`，最后恢复 JIT 设置。Alook 17.7 在 iOS 9.3.4 和 10.0.2 上运行 Yozora 0.1.1 时使用 JavaScriptCore 解释器。
+
+若 USB 中断，重新连接原设备，使用同一结果目录执行 `python alook.py /tmp/alook-compare --restore-switch --ssh-control <socket>`。程序按设备匹配总开关或 JIT 记录，在恢复原值并发送通知后删除记录。
 
 `--scheme url` 由 SE Browser 调用 Alook 的注册入口，传入完整的回环 URL。`--scheme host` 传入主机、端口和路径。附加 `--tap-helper ./se-tap <sha256> --ssh-control <socket>` 时，程序核对本轮请求、进程、弹窗标题与两个按钮的位置，点击「打开」后等待 20 秒。手动点击时等待两分钟。提示框仍在时，用新目录和 `--scheme resume` 恢复当前请求的回环页面。
 
