@@ -168,7 +168,11 @@ static void watchdog_start(id server) {
     dispatch_once(&once, ^{
         g_watchdog_queue = dispatch_queue_create("airdrop.legacy.watchdog", DISPATCH_QUEUE_SERIAL);
     });
-    __weak id weakServer = server;
+    /* Keep the server alive for the lifetime of the watchdog.  A weak
+     * reference was wrong here: if sharingd replaced/released the server
+     * object the 15s fallback silently stopped firing and the old WPAWDL scan
+     * could go dormant without delivering awdlStoppedScanning:. */
+    id strongServer = server;
     dispatch_async(g_watchdog_queue, ^{
         if (g_watchdog_timer) {
             dispatch_source_cancel(g_watchdog_timer);
@@ -179,12 +183,11 @@ static void watchdog_start(id server) {
                                   15 * NSEC_PER_SEC, 1 * NSEC_PER_SEC);
         dispatch_source_set_event_handler(timer, ^{
             if (!g_scan_enabled || screen_is_off_or_locked()) return;
-            id s = weakServer;
-            if (!s) return;
-            if (!g_scan_started) {
-                retry_scan_until_started(s, 8);
-            } else {
-                kick_proximity_scan(s);
+            Ivar iv = class_getInstanceVariable([strongServer class], "_proximity");
+            id proximity = iv ? object_getIvar(strongServer, iv) : nil;
+            SEL scanSel = sel_registerName("startConnectionlessAWDLServiceScanning");
+            if (proximity && [proximity respondsToSelector:scanSel]) {
+                ((void (*)(id, SEL))objc_msgSend)(proximity, scanSel);
             }
         });
         g_watchdog_timer = timer;
