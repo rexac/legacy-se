@@ -158,6 +158,29 @@ def address_keyboard(data):
     return None
 
 
+async def type_address(device, events, document_requests):
+    await asyncio.sleep(0.8)
+    if address_keyboard(await snapshot(device)) != "letters":
+        raise RuntimeError("Expected the English address keyboard.")
+    yield [0.06, 0.96]
+    await asyncio.sleep(0.5)
+    if address_keyboard(await snapshot(device)) != "numbers":
+        raise RuntimeError("Expected the English numeric keyboard.")
+    for character in ADDRESS:
+        if character == ".":
+            yield [0.22, 0.865]
+        elif character == ":":
+            yield [0.25, 0.77]
+        else:
+            yield [((int(character) or 10) - 0.5) / 10, 0.675]
+        # Wait for the key popover and address suggestions to settle.
+        await asyncio.sleep(1.1)
+    while not events.empty():
+        events.get_nowait()
+    # Discard requests from the browser restoring the previous tab at startup.
+    document_requests.clear()
+
+
 async def exercise(device, args, events, observed, document_requests):
     if args.reload:
         # Only a callback from this run confirms that Alook restored the page.
@@ -172,26 +195,8 @@ async def exercise(device, args, events, observed, document_requests):
         except TimeoutError:
             raise RuntimeError("Expected the light Alook address bar on a portrait SE.") from None
         yield [0.32, 0.074]
-        await asyncio.sleep(0.8)
-        if address_keyboard(await snapshot(device)) != "letters":
-            raise RuntimeError("Expected the English address keyboard.")
-        yield [0.06, 0.96]
-        await asyncio.sleep(0.5)
-        if address_keyboard(await snapshot(device)) != "numbers":
-            raise RuntimeError("Expected the English numeric keyboard.")
-        for character in ADDRESS:
-            if character == ".":
-                yield [0.22, 0.865]
-            elif character == ":":
-                yield [0.25, 0.77]
-            else:
-                yield [((int(character) or 10) - 0.5) / 10, 0.675]
-            # Wait for the key popover and Alook address suggestions to settle.
-            await asyncio.sleep(1.1)
-        while not events.empty():
-            events.get_nowait()
-        # Discard requests from Alook restoring the previous tab at startup.
-        document_requests.clear()
+        async for point in type_address(device, events, document_requests):
+            yield point
         if args.https_redirect:
             return
         yield GO

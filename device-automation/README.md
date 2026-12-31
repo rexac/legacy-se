@@ -183,6 +183,14 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 开启组的 wk-post、ui-post 截图检查 POST OK、Policy OK 和 BigInt。回环服务核对请求头与二进制正文，统计提交次数，并检查 302 后的 GET 请求和 Cookie。
 
+## 系统 Safari
+
+在竖屏 SE 上选择英文键盘，保持 Safari 顶部地址栏可见。运行以下命令直接输入 USB 回环地址，核对文档、脚本与图片请求的默认 UA、BigInt 和网页点击回调。系统范围插件使用默认参数。切回系统引擎后加 `--system`。结果保存在 `events.json`。
+
+```sh
+python safari.py /tmp/mobile-safari --restart --tap-helper ./se-tap <sha256> --ssh-control <socket>
+```
+
 ## Alook
 
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
