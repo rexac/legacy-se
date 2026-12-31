@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#import "BackForwardList.h"
 #import "FrameMessages.h"
 #import "NavigationPolicy.h"
 #import <objc/runtime.h>
@@ -28,6 +29,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, strong) NSURL *redirectSource;
 @property(nonatomic) BOOL reload;
 @property(nonatomic, strong) NSURL *documentOrigin;
+@property(nonatomic, strong) WKFrameInfo *nativeTarget;
 #if !LS_SYSTEM_WIDE
 @property(nonatomic) BOOL observeOnly;
 @property(nonatomic) BOOL followRedirect;
@@ -35,6 +37,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @end
 
 static char authorizationKey;
+static char nativeTargetKey;
 static char targetFrameKey;
 static char reloadTypeKey;
 static char frameDocumentKey;
@@ -59,9 +62,9 @@ static void MarkRedirectAction(WKNavigationAction *action, NSURL *source) {
 
 // The native loader has no committed document for an adapted view. Describe
 // the visible document on this action's real target frame before asking the host.
-static void SetDocumentFrame(WKNavigationAction *action, NSURL *document, NSURL *origin, BOOL reload) {
-    WKFrameInfo *target = action.targetFrame;
-    if (!target || !document) return;
+static void SetDocumentFrame(WKNavigationAction *action, NSURL *document, LSAuthorization *gate) {
+    WKFrameInfo *target = gate.nativeTarget ?: action.targetFrame;
+    if (!target || (!document && !gate.nativeTarget)) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SEL typeSelector = @selector(navigationType);
@@ -90,10 +93,12 @@ static void SetDocumentFrame(WKNavigationAction *action, NSURL *document, NSURL 
             return objc_getAssociatedObject(sender, &documentOriginKey) ?: ((id (*)(id, SEL))originalOrigin)(sender, originSelector);
         }));
     });
-    objc_setAssociatedObject(target, &frameDocumentKey, [NSURLRequest requestWithURL:document], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(target, &documentOriginKey, LSSecurityOrigin(origin), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!gate.nativeTarget) {
+        objc_setAssociatedObject(target, &frameDocumentKey, [NSURLRequest requestWithURL:document], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(target, &documentOriginKey, LSSecurityOrigin(gate.documentOrigin), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     objc_setAssociatedObject(action, &targetFrameKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (reload) objc_setAssociatedObject(action, &reloadTypeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (gate.reload) objc_setAssociatedObject(action, &reloadTypeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // WKWebView canonicalizes an empty HTTP path before asking the delegate.
@@ -113,6 +118,45 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 #if !LS_SYSTEM_WIDE
 static __weak WKWebView *policyView;
 static __weak WKNavigationAction *policyAction;
+static __weak NSURLRequest *policyRequest;
+
+static BOOL ReadingPolicyRequest(NSURLRequest *request) {
+    return NSThread.isMainThread && policyAction && request == policyRequest;
+}
+
+// Only classify reads of the request returned by the active delegate action.
+static void ObserveRequestReads(Class cls) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSString *name in @[@"URL", @"mainDocumentURL", @"HTTPMethod", @"allHTTPHeaderFields"]) {
+            SEL selector = NSSelectorFromString(name);
+            Method method = class_getInstanceMethod(cls, selector);
+            IMP original = method_getImplementation(method);
+            method_setImplementation(method, imp_implementationWithBlock(^id(NSURLRequest *request) {
+                if (ReadingPolicyRequest(request)) NSLog(@"LegacySE: WK request read %@", name);
+                return ((id (*)(id, SEL))original)(request, selector);
+            }));
+        }
+        SEL header = @selector(valueForHTTPHeaderField:);
+        Method field = class_getInstanceMethod(cls, header);
+        IMP original = method_getImplementation(field);
+        method_setImplementation(field, imp_implementationWithBlock(^id(NSURLRequest *request, NSString *key) {
+            id result = ((id (*)(id, SEL, id))original)(request, header, key);
+            if (ReadingPolicyRequest(request)) {
+                NSString *label = @"other";
+                for (NSString *known in @[@"User-Agent", @"Referer", @"Origin", @"Accept", @"Accept-Language",
+                                          @"Accept-Encoding", @"Cache-Control", @"Host"]) {
+                    if ([known caseInsensitiveCompare:key] == NSOrderedSame) {
+                        label = known;
+                        break;
+                    }
+                }
+                NSLog(@"LegacySE: WK request header %@ present=%d", label, result != nil);
+            }
+            return result;
+        }));
+    });
+}
 
 // Restrict reads to the native action being delivered on the main thread.
 // Only the getter names enter the diagnostic log.
@@ -135,7 +179,12 @@ static void ObserveActionReads(void) {
             if (type[0] == '@') {
                 method_setImplementation(method, imp_implementationWithBlock(^id(WKNavigationAction *sender) {
                     observe(sender);
-                    return ((id (*)(id, SEL))original)(sender, selector);
+                    id result = ((id (*)(id, SEL))original)(sender, selector);
+                    if (selector == @selector(request) && NSThread.isMainThread && sender == policyAction && result) {
+                        ObserveRequestReads(object_getClass(result));
+                        policyRequest = result;
+                    }
+                    return result;
                 }));
             } else if (!strcmp(type, @encode(NSInteger))) {
                 method_setImplementation(method, imp_implementationWithBlock(^NSInteger(WKNavigationAction *sender) {
@@ -232,7 +281,7 @@ void LSCancelAuthorization(UIView *view) {
     WKWebView *browser = (WKWebView *)view;
     if (browser.navigationDelegate == gate) browser.navigationDelegate = gate.delegate;
     objc_setAssociatedObject(view, &authorizationKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [gate.source stopLoading];
+    if (gate.source.navigationDelegate == gate) [gate.source stopLoading];
     if (gate.redirectReply) {
         NSLog(@"LegacySE: WK redirect revoked");
         gate.redirectReply(NO);
@@ -342,7 +391,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     if (self.redirectReply) MarkRedirectAction(action, self.redirectSource);
     if (self.source) {
         NSURL *document = self.reload ? self.request.URL : view.backForwardList.currentItem.URL;
-        SetDocumentFrame(action, document, self.documentOrigin, self.reload);
+        SetDocumentFrame(action, document, self);
     }
     LogAction(YES, action.navigationType, action.request, view.URL, action.targetFrame.isMainFrame);
 #if !LS_SYSTEM_WIDE
@@ -380,7 +429,12 @@ BOOL LSAuthorizingReload(WKWebView *view) {
             if (self.reload && ![DocumentURL(host.URL) isEqual:DocumentURL(self.request.URL)]) return;
             if (allowed) {
                 NSLog(@"LegacySE: WK native action allowed");
-                if (self.start(host, self.navigation)) {
+                // BindWK snapshots the original target while the first navigation starts.
+                // The isolated policy loader has its own, unrelated blank document.
+                objc_setAssociatedObject(host, &nativeTargetKey, action.targetFrame, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                BOOL started = self.start(host, self.navigation);
+                objc_setAssociatedObject(host, &nativeTargetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (started) {
                     if (decide) decide(WKNavigationActionPolicyCancel);
                     return;
                 }
@@ -476,7 +530,9 @@ WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngin
 
 static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorizedRequest) {
     __weak WKWebView *weakView = view;
+    __weak LSEngineView *weakPage = page;
     if ([view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
+        WKFrameInfo *nativeTarget = objc_getAssociatedObject(view, &nativeTargetKey);
         __block NSURLRequest *initial = authorizedRequest;
         page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
                                NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
@@ -504,7 +560,8 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorized
                 LSAuthorization *gate = InstallAuthorization(host);
                 gate.redirectReply = reply;
                 gate.redirectSource = originalURL;
-                gate.documentOrigin = origin;
+                if (LSWaitingForCommit(host)) gate.nativeTarget = nativeTarget;
+                else gate.documentOrigin = weakPage.documentOrigin;
                 RequestAction(host, gate, request);
                 return;
             }

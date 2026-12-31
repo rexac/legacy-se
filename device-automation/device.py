@@ -279,6 +279,8 @@ async def watch_log(device, duration):
                         r" external=(?:-1|[01]) appLinks=(?:-1|[01]) userInitiated=(?:-1|[01])"
                         r"|action headers accept=[01] language=[01] cacheControl=[01] pragma=[01]"
                         r"|action reply main=[01] synchronous=[01]"
+                        r"|request read (?:URL|mainDocumentURL|HTTPMethod|allHTTPHeaderFields)"
+                        r"|request header (?:User-Agent|Referer|Origin|Accept|Accept-Language|Accept-Encoding|Cache-Control|Host|other) present=[01]"
                         r"|action read (?:request|sourceFrame|targetFrame|_originalURL|navigationType|_isUserInitiated"
                         r"|_shouldOpenExternalURLs|_shouldOpenAppLinks|_canHandleRequest)"
                         r"|action transport encoding=[01] connection=[01] host=[01] fetchSite=[01] upgrade=[01]"

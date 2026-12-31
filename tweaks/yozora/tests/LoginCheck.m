@@ -54,6 +54,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     BOOL _allowedReload;
     NSUInteger _reloadStage;
     NSUInteger _delegateChanges;
+    WKFrameInfo *_initialTarget;
 }
 
 - (void)dealloc {
@@ -138,7 +139,15 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         return;
     }
     if (view == _host && [request.URL isEqual:_fixture.destination] && [_request.HTTPMethod isEqual:@"GET"]) {
+        WKFrameInfo *target = action.targetFrame;
+        WKSecurityOrigin *before = _initialTarget.securityOrigin;
+        WKSecurityOrigin *after = target.securityOrigin;
+        BOOL sameTarget = _initialTarget && target &&
+            (_initialTarget.request.URL == target.request.URL || [_initialTarget.request.URL isEqual:target.request.URL]) &&
+            (before.protocol == after.protocol || [before.protocol isEqual:after.protocol]) &&
+            (before.host == after.host || [before.host isEqual:after.host]) && before.port == after.port;
         _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect &&
+            sameTarget &&
             ((SELoginWebView *)view).delegateChanges == _delegateChanges &&
             (![action respondsToSelector:@selector(_originalURL)] || [[action _originalURL] isEqual:_request.URL]) &&
             [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject];
@@ -157,6 +166,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
         return;
     }
     if (view == _host && [request.URL isEqual:_request.URL]) {
+        _initialTarget = action.targetFrame;
         _delegateChanges = ((SELoginWebView *)view).delegateChanges;
         _allowedRequest = valid && [request.HTTPMethod isEqual:_request.HTTPMethod];
         // Both target systems support allowing the URL in this browser.
