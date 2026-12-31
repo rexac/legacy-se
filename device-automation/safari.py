@@ -9,7 +9,7 @@ import sys
 
 from alook import GO, address_keyboard, fixture, test_button, type_address
 from device import launch_app, private_file, usb_device
-from tap import app_taps, snapshot
+from tap import app_taps, capture_session, snapshot
 
 
 async def check(args):
@@ -17,7 +17,11 @@ async def check(args):
     async with asyncio.timeout(120), usb_device() as device:
         pid = await launch_app(device, "safari", args.restart)
         await asyncio.sleep(5)
-        async with fixture(device, args.ssh_control) as (events, requests), app_taps(device, args, "safari", pid) as tap:
+        async with (
+            fixture(device, args.ssh_control) as (events, requests),
+            app_taps(device, args, "safari", pid) as tap,
+            capture_session(device),
+        ):
             await tap([0.5, 0.073], await snapshot(device))
             async for point in type_address(device, events, requests):
                 frame = await snapshot(device)

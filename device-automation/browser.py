@@ -20,7 +20,7 @@ from device import (
     display_power, launch_app, manage_deb, private_file, require_developer_image, usb_device,
 )
 from ui import check_display, interact
-from tap import app_taps, locate_control, snapshot
+from tap import app_taps, capture_session, locate_control, snapshot
 from https_check import certificate_check
 from yozora_preference import set_preference
 
@@ -51,8 +51,7 @@ async def check_safari(path, stage, system):
 async def browser_actions(device, directory, system, safari_only=False):
     async def capture(name, delay=1):
         await asyncio.sleep(delay)
-        async with ScreenshotService(device) as screen:
-            data = await screen.take_screenshot()
+        data = await snapshot(device)
         with private_file(directory / f"{name}.png") as output:
             output.write(data)
         print(name, flush=True)
@@ -334,7 +333,7 @@ async def run(directory, system, safari_only=False, in_app=None, transport=None,
         actions = browser_actions(device, directory, system, safari_only)
         if getattr(transport, "tap_helper", None):
             await asyncio.sleep(1.5)
-            async with app_taps(device, transport, "browser", pid) as tap:
+            async with app_taps(device, transport, "browser", pid) as tap, capture_session(device):
                 async for point in actions:
                     await tap(point, await snapshot(device))
         else:
