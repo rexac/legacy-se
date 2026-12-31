@@ -393,6 +393,46 @@ static DNSServiceErrorType hook_dnsservice_register(
 }
 
 
+/* Low-level WPAWDL events come from the wirelessproxd XPC daemon, not from
+ * optional server delegate callbacks.  Hook them directly so a silent scan
+ * stop still produces an immediate event. */
+static void retry_wpawdl_scan(id wpawdl, int attempts);
+
+static void (*orig_scanner_state_changed)(id, SEL, int64_t);
+static void hook_scanner_state_changed(id self, SEL _cmd, int64_t state) {
+    if (orig_scanner_state_changed) orig_scanner_state_changed(self, _cmd, state);
+}
+
+static void (*orig_scanning_started)(id, SEL, uint8_t);
+static void hook_scanning_started(id self, SEL _cmd, uint8_t type) {
+    if (orig_scanning_started) orig_scanning_started(self, _cmd, type);
+    g_scan_started = YES;
+}
+static void (*orig_scanning_stopped)(id, SEL, uint8_t);
+static void hook_scanning_stopped(id self, SEL _cmd, uint8_t type) {
+    if (orig_scanning_stopped) orig_scanning_stopped(self, _cmd, type);
+    g_scan_started = NO;
+    if (!g_scan_enabled || screen_is_off_or_locked()) return;
+    retry_wpawdl_scan(self, 8);
+}
+static void (*orig_scanning_failed)(id, SEL, id, uint8_t);
+static void hook_scanning_failed(id self, SEL _cmd, id error, uint8_t type) {
+    if (orig_scanning_failed) orig_scanning_failed(self, _cmd, error, type);
+    g_scan_started = NO;
+    if (!g_scan_enabled || screen_is_off_or_locked()) return;
+    retry_wpawdl_scan(self, 8);
+}
+static void retry_wpawdl_scan(id wpawdl, int attempts) {
+    if (!g_scan_enabled || g_scan_started || attempts <= 0 || screen_is_off_or_locked()) return;
+    SEL scanSel = sel_registerName("startConnectionlessAWDLServiceScanning");
+    if (wpawdl && [wpawdl respondsToSelector:scanSel]) {
+        ((void (*)(id, SEL))objc_msgSend)(wpawdl, scanSel);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        retry_wpawdl_scan(wpawdl, attempts - 1);
+    });
+}
+
 static void callback_awdl_started_scanning(id self, SEL _cmd, id arg) {
     g_scan_started = YES;
 }
@@ -424,6 +464,11 @@ static void hook_method(const char *clsname, const char *selname, IMP replacemen
 }
 
 __attribute__((constructor)) static void airdrop_legacy_init(void) {
+    dlopen("/System/Library/PrivateFrameworks/WirelessProximity.framework/WirelessProximity", RTLD_LAZY);
+    hook_method("WPClient", "scannerStateDidChange:", (IMP)hook_scanner_state_changed, (IMP *)&orig_scanner_state_changed);
+    hook_method("WPAWDL", "scanningStartedOfType:", (IMP)hook_scanning_started, (IMP *)&orig_scanning_started);
+    hook_method("WPAWDL", "scanningStoppedOfType:", (IMP)hook_scanning_stopped, (IMP *)&orig_scanning_stopped);
+    hook_method("WPAWDL", "scanningFailedToStart:ofType:", (IMP)hook_scanning_failed, (IMP *)&orig_scanning_failed);
     add_optional_wpawdl_callbacks(objc_getClass("SDWormholeServer"));
     add_optional_wpawdl_callbacks(objc_getClass("SDAirDropServer"));
     add_optional_wpawdl_callbacks(objc_getClass("SDBonjourBrowser"));
