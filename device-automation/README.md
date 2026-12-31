@@ -199,6 +199,8 @@ python safari.py /tmp/mobile-safari --restart --tap-helper ./se-tap <sha256> --s
 
 使用 `--redirect` 从地址栏发起 HTTP 302 跳转。每轮使用独立的目标路径，`events.json` 中的 `redirectRequests` 和 `destinationRequests` 分别记录入口和目标文档的请求数。加入 `--menu-refresh` 后，刷新检查要求再次请求目标文档并收到加载回调。
 
+使用 `--lan en0 18735` 在 Mac 指定网卡和端口运行相同的 HTTP 页面。将 Mac 和 iPhone 接入同一私有局域网，保持 USB 连接。程序从所选手机读取 Wi-Fi 地址，仅响应来自该地址的页面请求。双机并行时分配不同端口，例如 18735 和 18739。结果中的 `transport` 为 `lan`。
+
 使用 `--https-redirect --restart` 单次检查从回环入口跳转到 `https://example.org/` 的过程。脚本按 Alook 进程号核对跳转放行、响应、文档提交和完成事件，并识别页面标题与正文。加入 `--menu-refresh` 后还会检查菜单刷新事件和刷新后的画面。结果写入 `https.json`。
 
 使用 `--reject-certificate --restart` 从同一入口跳转到 USB 回环 HTTPS 服务。程序使用临时自签名证书，核对 Alook 放行跳转、TLS 连接结束和页面加载失败的结果，写入 `tls.json`。
@@ -212,11 +214,12 @@ python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-he
 python alook.py /tmp/alook-https --restart --https-redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-tls --restart --reject-certificate --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-compare --compare --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-lan --lan en0 18735 --compare --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart
 ```
 
-`--compare` 会记录总开关原值，关闭接管并重启 Alook，把系统 WebKit 的结果写入 `system/`。随后通过 USB 发送开关通知，在同一进程重复地址栏操作，把 Yozora 的结果写入指定目录。程序在每次触控前核对进程号，结束时恢复总开关。去掉 `--redirect --menu-refresh` 可单独对照加载和点按。
+`--compare` 会记录总开关原值，关闭接管并通知 Alook，优先沿用现有进程，把系统 WebKit 的结果写入 `system/`。随后通过 USB 发送开关通知，在同一进程重复地址栏操作，把 Yozora 的结果写入指定目录。每组操作共用一个截图连接，每次触控前核对画面与进程号，结束时恢复总开关。安装新版后加 `--restart` 可在第一组开始前重启 Alook。去掉 `--redirect --menu-refresh` 可单独对照加载和点按。
 
 若 USB 中断，重新连接原设备，使用同一结果目录执行 `python alook.py /tmp/alook-compare --restore-switch --ssh-control <socket>`。程序按设备匹配开关记录，在恢复原值并发送通知后删除记录。
 

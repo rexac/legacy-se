@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise unmodified Alook via a loopback-only page forwarded over the paired USB session."""
+"""Exercise unmodified Alook using a USB loopback or private LAN page."""
 
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
 from io import BytesIO
+from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
 from pathlib import Path
@@ -15,9 +16,9 @@ from uuid import UUID, uuid4
 from PIL import Image
 
 from browser import check_previous_window, current_report, preflight
-from device import APPS, DvtProvider, ProcessControl, SyslogService, launch_app, private_file, usb_device
+from device import APPS, DvtProvider, ProcessControl, SyslogService, device_script, launch_app, private_file, usb_device
 import https_check
-from tap import FrameChanged, app_taps, locate_control, snapshot
+from tap import FrameChanged, app_taps, capture_session, locate_control, snapshot
 from ui import check_display, interact
 from usb_ssh import device_alias, forward_loopback
 from yozora_preference import notify_change, set_preference
@@ -56,9 +57,28 @@ requestAnimationFrame(function() {
 </script>"""
 
 
+async def lan_endpoints(device, args):
+    interface, port = args.lan
+    process = await asyncio.create_subprocess_exec(
+        "/usr/sbin/ipconfig", "getifaddr", interface, stdout=asyncio.subprocess.PIPE)
+    local, _ = await process.communicate()
+    remote = await device_script(device, args, "ipconfig getifaddr en0\n", "read", capture=True)
+    try:
+        mac = IPv4Address(local.decode("ascii").strip())
+        phone = IPv4Address(remote.decode("ascii").strip())
+    except ValueError:
+        raise RuntimeError("Check the Mac interface and the phone's Wi-Fi connection.") from None
+    networks = [IPv4Network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+    if mac == phone or not any(mac in network and phone in network for network in networks):
+        raise RuntimeError("Use separate phone and Mac addresses on the same private network.")
+    return str(mac), int(port), str(phone)
+
+
 @asynccontextmanager
 async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
-                  https_target=None):
+                  https_target=None, lan=None):
+    host, port, peer = lan or ("127.0.0.1", 0, None)
+    address = f"{host}:{port}" if lan else ADDRESS
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     if navigate:
@@ -72,10 +92,12 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
 
     async def respond(reader, writer):
         try:
+            if peer and writer.get_extra_info("peername")[0] != peer:
+                return
             async with asyncio.timeout(5):
                 head = await reader.readuntil(b"\r\n\r\n")
                 lines = head.split(b"\r\n")
-                if b"host: " + ADDRESS.encode() not in [line.lower() for line in lines]:
+                if b"host: " + address.encode() not in [line.lower() for line in lines]:
                     return
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
@@ -112,7 +134,10 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
         finally:
             writer.close()
 
-    async with await asyncio.start_server(respond, "127.0.0.1", 0) as server:
+    async with await asyncio.start_server(respond, host, port) as server:
+        if lan:
+            yield events, document_requests
+            return
         local_port = server.sockets[0].getsockname()[1]
         async with forward_loopback(device, control, PORT, local_port=local_port):
             yield events, document_requests
@@ -159,7 +184,7 @@ def address_keyboard(data):
     return None
 
 
-async def type_address(device, events, document_requests):
+async def type_address(device, events, document_requests, address=ADDRESS):
     await asyncio.sleep(0.8)
     if address_keyboard(await snapshot(device)) != "letters":
         raise RuntimeError("Expected the English address keyboard.")
@@ -167,7 +192,7 @@ async def type_address(device, events, document_requests):
     await asyncio.sleep(0.5)
     if address_keyboard(await snapshot(device)) != "numbers":
         raise RuntimeError("Expected the English numeric keyboard.")
-    for character in ADDRESS:
+    for character in address:
         if character == ".":
             yield [0.22, 0.865]
         elif character == ":":
@@ -196,7 +221,8 @@ async def exercise(device, args, events, observed, document_requests):
         except TimeoutError:
             raise RuntimeError("Expected the light Alook address bar on a portrait SE.") from None
         yield [0.32, 0.074]
-        async for point in type_address(device, events, document_requests):
+        address = f"{args.lan[0]}:{args.lan[1]}" if args.lan else ADDRESS
+        async for point in type_address(device, events, document_requests, address):
             yield point
         if args.https_target:
             return
@@ -393,17 +419,17 @@ async def check_address(device, args, pid=None):
     expected_events = [f"load-{expected}", f"{action}-{expected}"]
     async with asyncio.timeout(120), fixture(
         device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect,
-        https_target=args.https_target
+        https_target=args.https_target, lan=args.lan
     ) as (events, document_requests):
-        if args.restart:
+        if pid is None and (args.restart or args.compare):
             await check_display(device)
-            pid = await launch_app(device, "alook", True)
+            pid = await launch_app(device, "alook", args.restart)
             # Alook can present a temporary address bar while restoring the last tab.
             await asyncio.sleep(4)
         observed = []
         actions = exercise(device, args, events, observed, document_requests)
         if args.tap_helper:
-            async with app_taps(device, args, "alook", pid) as tap:
+            async with app_taps(device, args, "alook", pid) as tap, capture_session(device):
                 reference = await snapshot(device)
                 if not address_bar(reference) and not test_button(reference):
                     done = await locate_control(reference, "storage")
@@ -436,6 +462,8 @@ async def check_address(device, args, pid=None):
                     return pid
                 with private_file(args.directory / "events.json") as output:
                     result = {"callbacks": observed, "documentRequests": len(document_requests)}
+                    if args.lan:
+                        result["transport"] = "lan"
                     if args.redirect:
                         result["redirectRequests"] = document_requests.count("/")
                         result["destinationRequests"] = len(document_requests) - result["redirectRequests"]
@@ -472,11 +500,12 @@ async def compare_engines(device, args):
     system = argparse.Namespace(**vars(args))
     system.directory = args.directory / "system"
     system.system = True
-    system.restart = True
     system.directory.mkdir(mode=0o700)
     checkpoint = switch_checkpoint(device, args)
     try:
         await set_preference(device, args, False, checkpoint=checkpoint)
+        if not system.restart:
+            await notify_change(device)
         pid = await check_address(device, system)
         if not pid:
             raise RuntimeError("Missing Alook process after the system check.")
@@ -498,6 +527,8 @@ async def run(args):
     if not args.restore_switch:
         args.directory.mkdir(mode=0o700)
     async with usb_device() as device:
+        if args.lan:
+            args.lan = await lan_endpoints(device, args)
         if args.restore_switch:
             await restore_switch(device, args)
         elif args.scheme:
@@ -513,6 +544,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--ssh-control", type=Path, help="Use an existing OpenSSH control socket for the USB phone")
+    parser.add_argument("--lan", nargs=2, metavar=("INTERFACE", "PORT"), help="Serve HTTP on a private Mac interface")
     parser.add_argument("--system", action="store_true", help="Expect the system engine")
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
@@ -524,11 +556,19 @@ if __name__ == "__main__":
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
-    parser.add_argument("--compare", action="store_true", help="Restart with system WebKit, then enable Yozora in the same process")
+    parser.add_argument("--compare", action="store_true", help="Start with system WebKit, then enable Yozora in the same process")
     navigation.add_argument("--restore-switch", action="store_true", help="Restore the switch after an interrupted comparison")
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
+    if options.lan:
+        interface, port = options.lan
+        if (not interface.startswith("en") or not interface[2:].isdecimal()
+                or not port.isdecimal() or len(port) > 5 or not 1024 <= int(port) <= 65535):
+            parser.error("Use --lan with a Mac interface such as en0 and a port from 1024 to 65535.")
+        if (not options.tap_helper or options.scheme or options.reload or options.restore_switch
+                or options.https_redirect or options.reject_certificate):
+            parser.error("Use --lan with --tap-helper and an HTTP address-bar check.")
     if options.restore_switch and (not options.ssh_control or options.compare or options.scheme or options.tap_helper
                                    or options.restart or options.reload or options.system or options.user_agent):
         parser.error("Use --restore-switch with the interrupted comparison directory and --ssh-control.")
@@ -538,7 +578,7 @@ if __name__ == "__main__":
     options.expected_agent = MOBILE_AGENT if options.user_agent is None else options.user_agent.encode("ascii")
     if options.tap_helper and not options.ssh_control:
         parser.error("Use --tap-helper with --ssh-control.")
-    if options.compare and (not options.tap_helper or options.system or options.restart or options.scheme or options.reload):
+    if options.compare and (not options.tap_helper or options.system or options.scheme or options.reload):
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")

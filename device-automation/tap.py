@@ -3,7 +3,8 @@
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from contextvars import ContextVar
 from io import BytesIO
 import json
 import logging
@@ -50,11 +51,28 @@ def frame(data):
     return result
 
 
+_capture = ContextVar("active_capture", default=(None, None))
+
+
+@asynccontextmanager
+async def capture_session(device):
+    # Address entry needs two frames per key. Keep a single DeviceLink handshake
+    # for this task and phone, including the frame checked just before a gesture.
+    async with ScreenshotService(device) as screen:
+        token = _capture.set((device, screen))
+        try:
+            yield
+        finally:
+            _capture.reset(token)
+
+
 async def snapshot(device):
     if not all((await display_power(device)).values()):
         raise RuntimeError("The display is inactive.")
-    async with asyncio.timeout(5), ScreenshotService(device) as screen:
-        data = await screen.take_screenshot()
+    active_device, screen = _capture.get()
+    session = nullcontext(screen) if active_device is device else ScreenshotService(device)
+    async with asyncio.timeout(5), session as active:
+        data = await active.take_screenshot()
     frame(data)
     return data
 
