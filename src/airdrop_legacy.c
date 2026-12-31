@@ -117,7 +117,7 @@ static void kick_proximity_scan(id server) {
 }
 
 static void retry_scan_until_started(id server, int attempts);
-static void watchdog_start(id server);
+static void watchdog_start(id server, double interval);
 static void watchdog_stop(void);
 
 static void (*orig_start_proximity9)(id, SEL);
@@ -127,7 +127,7 @@ static void hook_start_proximity9(id self, SEL _cmd) {
     if (orig_start_proximity9) orig_start_proximity9(self, _cmd);
     if (screen_is_off_or_locked()) return;
     retry_scan_until_started(self, 8);
-    watchdog_start(self);
+    watchdog_start(self, 2.0);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
@@ -141,7 +141,7 @@ static void hook_start_proximity10(id self, SEL _cmd) {
     if (orig_start_proximity10) orig_start_proximity10(self, _cmd);
     if (screen_is_off_or_locked()) return;
     retry_scan_until_started(self, 8);
-    watchdog_start(self);
+    watchdog_start(self, 15.0);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
@@ -163,7 +163,7 @@ static void retry_scan_until_started(id server, int attempts) {
 static dispatch_queue_t g_watchdog_queue;
 static dispatch_source_t g_watchdog_timer;
 
-static void watchdog_start(id server) {
+static void watchdog_start(id server, double interval) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         g_watchdog_queue = dispatch_queue_create("airdrop.legacy.watchdog", DISPATCH_QUEUE_SERIAL);
@@ -179,8 +179,8 @@ static void watchdog_start(id server) {
             g_watchdog_timer = nil;
         }
         dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_watchdog_queue);
-        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC),
-                                  15 * NSEC_PER_SEC, 1 * NSEC_PER_SEC);
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (uint64_t)(interval * NSEC_PER_SEC)),
+                                  (uint64_t)(interval * NSEC_PER_SEC), 1 * NSEC_PER_SEC);
         dispatch_source_set_event_handler(timer, ^{
             if (!g_scan_enabled || screen_is_off_or_locked()) return;
             Ivar iv = class_getInstanceVariable([strongServer class], "_proximity");

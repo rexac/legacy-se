@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.3.6"
+VERSION = "1.4.3"
 PKG_ID = "com.airdroplegacy.fix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"airdrop_legacy_{VERSION}_{ARCH}.deb"

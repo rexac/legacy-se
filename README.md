@@ -103,7 +103,7 @@ jailbroken iPhones usable with AirDrop on modern iOS and macOS.
      wake it again. New iPhones do not reliably trigger the legacy BTLE
      callback, so once the 15s window expired iOS 10 (and sometimes iOS 9)
      disappeared from modern AirDrop even though the HTTP server stayed up.
-   - **Event-driven scanning (1.3.6):** no periodic refresh timer. The tweak
+   - **Event-driven scanning (1.4.3):** no periodic refresh timer. The tweak
      adds the optional WPAWDL delegate callbacks at runtime. On start it kicks
      scanning and retries once per second (up to 8 times) until the delegate
      reports `awdlStartedScanning:`; if `awdlStoppedScanning:` is reported
@@ -138,7 +138,7 @@ jailbroken iPhones usable with AirDrop on modern iOS and macOS.
 ```sh
 ./build.sh
 python3 tools/make_deb.py
-# -> dist/airdrop_legacy_1.3.6_iphoneos-arm.deb
+# -> dist/airdrop_legacy_1.4.3_iphoneos-arm.deb
 ```
 
 Requirements: Xcode iPhoneOS SDK, `ldid` (Legacy-iOS-Kit's copy is used by
@@ -151,7 +151,7 @@ MobileSubstrate.
 On device as root:
 
 ```sh
-dpkg -i airdrop_legacy_1.3.6_iphoneos-arm.deb
+dpkg -i airdrop_legacy_1.4.3_iphoneos-arm.deb
 dpkg -r com.airdroplegacy.fix
 ```
 
