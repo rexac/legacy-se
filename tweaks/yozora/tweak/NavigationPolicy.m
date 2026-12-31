@@ -43,6 +43,7 @@ static char reloadTypeKey;
 static char frameDocumentKey;
 static char documentOriginKey;
 static char redirectSourceKey;
+static char policyRequestKey;
 
 // The policy-only load starts at the destination. Expose the original
 // WebCore navigation URL while keeping action.request at the current hop.
@@ -113,6 +114,36 @@ static NSURL *DocumentURL(NSURL *url) {
 static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
     return [DocumentURL(request.URL) isEqual:DocumentURL(initial.URL)] &&
            [request.HTTPMethod isEqual:initial.HTTPMethod];
+}
+
+// Keep the host's GET request options on a same-origin redirect. WebCore
+// supplies the current hop's headers, including its referrer and cookie policy.
+static NSURLRequest *RedirectRequest(NSURLRequest *previous, NSURLRequest *next) {
+    NSURL *from = previous.URL;
+    NSURL *to = next.URL;
+    if (!from || ![from.scheme.lowercaseString isEqual:to.scheme.lowercaseString] ||
+        ![from.host.lowercaseString isEqual:to.host.lowercaseString]) return nil;
+    NSInteger standardPort = [to.scheme.lowercaseString isEqual:@"https"] ? 443 : 80;
+    NSInteger oldPort = from.port ? from.port.integerValue : standardPort;
+    NSInteger newPort = to.port ? to.port.integerValue : standardPort;
+    if (oldPort != newPort) return nil;
+    NSMutableURLRequest *result = [previous mutableCopy];
+    result.URL = to;
+    result.mainDocumentURL = to;
+    result.allHTTPHeaderFields = next.allHTTPHeaderFields;
+    result.cachePolicy = next.cachePolicy;
+    return result;
+}
+
+NSMutableURLRequest *LSReloadRequest(LSEngineView *page, NSURL *url) {
+    NSURLRequest *previous = objc_getAssociatedObject(page, &policyRequestKey);
+    NSMutableURLRequest *request = [previous.URL isEqual:url] ? [previous mutableCopy] :
+        [NSMutableURLRequest requestWithURL:url];
+    request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    request.mainDocumentURL = url;
+    request.allHTTPHeaderFields = nil;
+    [request setValue:NSLocale.preferredLanguages.firstObject forHTTPHeaderField:@"Accept-Language"];
+    return request;
 }
 
 #if !LS_SYSTEM_WIDE
@@ -487,18 +518,31 @@ WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngin
 static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorizedRequest) {
     __weak WKWebView *weakView = view;
     __weak LSEngineView *weakPage = page;
+    objc_setAssociatedObject(page, &policyRequestKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if ([view.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
         WKFrameInfo *nativeTarget = objc_getAssociatedObject(view, &nativeTargetKey);
         __block NSURLRequest *initial = authorizedRequest;
         page.requestPolicy = ^(NSURLRequest *request, LSActionDetails details, BOOL main, NSURL *source,
                                NSURL *origin, NSURL *originalURL, LSPolicyReply reply) {
-            if (main && initial) {
-                BOOL approved = MatchesRequest(request, initial);
+            if (main) {
+                LSEngineView *current = weakPage;
+                if (!current) {
+                    reply(NO);
+                    return;
+                }
+                NSURLRequest *first = initial;
                 initial = nil;
-                if (approved) {
+                if (first && MatchesRequest(request, first)) {
+                    if ([first.HTTPMethod isEqual:@"GET"])
+                        objc_setAssociatedObject(current, &policyRequestKey, first, OBJC_ASSOCIATION_COPY_NONATOMIC);
                     reply(YES);
                     return;
                 }
+                NSURLRequest *next = nil;
+                if (details.redirect && [request.HTTPMethod isEqual:@"GET"])
+                    next = RedirectRequest(objc_getAssociatedObject(current, &policyRequestKey), request);
+                objc_setAssociatedObject(current, &policyRequestKey, next, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                if (next) request = next;
             }
             WKWebView *host = weakView;
             id<WKNavigationDelegate> delegate = host.navigationDelegate;

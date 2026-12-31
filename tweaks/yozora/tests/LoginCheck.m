@@ -89,7 +89,8 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
     }
     _report.text = @"Opening sign-in page";
     CGRect frame = UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(84, 0, 0, 0));
-    _request = submit ? _fixture.submission : [NSURLRequest requestWithURL:_fixture.start];
+    _request = submit ? _fixture.submission : [NSURLRequest requestWithURL:_fixture.start
+        cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:23];
     if (!submit && !wk && NSProcessInfo.processInfo.environment[@"SE_LOGIN"]) {
         NSMutableURLRequest *custom = [_request mutableCopy];
         [custom setValue:@"fr-CA, fr;q=0.8" forHTTPHeaderField:@"Accept-Language"];
@@ -147,7 +148,7 @@ static NSString *const CustomAgent = @"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2
             (before.protocol == after.protocol || [before.protocol isEqual:after.protocol]) &&
             (before.host == after.host || [before.host isEqual:after.host]) && before.port == after.port;
         _allowedRedirect = valid && [request.HTTPMethod isEqual:@"GET"] && !_allowedRedirect &&
-            sameTarget &&
+            sameTarget && request.timeoutInterval == _request.timeoutInterval &&
             ((SELoginWebView *)view).delegateChanges == _delegateChanges &&
             (![action respondsToSelector:@selector(_originalURL)] || [[action _originalURL] isEqual:_request.URL]) &&
             [[request valueForHTTPHeaderField:@"Accept-Language"] isEqual:NSLocale.preferredLanguages.firstObject];
