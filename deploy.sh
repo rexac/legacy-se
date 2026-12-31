@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 PORT=${1:?usage: $0 <ssh-port> [host]}
 HOST=${2:-root@127.0.0.1}
 PASS="${DEVICE_PASS:-}"
-DEB=dist/airdrop_legacy_1.2.10_iphoneos-arm.deb
+DEB=dist/airdrop_legacy_1.3.2_iphoneos-arm.deb
 
 python3 tools/make_deb.py
 

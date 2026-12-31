@@ -71,63 +71,11 @@ static void (*orig_did_receive_error10)(id, SEL, id);
 static void hook_did_receive_error10(id self, SEL _cmd, id error) {
 }
 
-/* Battery-conscious AWDL keepalive: the 2-second scan refresh only runs while
- * AirDrop is enabled and the screen is on.  It is cancelled on AirDrop off
- * and on screen lock; WPAWDL is released on lock so standby power returns to
- * stock.  The BLE-sentinel experiment (1.2.0/1.2.1) was removed because new
- * iPhones do not reliably trigger the legacy BTLE discovery callback; once
- * the window expired, iOS 10 disappeared from modern AirDrop. */
-static dispatch_queue_t g_keepalive_queue;
-static dispatch_source_t g_keepalive_timer;
+/* Event-driven AWDL scan scheduling: no periodic polling. */
+static volatile BOOL g_scan_enabled;
+static volatile BOOL g_scan_started;
 
 static BOOL screen_is_off_or_locked(void);
-static void keepalive_stop(void);
-
-static void keepalive_start(id proximity) {
-    SEL scanSel = sel_registerName("startConnectionlessAWDLServiceScanning");
-    if (!proximity || ![proximity respondsToSelector:scanSel]) return;
-    if (screen_is_off_or_locked()) return;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        g_keepalive_queue = dispatch_queue_create("airdrop.legacy.awdl", DISPATCH_QUEUE_SERIAL);
-    });
-    __weak id weakProximity = proximity;
-    dispatch_async(g_keepalive_queue, ^{
-        if (g_keepalive_timer) {
-            dispatch_source_cancel(g_keepalive_timer);
-            g_keepalive_timer = nil;
-        }
-        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_keepalive_queue);
-        /* The legacy WPAWDL scan goes dormant within a few seconds unless
-         * refreshed; 5s was too slow, so keep the proven 2s refresh while
-         * AirDrop is enabled and the screen is on. */
-        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-                                  2 * NSEC_PER_SEC, 500 * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(timer, ^{
-            id p = weakProximity;
-            /* Do not cancel the timer on a transient blank/lock state; the
-             * server stop hook cancels it when AirDrop is actually torn down.
-             * Keeping it alive lets scanning resume automatically if the
-             * display comes back while the server stayed active. */
-            if (screen_is_off_or_locked()) return;
-            if (p && [p respondsToSelector:scanSel]) {
-                ((void (*)(id, SEL))objc_msgSend)(p, scanSel);
-            }
-        });
-        g_keepalive_timer = timer;
-        dispatch_resume(timer);
-    });
-}
-
-static void keepalive_stop(void) {
-    if (!g_keepalive_queue) return;
-    dispatch_async(g_keepalive_queue, ^{
-        if (g_keepalive_timer) {
-            dispatch_source_cancel(g_keepalive_timer);
-            g_keepalive_timer = nil;
-        }
-    });
-}
 
 static BOOL screen_is_off_or_locked(void) {
     int tok = 0;
@@ -168,17 +116,15 @@ static void kick_proximity_scan(id server) {
     }
 }
 
+static void retry_scan_until_started(id server, int attempts);
+
 static void (*orig_start_proximity9)(id, SEL);
 static void hook_start_proximity9(id self, SEL _cmd) {
+    g_scan_enabled = YES;
+    g_scan_started = NO;
     if (orig_start_proximity9) orig_start_proximity9(self, _cmd);
     if (screen_is_off_or_locked()) return;
-    Ivar iv = class_getInstanceVariable([self class], "_proximity");
-    id proximity = iv ? object_getIvar(self, iv) : nil;
-    SEL scanSel = sel_registerName("startConnectionlessAWDLServiceScanning");
-    if (proximity && [proximity respondsToSelector:scanSel]) {
-        ((void (*)(id, SEL))objc_msgSend)(proximity, scanSel);
-        keepalive_start(proximity);
-    }
+    retry_scan_until_started(self, 8);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
@@ -187,19 +133,23 @@ static void hook_start_proximity9(id self, SEL _cmd) {
 
 static void (*orig_start_proximity10)(id, SEL);
 static void hook_start_proximity10(id self, SEL _cmd) {
+    g_scan_enabled = YES;
+    g_scan_started = NO;
     if (orig_start_proximity10) orig_start_proximity10(self, _cmd);
     if (screen_is_off_or_locked()) return;
-    Ivar iv = class_getInstanceVariable([self class], "_proximity");
-    id proximity = iv ? object_getIvar(self, iv) : nil;
-    SEL scanSel = sel_registerName("startConnectionlessAWDLServiceScanning");
-    if (proximity && [proximity respondsToSelector:scanSel]) {
-        ((void (*)(id, SEL))objc_msgSend)(proximity, scanSel);
-        keepalive_start(proximity);
-    }
+    retry_scan_until_started(self, 8);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
     }
+}
+
+static void retry_scan_until_started(id server, int attempts) {
+    if (!g_scan_enabled || g_scan_started || attempts <= 0 || screen_is_off_or_locked()) return;
+    kick_proximity_scan(server);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        retry_scan_until_started(server, attempts - 1);
+    });
 }
 
 static void (*orig_awdl_state9)(id, SEL, id);
@@ -261,7 +211,8 @@ static BOOL server_is_screen_off(id server) {
  * standby battery behaviour matches stock. */
 static void (*orig_stop_proximity9)(id, SEL);
 static void hook_stop_proximity9(id self, SEL _cmd) {
-    keepalive_stop();
+    g_scan_enabled = NO;
+    g_scan_started = NO;
     Ivar iv = class_getInstanceVariable([self class], "_proximity");
     id proximity = iv ? object_getIvar(self, iv) : nil;
     if (server_is_screen_off(self)) {
@@ -276,7 +227,8 @@ static void hook_stop_proximity9(id self, SEL _cmd) {
 
 static void (*orig_stop_proximity10)(id, SEL);
 static void hook_stop_proximity10(id self, SEL _cmd) {
-    keepalive_stop();
+    g_scan_enabled = NO;
+    g_scan_started = NO;
     Ivar iv = class_getInstanceVariable([self class], "_proximity");
     id proximity = iv ? object_getIvar(self, iv) : nil;
     if (server_is_screen_off(self)) {
@@ -388,6 +340,28 @@ static DNSServiceErrorType hook_dnsservice_register(
 }
 
 
+static void callback_awdl_started_scanning(id self, SEL _cmd, id arg) {
+    g_scan_started = YES;
+}
+static void callback_awdl_stopped_scanning(id self, SEL _cmd, id arg) {
+    g_scan_started = NO;
+    if (!g_scan_enabled || screen_is_off_or_locked()) return;
+    Ivar iv = class_getInstanceVariable([self class], "_proximity");
+    id proximity = iv ? object_getIvar(self, iv) : nil;
+    if (!proximity) return;
+    retry_scan_until_started(self, 8);
+}
+static void callback_awdl_started_advertising(id self, SEL _cmd, id arg) {}
+static void callback_awdl_stopped_advertising(id self, SEL _cmd, id arg) {}
+
+static void add_optional_wpawdl_callbacks(Class cls) {
+    if (!cls) return;
+    class_addMethod(cls, sel_registerName("awdlStartedScanning:"), (IMP)callback_awdl_started_scanning, "v@:@");
+    class_addMethod(cls, sel_registerName("awdlStoppedScanning:"), (IMP)callback_awdl_stopped_scanning, "v@:@");
+    class_addMethod(cls, sel_registerName("awdlStartedAdvertising:"), (IMP)callback_awdl_started_advertising, "v@:@");
+    class_addMethod(cls, sel_registerName("awdlStoppedAdvertising:"), (IMP)callback_awdl_stopped_advertising, "v@:@");
+}
+
 static void hook_method(const char *clsname, const char *selname, IMP replacement, IMP *original) {
     Class cls = objc_getClass(clsname);
     if (!cls) return;
@@ -397,6 +371,9 @@ static void hook_method(const char *clsname, const char *selname, IMP replacemen
 }
 
 __attribute__((constructor)) static void airdrop_legacy_init(void) {
+    add_optional_wpawdl_callbacks(objc_getClass("SDWormholeServer"));
+    add_optional_wpawdl_callbacks(objc_getClass("SDAirDropServer"));
+    add_optional_wpawdl_callbacks(objc_getClass("SDBonjourBrowser"));
     hook_method("SDStatusMonitor", "copyMyAppleIDSecIdentity", (IMP)hook_copy9, (IMP *)&orig_copy9);
     hook_method("SDStatusMonitor", "_copyMyAppleIDSecIdentity", (IMP)hook_copy10, (IMP *)&orig_copy10);
     hook_method("SDWormholeClient", "receiverIsTrusted:", (IMP)hook_receiver9, (IMP *)&orig_receiver9);
