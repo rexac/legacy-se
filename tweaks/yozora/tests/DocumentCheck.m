@@ -8,6 +8,11 @@
 - (void)_sf_setSecurityInfo:(id)info;
 @end
 
+@interface WKWebView (SafariHistorySnapshots)
+- (void)_saveBackForwardSnapshotForItem:(WKBackForwardListItem *)item;
+- (id)_snapshotLayerContentsForBackForwardListItem:(WKBackForwardListItem *)item;
+@end
+
 @interface DocumentCheck () <WKNavigationDelegate, UIWebViewDelegate>
 @end
 
@@ -105,6 +110,10 @@
         }
         NSArray *entries = @[@0, @1, @1, @0, @1, @0, @6];
         if (![[entry _sf_securityInfo] isEqual:entries[_step]]) return NO;
+        if ([_wk respondsToSelector:@selector(_saveBackForwardSnapshotForItem:)])
+            [_wk _saveBackForwardSnapshotForItem:current];
+        if ([_wk respondsToSelector:@selector(_snapshotLayerContentsForBackForwardListItem:)] &&
+            [_wk _snapshotLayerContentsForBackForwardListItem:current]) return NO;
     }
     if (_step == 0) {
         _first = current;

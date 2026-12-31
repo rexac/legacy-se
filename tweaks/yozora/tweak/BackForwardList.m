@@ -80,7 +80,31 @@ void LSDetachHistory(WKWebView *view) {
     objc_setAssociatedObject(view.backForwardList, &historyKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// Safari asks WebKit to cache the outgoing page during address-bar navigation.
+// Only native items own the WebPageProxy state used by the snapshot cache.
+static void InstallSnapshotHandlers(void) {
+    SEL save = NSSelectorFromString(@"_saveBackForwardSnapshotForItem:");
+    Method writer = class_getInstanceMethod(WKWebView.class, save);
+    if (writer) {
+        IMP original = method_getImplementation(writer);
+        method_setImplementation(writer, imp_implementationWithBlock(^(WKWebView *view, id item) {
+            if ([item isKindOfClass:LSHistoryItem.class]) return;
+            ((void (*)(id, SEL, id))original)(view, save, item);
+        }));
+    }
+    SEL read = NSSelectorFromString(@"_snapshotLayerContentsForBackForwardListItem:");
+    Method reader = class_getInstanceMethod(WKWebView.class, read);
+    if (reader) {
+        IMP original = method_getImplementation(reader);
+        method_setImplementation(reader, imp_implementationWithBlock(^id(WKWebView *view, id item) {
+            if ([item isKindOfClass:LSHistoryItem.class]) return nil;
+            return ((id (*)(id, SEL, id))original)(view, read, item);
+        }));
+    }
+}
+
 void LSInstallHistory(WKNavigation *(^visit)(WKWebView *, int)) {
+    InstallSnapshotHandlers();
     for (NSString *name in @[@"currentItem", @"backItem", @"forwardItem", @"backList", @"forwardList"]) {
         SEL selector = NSSelectorFromString(name);
         Method method = class_getInstanceMethod(WKBackForwardList.class, selector);
