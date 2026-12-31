@@ -362,7 +362,10 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
         return;
     }
-    if (!MatchesRequest(action.request, self.request)) {
+    // A live tab may now contain a form submission at the very same URL.
+    BOOL otherAction = self.reload && (action.navigationType != WKNavigationTypeReload ||
+        action.request.HTTPBody || action.request.HTTPBodyStream || !action.request.HTTPShouldHandleCookies);
+    if (otherAction || !MatchesRequest(action.request, self.request)) {
         NSLog(@"LegacySE: using system transformed request");
         LSCancelAuthorization(view);
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
@@ -413,7 +416,10 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 redirect(allowed);
                 return;
             }
-            if (self.reload && ![DocumentURL(host.URL) isEqual:DocumentURL(self.request.URL)]) return;
+            if (self.reload && ![DocumentURL(host.URL) isEqual:DocumentURL(self.request.URL)]) {
+                if (decide) decide(WKNavigationActionPolicyCancel);
+                return;
+            }
             if (allowed) {
                 NSLog(@"LegacySE: WK native action allowed");
                 // BindWK snapshots the original target while the first navigation starts.
@@ -474,6 +480,18 @@ static WKNavigation *RequestAction(WKWebView *view, LSAuthorization *gate, NSURL
     }
     loader.navigationDelegate = gate;
     gate.navigation = LSLoadNativeRequest(loader, request);
+    if (!gate.navigation) LSCancelAuthorization(view);
+    return gate.navigation;
+}
+
+WKNavigation *LSAuthorizeNativeReload(WKWebView *view, NSURLRequest *request, WKNavigation *(^reload)(void),
+                                     BOOL (^start)(WKWebView *, WKNavigation *)) {
+    LSAuthorization *gate = InstallAuthorization(view);
+    gate.request = request;
+    gate.start = start;
+    gate.reload = YES;
+    view.navigationDelegate = gate;
+    gate.navigation = reload();
     if (!gate.navigation) LSCancelAuthorization(view);
     return gate.navigation;
 }

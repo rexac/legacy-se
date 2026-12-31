@@ -8,9 +8,41 @@ from pathlib import Path
 import secrets
 import sys
 
-from alook import GO, address_keyboard, fixture, test_button, type_address
+from alook import GO, address_keyboard, fixture, restore_switch, switch_checkpoint, test_button, type_address
 from device import launch_app, private_file, usb_device
 from tap import app_taps, capture_session, snapshot
+from yozora_preference import notify_change, set_preference
+
+
+async def cycle(device, args, tap, events, callbacks):
+    checkpoint = switch_checkpoint(device, args)
+    try:
+        if not await set_preference(device, args, False, checkpoint=checkpoint):
+            raise RuntimeError("Enable Yozora before the Safari cycle.")
+        await notify_change(device)
+        callbacks.append(await asyncio.wait_for(events.get(), 15))
+        if callbacks[-1] != "load-legacy":
+            raise RuntimeError(f"Unexpected Safari switch-off load: {callbacks[-1]}")
+    finally:
+        if checkpoint.is_file():
+            await restore_switch(device, args)
+    await asyncio.sleep(2)
+    frame = await snapshot(device)
+    if not test_button(frame):
+        raise RuntimeError("The restored Safari test page is missing.")
+    await tap([0.93, 0.073], frame)
+    callbacks.append(await asyncio.wait_for(events.get(), 15))
+    if callbacks[-1] != "load-modern":
+        raise RuntimeError(f"Unexpected Safari reload: {callbacks[-1]}")
+    await asyncio.sleep(1.5)
+    frame = await snapshot(device)
+    point = test_button(frame)
+    if not point:
+        raise RuntimeError("The refreshed Safari test button is missing.")
+    await tap(point, frame)
+    callbacks.append(await asyncio.wait_for(events.get(), 10))
+    if callbacks[-1] != "tap-modern":
+        raise RuntimeError(f"Unexpected tap after Safari reload: {callbacks[-1]}")
 
 
 async def check(args):
@@ -49,6 +81,8 @@ async def check(args):
             callbacks.append(await asyncio.wait_for(events.get(), 10))
             if callbacks[1] != f"tap-{engine}":
                 raise RuntimeError(f"Unexpected Safari tap: {callbacks[1]}")
+            if args.cycle:
+                await cycle(device, args, tap, events, callbacks)
             with private_file(args.directory / "events.json") as output:
                 result = {"callbacks": callbacks, "documentRequests": len(requests)}
                 output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
@@ -61,7 +95,9 @@ if __name__ == "__main__":
     parser.add_argument("--ssh-control", type=Path, required=True)
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), required=True)
     parser.add_argument("--restart", action="store_true")
-    parser.add_argument("--system", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--system", action="store_true")
+    mode.add_argument("--cycle", action="store_true")
     try:
         asyncio.run(check(parser.parse_args()))
     except TimeoutError:

@@ -565,7 +565,23 @@ static void HookAction(Class cls, SEL selector, BOOL returnsNavigation) {
                 Detach(host);
                 page = nil;
             }
-            if (selector == @selector(reload) || selector == @selector(reloadFromOrigin))
+            BOOL reload = selector == @selector(reload) || selector == @selector(reloadFromOrigin);
+            if (!page && reload && enabled && host.URL &&
+                [NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"] &&
+                [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
+                NSURLRequest *request = [NSURLRequest requestWithURL:host.URL];
+                if (Eligible(host, request.URL, request, nil)) {
+                    return LSAuthorizeNativeReload(host, request, ^WKNavigation *{
+                        return ((id (*)(id, SEL))original)(host, selector);
+                    }, ^BOOL(WKWebView *view, WKNavigation *identity) {
+                        LSEngineView *attached = Open(view, request.URL, request, nil, YES);
+                        if (!attached) return NO;
+                        StartWK(view, attached, identity);
+                        return YES;
+                    });
+                }
+            }
+            if (reload)
                 NSLog(@"LegacySE: WK %@ %@", NSStringFromSelector(selector), page ? @"adapted" : @"native");
             if (!page) {
 #if !LS_SYSTEM_WIDE

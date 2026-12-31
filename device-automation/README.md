@@ -190,8 +190,10 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 在竖屏 SE 上选择英文键盘，保持 Safari 顶部地址栏可见。程序每轮随机选择 USB 回环端口，在地址栏输入本轮地址，核对文档、脚本与图片请求的默认 UA、BigInt 和网页点击回调。系统范围插件使用默认参数。切回系统引擎后加 `--system`。结果保存在 `events.json`。
 
 ```sh
-python safari.py /tmp/mobile-safari --restart --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha256> --ssh-control <socket>
 ```
+
+开启 Yozora 后加 `--cycle`，程序在同一标签页关闭接管，收到系统引擎的加载回调后恢复开关，再点地址栏刷新。成功时依次记录 `load-modern`、`tap-modern`、`load-legacy`、`load-modern` 和 `tap-modern`。
 
 ## Alook
 

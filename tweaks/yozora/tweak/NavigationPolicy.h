@@ -7,6 +7,8 @@ void LSCancelAuthorization(UIView *view);
 BOOL LSAuthorizingReload(WKWebView *view);
 NSMutableURLRequest *LSReloadRequest(LSEngineView *page, NSURL *url);
 WKNavigation *LSLoadNativeRequest(WKWebView *view, NSURLRequest *request);
+WKNavigation *LSAuthorizeNativeReload(WKWebView *view, NSURLRequest *request, WKNavigation *(^reload)(void),
+                                     BOOL (^start)(WKWebView *, WKNavigation *));
 WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngineView *reloadPage,
                                  BOOL (^start)(WKWebView *, WKNavigation *));
 #if !LS_SYSTEM_WIDE
