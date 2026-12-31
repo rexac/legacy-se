@@ -105,10 +105,11 @@ static void keepalive_start(id proximity) {
                                   2 * NSEC_PER_SEC, 500 * NSEC_PER_MSEC);
         dispatch_source_set_event_handler(timer, ^{
             id p = weakProximity;
-            if (screen_is_off_or_locked()) {
-                keepalive_stop();
-                return;
-            }
+            /* Do not cancel the timer on a transient blank/lock state; the
+             * server stop hook cancels it when AirDrop is actually torn down.
+             * Keeping it alive lets scanning resume automatically if the
+             * display comes back while the server stayed active. */
+            if (screen_is_off_or_locked()) return;
             if (p && [p respondsToSelector:scanSel]) {
                 ((void (*)(id, SEL))objc_msgSend)(p, scanSel);
             }
