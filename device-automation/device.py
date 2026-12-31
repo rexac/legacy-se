@@ -246,6 +246,7 @@ async def watch_log(device, duration):
                 if "LegacySE: " in entry:
                     reason = entry.partition("LegacySE: ")[2].strip()
                     if reason in {"preferences unavailable", "switch off", "switch on",
+                                  "JIT host entitlement unavailable",
                                   "engine file unavailable", "engine load failed", "engine class unavailable",
                                   "profile directory unavailable", "site storage unavailable", "core creation failed",
                                   "using system navigation for request or configuration",
@@ -269,6 +270,7 @@ async def watch_log(device, duration):
                                   "using system private data store",
                                   "using system frame message handlers",
                                   "engine unavailable, using system navigation", "page attached"} or re.fullmatch(
+                        r"JIT interpreter reservation error=[0-9]{1,3}|"
                         r"WK (?:(?:native|adapted) action type=-?[0-9]{1,3} main=[01] sameURL=[01] cache=[0-9]{1,2}"
                         r"|action frames source=[01] sourceMain=[01] target=[01] document=[01] headers=[0-9]{1,3}"
                         r"|action state url=[01] targetURL=[01] documentMatch=[01] title=[01] visible=[01]"

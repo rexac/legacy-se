@@ -369,8 +369,8 @@ if __name__ == "__main__":
         parser.error("Use --restart-service with --safari --report.")
     if options.jit and (options.in_app != "page" or options.system or not options.report):
         parser.error("Use --jit with --page --report on the Yozora engine.")
-    if options.early_jit and options.jit != "active":
-        parser.error("Use --early-jit with --page --report --jit active.")
+    if options.early_jit and options.jit not in {"active", "unavailable"}:
+        parser.error("Use --early-jit with --page --report and --jit active or unavailable.")
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
     if options.tap_helper:

@@ -136,9 +136,16 @@ static BOOL HostSupportsJIT(void) {
     return allowed;
 }
 
-// Keep OSAllocator and JavaScriptCore on the same reservation policy.
+// Set the policy before the synchronous JavaScriptCore initialization call.
+static BOOL nativeJITPool;
+static int jitReservationError;
+
 int LSUseNativeJITPool(void) {
-    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 9;
+    return nativeJITPool;
+}
+
+void LSRecordJITError(int error) {
+    jitReservationError = error;
 }
 
 static BOOL jitSelected;
@@ -152,6 +159,8 @@ static void StartJavaScript(NSURL *profile) {
     NSNumber *value = settings[@"JIT"];
     jitSelected = [value isKindOfClass:NSNumber.class] && value.boolValue;
     BOOL requested = jitSelected && HostSupportsJIT();
+    nativeJITPool = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 9;
+    if (jitSelected && !requested) NSLog(@"LegacySE: JIT host entitlement unavailable");
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *marker = [profile URLByAppendingPathComponent:@"JITStarting"];
     if (!requested) {
@@ -170,7 +179,7 @@ static void StartJavaScript(NSURL *profile) {
         yozora_jit_info info = {0};
         yozora_jit_info_read(&info);
         if (!info.active) {
-            NSLog(@"LegacySE: JavaScriptCore selected the interpreter");
+            NSLog(@"LegacySE: JIT interpreter reservation error=%d", jitReservationError);
             [files removeItemAtURL:jitStartupMarker error:nil];
             jitStartupMarker = nil;
         }

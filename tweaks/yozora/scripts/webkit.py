@@ -45,16 +45,26 @@ for unit, patch in [(allocator, "webkit-yozora-jit"), (pool, "webkit-yozora-jit-
         raise SystemExit(f"Review the Yozora allocator patches for {unit.name}.")
 
 
-def adapt_allocator(unit, condition):
+def adapt_allocator(unit, condition, replacement):
     text = unit.read_text()
     if text.count(condition) != 1 or text.count('#include "config.h"') != 1:
         raise SystemExit(f"Review the JIT pool policy in {unit.name}.")
-    text = text.replace('#include "config.h"', '#include "config.h"\nextern "C" int LSUseNativeJITPool(void);')
-    unit.write_text(text.replace(condition, condition + " && !LSUseNativeJITPool()"))
+    text = text.replace('#include "config.h"', '''#include "config.h"
+#include <cerrno>
+extern "C" int LSUseNativeJITPool(void);
+extern "C" void LSRecordJITError(int);''')
+    unit.write_text(text.replace(condition, replacement))
 
 
-adapt_allocator(allocator, "if (!result && executable && (flags & MAP_EXECUTABLE_FOR_JIT)")
-adapt_allocator(pool, "if (!g_jscConfig.useFastJITPermissions")
+failed = "if (!result && executable && (flags & MAP_EXECUTABLE_FOR_JIT)) {"
+adapt_allocator(allocator, failed, failed + """
+        int error = errno;
+        if (LSUseNativeJITPool()) {
+            LSRecordJITError(error);
+            return result.leakSpan().data();
+        }""")
+adapt_allocator(pool, "if (!g_jscConfig.useFastJITPermissions) {",
+                "if (!g_jscConfig.useFastJITPermissions && !LSUseNativeJITPool()) {")
 
 commands = json.load(sys.stdin)
 targets = set()
