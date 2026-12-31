@@ -1,6 +1,6 @@
 Package: com.airdroplegacy.fix
 Name: AirDrop Legacy Fix
-Version: 1.5.2
+Version: 1.5.4
 Architecture: iphoneos-arm
 Description: Makes iOS 9/10 AirDrop work with modern iOS and macOS.
  The tweak makes sharingd use its generated self-signed certificate instead of an

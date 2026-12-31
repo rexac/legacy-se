@@ -403,6 +403,11 @@ static void hook_scanner_state_changed(id self, SEL _cmd, int64_t state) {
     if (orig_scanner_state_changed) orig_scanner_state_changed(self, _cmd, state);
 }
 
+static void (*orig_wpawdl_state)(id, SEL, int64_t);
+static void hook_wpawdl_state(id self, SEL _cmd, int64_t state) {
+    if (orig_wpawdl_state) orig_wpawdl_state(self, _cmd, state);
+}
+
 static void (*orig_scanning_started)(id, SEL, uint8_t);
 static void hook_scanning_started(id self, SEL _cmd, uint8_t type) {
     if (orig_scanning_started) orig_scanning_started(self, _cmd, type);
@@ -466,6 +471,7 @@ static void hook_method(const char *clsname, const char *selname, IMP replacemen
 __attribute__((constructor)) static void airdrop_legacy_init(void) {
     dlopen("/System/Library/PrivateFrameworks/WirelessProximity.framework/WirelessProximity", RTLD_LAZY);
     hook_method("WPClient", "scannerStateDidChange:", (IMP)hook_scanner_state_changed, (IMP *)&orig_scanner_state_changed);
+    hook_method("WPAWDL", "stateDidChange:", (IMP)hook_wpawdl_state, (IMP *)&orig_wpawdl_state);
     hook_method("WPAWDL", "scanningStartedOfType:", (IMP)hook_scanning_started, (IMP *)&orig_scanning_started);
     hook_method("WPAWDL", "scanningStoppedOfType:", (IMP)hook_scanning_stopped, (IMP *)&orig_scanning_stopped);
     hook_method("WPAWDL", "scanningFailedToStart:ofType:", (IMP)hook_scanning_failed, (IMP *)&orig_scanning_failed);
