@@ -154,7 +154,7 @@ async def read_report(device, processes, directory, name, run_id, pid, expected,
                         status = record.get("status")
                         if record.get("pid") != pid or not isinstance(stage, str) or not re.fullmatch(
                             r"window|inactive|background|no-key-window|active|native|System|Yozora|"
-                            r"runtime|jit-(?:active|idle|unavailable|off)|before|after|disabled|enabled|"
+                            r"runtime|jit-(?:active|idle|unavailable|off|reserved|errno-[0-9]{1,3})|before|after|disabled|enabled|"
                             r"bridge|login|safari(?:-modern|-legacy)?|https|tls-reject|tls-trusted|"
                             r"(?:wk|ui)-(?:login|return)|return-interrupted|loaded|input|copy|username|"
                             r"password|editing|loopback|post|stores|documents|(?:store|document)-[1-7]", stage
@@ -286,6 +286,8 @@ async def check_in_app(device, directory, check, transport, report=False, system
             if index:
                 await preflight(device, report)
             environment = {f"SE_{check.upper()}": api}
+            if check == "native" and getattr(transport, "jit_probe", False):
+                environment["SE_JIT_PROBE"] = "1"
             if check == "page" and getattr(transport, "jit", None):
                 environment["SE_JIT"] = "jit-" + transport.jit
                 if transport.early_jit:
@@ -296,7 +298,7 @@ async def check_in_app(device, directory, check, transport, report=False, system
                 pid = await processes.launch(APPS["browser"], environment=environment, kill_existing=True)
             name = check if len(apis) == 1 else f"{api.lower()}-{check}"
             if report:
-                expected = check
+                expected = "jit-reserved" if "SE_JIT_PROBE" in environment else check
                 if check == "page":
                     expected = "System" if system else "Yozora"
                     expected = environment.get("SE_JIT", expected)
@@ -350,6 +352,7 @@ if __name__ == "__main__":
     parser.add_argument("--restart-service", action="store_true", help="Start SafariViewService fresh after installation")
     parser.add_argument("--jit", choices=["active", "off", "unavailable"], help="Check the JavaScriptCore mode after a script runs")
     parser.add_argument("--early-jit", action="store_true", help="Initialize the test engine before UIApplicationMain")
+    parser.add_argument("--jit-probe", action="store_true", help="Check one native JIT page in a separate UIKit-only launch")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--safari", action="store_true", help="Check Safari presentation, dismissal and sign-in return")
@@ -371,6 +374,8 @@ if __name__ == "__main__":
         parser.error("Use --jit with --page --report on the Yozora engine.")
     if options.early_jit and options.jit not in {"active", "unavailable"}:
         parser.error("Use --early-jit with --page --report and --jit active or unavailable.")
+    if options.jit_probe and options.in_app != "native":
+        parser.error("Use --jit-probe with --native --report.")
     if options.in_app == "https" and options.ssh_host:
         parser.error("Use --ssh-usb or --ssh-control for the loopback TLS endpoint.")
     if options.tap_helper:

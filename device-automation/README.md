@@ -113,6 +113,8 @@ python browser.py /tmp/se-jit-off --page --report --jit off
 
 `python browser.py /tmp/se-jit-early --page --report --jit active --early-jit` 让 SE Browser 在 `UIApplicationMain` 之前初始化同一份插件引擎，用于比较原版的启动时机。先在设置中开启 JIT。检查解释器回退时使用 `--jit unavailable`。运行 `device.py logs` 可查看宿主权限和 iOS 9 代码池申请失败的 errno，值 0 表示 JavaScriptCore 选择了解释器且未记录分配错误。
 
+`python browser.py /tmp/se-jit-probe --native --report --jit-probe` 在独立的 UIKit 进程中申请并释放一页 `MAP_JIT` 内存。成功时报告 `jit-reserved`，失败时报告 `jit-errno-<错误码>`。实际脚本执行模式由上面的页面检查确认。
+
 已经在设置中保存过开关时，可通过 USB SSH 检查新启动的宿主读取偏好的行为。脚本核对 USB 和 SSH 指向同一台手机，写入前比对原文件并在替换后回读。总开关加 `--notify` 时，脚本通过 USB 发送设置面板使用的变更通知。关闭时观察当前页面恢复，开启后在同一进程中加载下一页检查接管。
 
 ```sh

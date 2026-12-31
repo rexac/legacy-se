@@ -3,6 +3,10 @@
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
 #import <dlfcn.h>
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #import "SessionCheck.h"
 #import "LoginCheck.h"
 #import "Loopback.h"
@@ -11,6 +15,19 @@
 #import "CheckResult.h"
 #import "RestoreCheck.h"
 #import "HTTPSCheck.h"
+
+// A successful reservation can consume the process's only JIT slot. Run this
+// check in the UIKit-only launch, independently of any engine measurement.
+static int jitProbeError;
+
+static int CheckJITReservation(void) {
+    size_t size = (size_t)getpagesize();
+    void *page = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                      MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
+    if (page == MAP_FAILED) return errno;
+    if (munmap(page, size)) return errno;
+    return 0;
+}
 
 @protocol SEExecutionMode
 + (BOOL)prepareJavaScriptBeforeUIApplication;
@@ -165,6 +182,13 @@
             return;
         }
         if ([NSProcessInfo.processInfo.environment[@"SE_NATIVE"] isEqual:@"UIKit"]) {
+            if (NSProcessInfo.processInfo.environment[@"SE_JIT_PROBE"]) {
+                if (jitProbeError)
+                    SEReport([NSString stringWithFormat:@"jit-errno-%d", jitProbeError], @"failed");
+                else
+                    SEReport(@"jit-reserved", @"passed");
+                return;
+            }
             SEReport(@"native", @"passed");
             return;
         }
@@ -526,6 +550,7 @@
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (getenv("SE_NATIVE") && getenv("SE_JIT_PROBE")) jitProbeError = CheckJITReservation();
         if (NSProcessInfo.processInfo.environment[@"SE_EARLY_JIT"]) {
             const char *engine = "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
             if (!dlopen(engine, RTLD_NOW | RTLD_LOCAL)) return 1;
