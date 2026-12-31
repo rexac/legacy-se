@@ -127,7 +127,6 @@ static void hook_start_proximity9(id self, SEL _cmd) {
     if (orig_start_proximity9) orig_start_proximity9(self, _cmd);
     if (screen_is_off_or_locked()) return;
     retry_scan_until_started(self, 8);
-    watchdog_start(self, 2.0);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
@@ -141,7 +140,6 @@ static void hook_start_proximity10(id self, SEL _cmd) {
     if (orig_start_proximity10) orig_start_proximity10(self, _cmd);
     if (screen_is_off_or_locked()) return;
     retry_scan_until_started(self, 8);
-    watchdog_start(self, 15.0);
     SEL sel = sel_registerName("startServer");
     if ([self respondsToSelector:sel]) {
         ((void (*)(id, SEL))objc_msgSend)(self, sel);
@@ -396,8 +394,6 @@ static DNSServiceErrorType hook_dnsservice_register(
 
 
 static void callback_awdl_started_scanning(id self, SEL _cmd, id arg) {
-    Ivar iv = class_getInstanceVariable([self class], "_proximity");
-    if (!iv || !object_getIvar(self, iv)) return;
     g_scan_started = YES;
 }
 static void callback_awdl_stopped_scanning(id self, SEL _cmd, id arg) {
