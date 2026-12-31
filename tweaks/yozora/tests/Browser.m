@@ -2,11 +2,6 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <SafariServices/SafariServices.h>
-#import <dlfcn.h>
-#include <errno.h>
-#include <stdlib.h>
-#include <sys/mman.h>
-#include <unistd.h>
 #import "SessionCheck.h"
 #import "LoginCheck.h"
 #import "Loopback.h"
@@ -16,21 +11,9 @@
 #import "RestoreCheck.h"
 #import "HTTPSCheck.h"
 
-// A successful reservation can consume the process's only JIT slot. Run this
-// check in the UIKit-only launch, independently of any engine measurement.
 static int jitProbeError;
 
-static int CheckJITReservation(void) {
-    size_t size = (size_t)getpagesize();
-    void *page = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC,
-                      MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
-    if (page == MAP_FAILED) return errno;
-    if (munmap(page, size)) return errno;
-    return 0;
-}
-
 @protocol SEExecutionMode
-+ (BOOL)prepareJavaScriptBeforeUIApplication;
 - (NSString *)javaScriptExecutionMode;
 @end
 
@@ -548,16 +531,7 @@ static int CheckJITReservation(void) {
 }
 @end
 
-int main(int argc, char **argv) {
-    @autoreleasepool {
-        if (getenv("SE_NATIVE") && getenv("SE_JIT_PROBE")) jitProbeError = CheckJITReservation();
-        if (NSProcessInfo.processInfo.environment[@"SE_EARLY_JIT"]) {
-            const char *engine = "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib";
-            if (!dlopen(engine, RTLD_NOW | RTLD_LOCAL)) return 1;
-            Class page = NSClassFromString(@"LSEngineView");
-            if (![page respondsToSelector:@selector(prepareJavaScriptBeforeUIApplication)] ||
-                ![(Class<SEExecutionMode>)page prepareJavaScriptBeforeUIApplication]) return 1;
-        }
-        return UIApplicationMain(argc, argv, nil, NSStringFromClass(Browser.class));
-    }
+int SEStartBrowser(int argc, char **argv, int error) {
+    jitProbeError = error;
+    return UIApplicationMain(argc, argv, nil, NSStringFromClass(Browser.class));
 }

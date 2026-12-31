@@ -63,6 +63,11 @@ def candidate_files(directory, output):
         browser = output / "Browser"
         browser.write_bytes(package.read("Payload/Browser.app/Browser"))
         binaries.append(browser)
+        ui = "Payload/Browser.app/Frameworks/BrowserUI.dylib"
+        if ui in package.namelist():
+            library = output / "BrowserUI.dylib"
+            library.write_bytes(package.read(ui))
+            binaries.append(library)
     return binaries, ipa, info["CFBundleVersion"], digests[deb]
 
 

@@ -55,12 +55,16 @@ EOF
 "$YOZORA_TC/ldid" -S "$out/Adapter.dylib"
 
 app="$base/Payload/Browser.app"
-mkdir -p "$app"
+mkdir -p "$app/Frameworks"
 cp app/launch/LaunchImage-Portrait-320x568@2x.png "$app/"
 cp "$adapter/tests/SessionCheck.js" "$app/"
 sed "s/BUILD_NUMBER/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT/" "$adapter/tests/Browser.plist" > "$app/Info.plist"
-"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/"*.m -framework UIKit -framework Foundation \
-    -framework WebKit -framework SafariServices -framework CoreFoundation -framework CoreGraphics -o "$app/Browser"
+"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 -dynamiclib -install_name @rpath/BrowserUI.dylib \
+    "$adapter/tests/"*.m -framework UIKit -framework Foundation -framework WebKit -framework SafariServices \
+    -framework CoreFoundation -framework CoreGraphics -o "$app/Frameworks/BrowserUI.dylib"
+"$YOZORA_TC/ldid" -S "$app/Frameworks/BrowserUI.dylib"
+"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/launcher/Main.m" \
+    -framework UIKit -framework Foundation -o "$app/Browser"
 "$YOZORA_TC/ldid" -S"$adapter/tests/Browser.entitlements" "$app/Browser"
 (
     cd "$base"
