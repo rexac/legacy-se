@@ -121,21 +121,6 @@ static void FlushInBackground(dispatch_queue_t queue) {
     });
 }
 
-// The host's signing rights govern executable memory for the loaded engine.
-typedef struct __SecTask *LSHostTask;
-extern LSHostTask SecTaskCreateFromSelf(CFAllocatorRef);
-extern CFTypeRef SecTaskCopyValueForEntitlement(LSHostTask, CFStringRef, CFErrorRef *);
-
-static BOOL HostSupportsJIT(void) {
-    LSHostTask task = SecTaskCreateFromSelf(NULL);
-    if (!task) return NO;
-    CFTypeRef value = SecTaskCopyValueForEntitlement(task, CFSTR("dynamic-codesigning"), NULL);
-    CFRelease(task);
-    BOOL allowed = value && CFEqual(value, kCFBooleanTrue);
-    if (value) CFRelease(value);
-    return allowed;
-}
-
 // Set the policy before the synchronous JavaScriptCore initialization call.
 static BOOL nativeJITPool;
 static int jitReservationError;
@@ -398,7 +383,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 }
 
 + (BOOL)prepareJavaScriptBeforeUIApplication {
-    if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.rexac.legacy-se.browser"]) return NO;
+    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
+    if (![settings[@"Enabled"] boolValue] || ![settings[@"JIT"] boolValue] || !HostSupportsJIT()) return NO;
     NSURL *profile = AppDirectory(NSApplicationSupportDirectory, nil);
     if (!profile) return NO;
     dispatch_once(&jitInitialization, ^{ StartJavaScript(profile); });

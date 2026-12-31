@@ -6,7 +6,7 @@
 
 ## 目录
 
-系统范围包先识别宿主，再加载链接系统 WebKit 的 Adapter.dylib。原版 Yozora 浏览器使用自己的 JavaScriptCore 和应用内 JIT 设置。
+系统范围包先识别宿主，再加载链接系统 WebKit 的 Adapter.dylib。原版 Yozora 浏览器使用自己的 JavaScriptCore 和应用内 JIT 设置。iOS 9 上，具有动态签名权限且尚未加载系统 WebKit 的应用，在两个开关都打开时会先初始化 JavaScriptCore，再加载适配库。
 
 | 目录 | 内容 |
 | --- | --- |

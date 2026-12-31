@@ -45,7 +45,7 @@ Description: $description
 EOF
 "${cc[@]}" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name /Library/MobileSubstrate/DynamicLibraries/Yozora.dylib \
-    "$adapter/tweak/loader/Loader.m" -framework Foundation -o "$plugins/Yozora.dylib"
+    "$adapter/tweak/loader/Loader.m" -framework Foundation -framework Security -o "$plugins/Yozora.dylib"
 "$YOZORA_TC/ldid" -S "$plugins/Yozora.dylib"
 "${cc[@]}" -DLS_SYSTEM_WIDE="$system_wide" -fobjc-arc -dynamiclib -Wl,-sdk_version,16.5 -Wl,-dead_strip \
     -install_name "/Library/Application Support/LegacySE/Yozora/Adapter.dylib" \

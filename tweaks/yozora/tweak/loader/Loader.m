@@ -1,7 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+#import "JITPolicy.h"
 #include <stdlib.h>
+
+@protocol LSJavaScriptStartup
++ (BOOL)prepareJavaScriptBeforeUIApplication;
+@end
+
+static void PrepareJIT(void) {
+    // On iOS 9 the system WebKit can claim the process's single native JIT pool.
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 9 ||
+        NSClassFromString(@"WKWebView") || !HostSupportsJIT()) return;
+    NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
+    if (![settings[@"Enabled"] boolValue] || ![settings[@"JIT"] boolValue]) return;
+    if (!dlopen("/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib", RTLD_NOW | RTLD_LOCAL)) return;
+    Class page = NSClassFromString(@"LSEngineView");
+    if ([page respondsToSelector:@selector(prepareJavaScriptBeforeUIApplication)])
+        [(Class<LSJavaScriptStartup>)page prepareJavaScriptBeforeUIApplication];
+}
 
 static void OpenAdapter(void) {
     if (!dlopen("/Library/Application Support/LegacySE/Yozora/Adapter.dylib", RTLD_NOW | RTLD_LOCAL))
@@ -24,6 +41,7 @@ __attribute__((constructor)) static void LoadAdapter(void) {
                 object:nil queue:nil usingBlock:^(NSNotification *note) { OpenAdapter(); }];
             return;
         }
+        PrepareJIT();
         OpenAdapter();
     }
 }
