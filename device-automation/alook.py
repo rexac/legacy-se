@@ -16,6 +16,7 @@ from PIL import Image
 
 from browser import check_previous_window, current_report, preflight
 from device import APPS, DvtProvider, ProcessControl, SyslogService, launch_app, private_file, usb_device
+import https_check
 from tap import FrameChanged, app_taps, locate_control, snapshot
 from ui import check_display, interact
 from usb_ssh import forward_loopback
@@ -57,7 +58,7 @@ requestAnimationFrame(function() {
 
 @asynccontextmanager
 async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
-                  https_redirect=False):
+                  https_target=None):
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
     if navigate:
@@ -79,9 +80,9 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
                 method, path, _ = lines[0].decode("ascii").split()
                 if method != "GET":
                     return
-                if (redirect or https_redirect) and path == "/":
+                if (redirect or https_target) and path == "/":
                     document_requests.append(path)
-                    location = b"https://example.org/" if https_redirect else start.encode("ascii")
+                    location = https_target or start.encode("ascii")
                     writer.write(b"HTTP/1.1 302 Found\r\nReferrer-Policy: no-referrer\r\nLocation: " + location +
                                  b"\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
                     await writer.drain()
@@ -197,7 +198,7 @@ async def exercise(device, args, events, observed, document_requests):
         yield [0.32, 0.074]
         async for point in type_address(device, events, document_requests):
             yield point
-        if args.https_redirect:
+        if args.https_target:
             return
         yield GO
 
@@ -249,8 +250,8 @@ async def open_refresh(device, tap, reference):
     return refresh, menu
 
 
-async def https_navigation(device, pid, tap, point, reference, stages):
-    pending = [*stages, "WK response allowed", "WK document committed", "WK load finished"]
+async def navigation_events(device, pid, tap, point, reference, stages):
+    pending = list(stages)
     async with SyslogService(device) as log:
         await tap(point, reference)
         try:
@@ -262,16 +263,22 @@ async def https_navigation(device, pid, tap, point, reference, stages):
                     if f"[{pid}]" not in prefix:
                         continue
                     label = message.strip()
-                    if label.startswith(("WK native action declined", "WK redirect decision=0", "WK load failed")):
-                        raise RuntimeError("Alook declined or failed the HTTPS navigation.")
                     if label == pending[0]:
                         pending.pop(0)
                         if not pending:
                             break
+                    elif label.startswith(("WK native action declined", "WK redirect decision=0", "WK load failed",
+                                           "WK load cancelled", "WK document committed", "WK load finished")):
+                        raise RuntimeError(f"Unexpected navigation while waiting for {pending[0]}.")
         except TimeoutError:
             pass
     if pending:
         raise RuntimeError(f"Missing Alook navigation event: {pending[0]}")
+
+
+async def https_navigation(device, pid, tap, point, reference, stages):
+    await navigation_events(device, pid, tap, point, reference,
+                            [*stages, "WK response allowed", "WK document committed", "WK load finished"])
     await asyncio.sleep(0.8)
     frame = await snapshot(device)
     if not await locate_control(frame, "example"):
@@ -283,6 +290,16 @@ async def check_https(device, args, pid, tap, document_requests):
     reference = await snapshot(device)
     if address_keyboard(reference) != "numbers":
         raise RuntimeError("The address keyboard changed.")
+    if args.reject_certificate:
+        async with https_check.certificate_check(device, args.ssh_control, count=1):
+            await navigation_events(device, pid, tap, GO, reference, ["WK redirect decision=1", "WK load failed"])
+        if document_requests != ["/"]:
+            raise RuntimeError("Expected one Alook redirect request.")
+        with private_file(args.directory / "tls.json") as output:
+            result = {"redirectRequests": 1, "redirectAllowed": True, "untrustedCertificateRejected": True}
+            output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
+        print("Alook followed the redirect and rejected the untrusted certificate.")
+        return
     frame = await https_navigation(device, pid, tap, GO, reference, ["WK redirect decision=1"])
     if document_requests != ["/"]:
         raise RuntimeError("Expected one Alook redirect request.")
@@ -374,7 +391,7 @@ async def check_address(device, args, pid=None):
     expected_events = [f"load-{expected}", f"{action}-{expected}"]
     async with asyncio.timeout(120), fixture(
         device, args.ssh_control, expected_agent=args.expected_agent, navigate=args.navigate, redirect=args.redirect,
-        https_redirect=args.https_redirect
+        https_target=args.https_target
     ) as (events, document_requests):
         if args.restart:
             await check_display(device)
@@ -412,7 +429,7 @@ async def check_address(device, args, pid=None):
                         if address_keyboard(reference) != keyboard:
                             raise
                         await tap(point, reference)
-                if args.https_redirect:
+                if args.https_target:
                     await check_https(device, args, pid, tap, document_requests)
                     return pid
                 with private_file(args.directory / "events.json") as output:
@@ -476,6 +493,7 @@ if __name__ == "__main__":
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
     navigation.add_argument("--https-redirect", action="store_true", help="Verify an explicit redirect to https://example.org/")
+    navigation.add_argument("--reject-certificate", action="store_true", help="Verify rejection of an untrusted USB TLS endpoint")
     parser.add_argument("--menu-refresh", action="store_true",
                         help="Verify a document request and callback after refreshing from Alook's menu")
     parser.add_argument("--restart", action="store_true", help="Relaunch after installing or removing a package")
@@ -493,9 +511,16 @@ if __name__ == "__main__":
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
-    if options.https_redirect and (not options.restart or not options.tap_helper or options.system or options.reload
-                                   or options.scheme or options.user_agent):
-        parser.error("Use --https-redirect with --restart, --tap-helper and the default Yozora User-Agent.")
+    options.https_target = None
+    if options.https_redirect:
+        options.https_target = b"https://example.org/"
+    if options.reject_certificate:
+        if options.menu_refresh:
+            parser.error("--reject-certificate ends at the TLS handshake.")
+        options.https_target = f"https://127.0.0.1:{https_check.PORT}/".encode("ascii")
+    if options.https_target and (not options.restart or not options.tap_helper or options.system or options.reload
+                                 or options.scheme or options.user_agent):
+        parser.error("HTTPS checks require --restart, --tap-helper and the default Yozora User-Agent.")
     if options.redirect and (not options.tap_helper or options.scheme or options.reload):
         parser.error("Use --redirect with --tap-helper and a fresh address-bar load.")
     if options.menu_refresh and (not options.tap_helper or options.scheme):

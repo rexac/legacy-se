@@ -201,6 +201,8 @@ python safari.py /tmp/mobile-safari --restart --tap-helper ./se-tap <sha256> --s
 
 使用 `--https-redirect --restart` 单次检查从回环入口跳转到 `https://example.org/` 的过程。脚本按 Alook 进程号核对跳转放行、响应、文档提交和完成事件，并识别页面标题与正文。加入 `--menu-refresh` 后还会检查菜单刷新事件和刷新后的画面。结果写入 `https.json`。
 
+使用 `--reject-certificate --restart` 从同一入口跳转到 USB 回环 HTTPS 服务。程序使用临时自签名证书，核对 Alook 放行跳转、TLS 连接结束和页面加载失败的结果，写入 `tls.json`。
+
 初代 SE 上使用 Alook 17.7、竖屏和英文键盘。从 Alook 首页开始，程序通过 USB 上的 OpenSSH 转发回环端口 18735，输入测试页地址，核对页面加载与按钮点击回调，分别保存 load.png 和 tap.png。已有 USB 连接可指定 `--ssh-control <socket>`。
 
 ```sh
@@ -208,6 +210,7 @@ python alook.py /tmp/alook-on
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-https --restart --https-redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-tls --restart --reject-certificate --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-compare --compare --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-navigation --scheme url
 python alook.py /tmp/alook-off --system --reload --restart

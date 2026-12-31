@@ -43,15 +43,15 @@ def check_rejection(context, client):
             raise RuntimeError("The TLS handshake ended without a certificate rejection.") from None
 
 
-async def observe_rejections(listener, context):
-    for _ in range(2):
+async def observe_rejections(listener, context, count):
+    for _ in range(count):
         client, _ = await asyncio.get_running_loop().sock_accept(listener)
         with client:
             await asyncio.to_thread(check_rejection, context, client)
 
 
 @asynccontextmanager
-async def certificate_check(device, control):
+async def certificate_check(device, control, count=2):
     context = await asyncio.to_thread(test_context)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -59,8 +59,11 @@ async def certificate_check(device, control):
         listener.listen(2)
         listener.setblocking(False)
         async with forward_loopback(device, control, PORT, local_port=listener.getsockname()[1]):
-            async with asyncio.TaskGroup() as tasks:
-                observer = tasks.create_task(observe_rejections(listener, context))
+            observer = asyncio.create_task(observe_rejections(listener, context, count))
+            try:
                 yield
                 async with asyncio.timeout(6):
                     await observer
+            finally:
+                observer.cancel()
+                await asyncio.gather(observer, return_exceptions=True)

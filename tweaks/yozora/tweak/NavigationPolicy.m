@@ -118,45 +118,6 @@ static BOOL MatchesRequest(NSURLRequest *request, NSURLRequest *initial) {
 #if !LS_SYSTEM_WIDE
 static __weak WKWebView *policyView;
 static __weak WKNavigationAction *policyAction;
-static __weak NSURLRequest *policyRequest;
-
-static BOOL ReadingPolicyRequest(NSURLRequest *request) {
-    return NSThread.isMainThread && policyAction && request == policyRequest;
-}
-
-// Only classify reads of the request returned by the active delegate action.
-static void ObserveRequestReads(Class cls) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        for (NSString *name in @[@"URL", @"mainDocumentURL", @"HTTPMethod", @"allHTTPHeaderFields"]) {
-            SEL selector = NSSelectorFromString(name);
-            Method method = class_getInstanceMethod(cls, selector);
-            IMP original = method_getImplementation(method);
-            method_setImplementation(method, imp_implementationWithBlock(^id(NSURLRequest *request) {
-                if (ReadingPolicyRequest(request)) NSLog(@"LegacySE: WK request read %@", name);
-                return ((id (*)(id, SEL))original)(request, selector);
-            }));
-        }
-        SEL header = @selector(valueForHTTPHeaderField:);
-        Method field = class_getInstanceMethod(cls, header);
-        IMP original = method_getImplementation(field);
-        method_setImplementation(field, imp_implementationWithBlock(^id(NSURLRequest *request, NSString *key) {
-            id result = ((id (*)(id, SEL, id))original)(request, header, key);
-            if (ReadingPolicyRequest(request)) {
-                NSString *label = @"other";
-                for (NSString *known in @[@"User-Agent", @"Referer", @"Origin", @"Accept", @"Accept-Language",
-                                          @"Accept-Encoding", @"Cache-Control", @"Host"]) {
-                    if ([known caseInsensitiveCompare:key] == NSOrderedSame) {
-                        label = known;
-                        break;
-                    }
-                }
-                NSLog(@"LegacySE: WK request header %@ present=%d", label, result != nil);
-            }
-            return result;
-        }));
-    });
-}
 
 // Restrict reads to the native action being delivered on the main thread.
 // Only the getter names enter the diagnostic log.
@@ -179,12 +140,7 @@ static void ObserveActionReads(void) {
             if (type[0] == '@') {
                 method_setImplementation(method, imp_implementationWithBlock(^id(WKNavigationAction *sender) {
                     observe(sender);
-                    id result = ((id (*)(id, SEL))original)(sender, selector);
-                    if (selector == @selector(request) && NSThread.isMainThread && sender == policyAction && result) {
-                        ObserveRequestReads(object_getClass(result));
-                        policyRequest = result;
-                    }
-                    return result;
+                    return ((id (*)(id, SEL))original)(sender, selector);
                 }));
             } else if (!strcmp(type, @encode(NSInteger))) {
                 method_setImplementation(method, imp_implementationWithBlock(^NSInteger(WKNavigationAction *sender) {
