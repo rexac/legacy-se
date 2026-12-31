@@ -136,20 +136,22 @@ static BOOL HostSupportsJIT(void) {
     return allowed;
 }
 
+// Keep OSAllocator and JavaScriptCore on the same reservation policy.
+int LSUseNativeJITPool(void) {
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 9;
+}
+
 static BOOL jitSelected;
 static NSURL *jitStartupMarker;
 static dispatch_once_t jitInitialization;
 
 // JavaScriptCore chooses a tier once per process. An interrupted start affects
 // only this application's profile, even when several apps use the same switch.
-static void StartJavaScript(NSURL *profile, BOOL beforeUIKit) {
+static void StartJavaScript(NSURL *profile) {
     NSDictionary *settings = [NSDictionary dictionaryWithContentsOfFile:LSPreferencesPath];
     NSNumber *value = settings[@"JIT"];
     jitSelected = [value isKindOfClass:NSNumber.class] && value.boolValue;
-    NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
-    // The SE Browser fixture can try early startup. The late path on 9.3.4 has faulted in generated code.
-    BOOL useInterpreter = !beforeUIKit && os.majorVersion == 9 && os.minorVersion == 3 && os.patchVersion == 4;
-    BOOL requested = jitSelected && !useInterpreter && HostSupportsJIT();
+    BOOL requested = jitSelected && HostSupportsJIT();
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *marker = [profile URLByAppendingPathComponent:@"JITStarting"];
     if (!requested) {
@@ -164,6 +166,15 @@ static void StartJavaScript(NSURL *profile, BOOL beforeUIKit) {
     }
     yozora_set_jit_requested(requested);
     yozora_initialize_javascript();
+    if (requested) {
+        yozora_jit_info info = {0};
+        yozora_jit_info_read(&info);
+        if (!info.active) {
+            NSLog(@"LegacySE: JavaScriptCore selected the interpreter");
+            [files removeItemAtURL:jitStartupMarker error:nil];
+            jitStartupMarker = nil;
+        }
+    }
 }
 
 static BOOL StartEngine(void) {
@@ -178,7 +189,7 @@ static BOOL StartEngine(void) {
         [profile setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         char error[256];
         yozora_set_clipboard_writer(WriteClipboard);
-        dispatch_once(&jitInitialization, ^{ StartJavaScript(profile, NO); });
+        dispatch_once(&jitInitialization, ^{ StartJavaScript(profile); });
         if (!yozora_set_site_data(profile.path.fileSystemRepresentation, error, sizeof(error))) {
             NSLog(@"LegacySE: site storage unavailable");
             return;
@@ -381,7 +392,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     if (![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.rexac.legacy-se.browser"]) return NO;
     NSURL *profile = AppDirectory(NSApplicationSupportDirectory, nil);
     if (!profile) return NO;
-    dispatch_once(&jitInitialization, ^{ StartJavaScript(profile, YES); });
+    dispatch_once(&jitInitialization, ^{ StartJavaScript(profile); });
     return YES;
 }
 

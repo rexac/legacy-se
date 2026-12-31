@@ -1,4 +1,4 @@
-"""Rebuild the WebCore objects that handle cookie expiry and request languages."""
+"""Select the WebKit objects with embedding-specific changes."""
 
 import hashlib
 import json
@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 
-def network_objects(commands, source):
+def object_targets(commands, source):
     # CMake may compile the curl file on its own or include it in a unified source.
     for command in commands:
         target = command.get("output", "")
@@ -33,12 +33,35 @@ request = database.with_name("CurlRequest.cpp")
 if hashlib.sha256(request.read_bytes()).hexdigest() != "31add825ef56fdd78804e2d18b0b7a4cfaf5637c6c7881268052db8ec95bd2f8":
     raise SystemExit("Review CurlRequest.cpp and the upstream DNS patch.")
 
+# iOS 9 uses WebKit's native MAP_JIT reservation. Keep a failed reservation
+# empty so JavaScriptCore selects its interpreter before executing any script.
+tree = Path("build/sources") / source["directory"]
+allocator = tree / "Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp"
+pool = tree / "Source/JavaScriptCore/jit/ExecutableAllocator.cpp"
+manifest = json.loads(Path("core/patches/sources.json").read_text())
+for unit, patch in [(allocator, "webkit-yozora-jit"), (pool, "webkit-yozora-jit-writer")]:
+    entry = next(item for item in manifest[patch] if item["path"] == str(unit.relative_to(tree)))
+    if hashlib.sha256(unit.read_bytes()).hexdigest() != entry["after"]:
+        raise SystemExit(f"Review the Yozora allocator patches for {unit.name}.")
+
+
+def adapt_allocator(unit, condition):
+    text = unit.read_text()
+    if text.count(condition) != 1 or text.count('#include "config.h"') != 1:
+        raise SystemExit(f"Review the JIT pool policy in {unit.name}.")
+    text = text.replace('#include "config.h"', '#include "config.h"\nextern "C" int LSUseNativeJITPool(void);')
+    unit.write_text(text.replace(condition, condition + " && !LSUseNativeJITPool()"))
+
+
+adapt_allocator(allocator, "if (!result && executable && (flags & MAP_EXECUTABLE_FOR_JIT)")
+adapt_allocator(pool, "if (!g_jscConfig.useFastJITPermissions")
+
 commands = json.load(sys.stdin)
 targets = set()
-for unit in (database, request):
-    matches = list(network_objects(commands, unit))
+for unit in (database, request, allocator, pool):
+    matches = list(object_targets(commands, unit))
     if len(matches) != 1:
-        raise SystemExit(f"Expected one WebCore object for {unit.name}, found {matches}.")
+        raise SystemExit(f"Expected one WebKit object for {unit.name}, found {matches}.")
     targets.add(matches[0])
 
 text = database.read_text()
