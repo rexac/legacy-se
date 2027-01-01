@@ -201,6 +201,8 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
+使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，每次核对目标页面的回调并写入 `events.json`。
+
 加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
 
 使用 `--redirect` 从地址栏发起 HTTP 302 跳转。每轮使用独立的目标路径，`events.json` 中的 `redirectRequests` 和 `destinationRequests` 分别记录入口和目标文档的请求数。加入 `--menu-refresh` 后，刷新检查要求再次请求目标文档并收到加载回调。
@@ -215,6 +217,7 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 ```sh
 python alook.py /tmp/alook-on
+python alook.py /tmp/alook-swipes --restart --history --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-jit --jit-fallback --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>

@@ -28,7 +28,6 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) LSPolicyReply redirectReply;
 @property(nonatomic, strong) NSURL *redirectSource;
 @property(nonatomic) BOOL reload;
-@property(nonatomic, strong) NSNumber *actionType;
 @property(nonatomic, strong) NSURL *documentOrigin;
 @property(nonatomic, strong) WKFrameInfo *nativeTarget;
 #if !LS_SYSTEM_WIDE
@@ -40,7 +39,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 static char authorizationKey;
 static char nativeTargetKey;
 static char targetFrameKey;
-static char actionTypeKey;
+static char reloadTypeKey;
 static char frameDocumentKey;
 static char documentOriginKey;
 static char redirectSourceKey;
@@ -73,8 +72,7 @@ static void SetDocumentFrame(WKNavigationAction *action, NSURL *document, LSAuth
         Method type = class_getInstanceMethod(WKNavigationAction.class, typeSelector);
         IMP originalType = method_getImplementation(type);
         method_setImplementation(type, imp_implementationWithBlock(^WKNavigationType(WKNavigationAction *sender) {
-            NSNumber *type = objc_getAssociatedObject(sender, &actionTypeKey);
-            if (type) return type.integerValue;
+            if (objc_getAssociatedObject(sender, &reloadTypeKey)) return WKNavigationTypeReload;
             return ((WKNavigationType (*)(id, SEL))originalType)(sender, typeSelector);
         }));
         SEL frameSelector = @selector(targetFrame);
@@ -101,8 +99,7 @@ static void SetDocumentFrame(WKNavigationAction *action, NSURL *document, LSAuth
         objc_setAssociatedObject(target, &documentOriginKey, LSSecurityOrigin(gate.documentOrigin), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     objc_setAssociatedObject(action, &targetFrameKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSNumber *type = gate.reload ? @(WKNavigationTypeReload) : gate.actionType;
-    if (type) objc_setAssociatedObject(action, &actionTypeKey, type, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (gate.reload) objc_setAssociatedObject(action, &reloadTypeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // WKWebView canonicalizes an empty HTTP path before asking the delegate.
@@ -571,10 +568,7 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorized
                 reply(host != nil);
                 return;
             }
-            // Alook requires a native WKNavigationAction for links and history as well.
-            BOOL alook = [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"];
-            BOOL redirect = details.redirect && details.type == WKNavigationTypeOther;
-            if (main && details.canHandle && (redirect || alook) &&
+            if (main && details.redirect && details.canHandle && details.type == WKNavigationTypeOther &&
                 [request.HTTPMethod isEqual:@"GET"] && ([request.URL.scheme isEqual:@"https"] ||
                                                         [request.URL.scheme isEqual:@"http"])) {
                 if (objc_getAssociatedObject(host, &authorizationKey)) {
@@ -584,7 +578,6 @@ static void BindWK(WKWebView *view, LSEngineView *page, NSURLRequest *authorized
                 LSAuthorization *gate = InstallAuthorization(host);
                 gate.redirectReply = reply;
                 gate.redirectSource = originalURL;
-                gate.actionType = @(details.type);
                 if (LSWaitingForCommit(host)) gate.nativeTarget = nativeTarget;
                 else gate.documentOrigin = weakPage.documentOrigin;
                 RequestAction(host, gate, request);

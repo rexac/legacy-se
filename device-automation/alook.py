@@ -414,6 +414,47 @@ async def open_scheme(device, args):
             print(f"Alook load and navigation OK ({engine}).")
 
 
+async def check_history(device, args):
+    # Separate ports give each history entry its own callback queue.
+    async with (
+        asyncio.timeout(180),
+        fixture(device, args.ssh_control) as first,
+        fixture(device, args.ssh_control, loopback_port=PORT + 2) as second,
+    ):
+        await check_display(device)
+        pid = await launch_app(device, "alook", True)
+        await asyncio.sleep(5)
+        callbacks = []
+        async with app_taps(device, args, "alook", pid) as tap, capture_session(device):
+            for port, (events, requests) in [(PORT, first), (PORT + 2, second)]:
+                frame = await snapshot(device)
+                if not (address_bar(frame) or test_button(frame)):
+                    raise RuntimeError("Expected the Alook address bar or test page.")
+                await tap([0.32, 0.074], frame)
+                async for point in type_address(device, events, requests, f"127.0.0.1:{port}"):
+                    await tap(point, await snapshot(device))
+                await tap(GO, await snapshot(device))
+                if await asyncio.wait_for(events.get(), 10) != "load-modern":
+                    raise RuntimeError("Expected a Yozora test page.")
+                await asyncio.sleep(2)
+
+            for start, end, direction, target in [(0.18, 0.82, "back", first), (0.82, 0.18, "forward", second)] * 2:
+                frame = await snapshot(device)
+                if not test_button(frame):
+                    raise RuntimeError("Alook history test page disappeared.")
+                if not first[0].empty() or not second[0].empty():
+                    raise RuntimeError("Unexpected page callback before swipe.")
+                await tap([start, 0.55, end, 0.55], frame)
+                event = await asyncio.wait_for(target[0].get(), 10)
+                if event != "load-modern":
+                    raise RuntimeError(f"Unexpected {direction} callback: {event}")
+                callbacks.append([direction, event])
+                await asyncio.sleep(2)
+        with private_file(args.directory / "events.json") as output:
+            output.write(json.dumps(callbacks, indent=2).encode("ascii") + b"\n")
+        print(f"Alook on iOS {device.product_version}: two back/forward cycles OK.")
+
+
 async def check_address(device, args, pid=None):
     expected = "legacy" if args.system else "modern"
     action = "navigated" if args.navigate else "tap"
@@ -571,7 +612,9 @@ async def run(args):
     async with usb_device() as device:
         if args.lan:
             args.lan = await lan_endpoints(device, args)
-        if args.restore_switch:
+        if args.history:
+            await check_history(device, args)
+        elif args.restore_switch:
             await restore_switch(device, args)
         elif args.scheme:
             async with asyncio.timeout(180):
@@ -593,6 +636,7 @@ if __name__ == "__main__":
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     navigation = parser.add_mutually_exclusive_group()
+    navigation.add_argument("--history", action="store_true", help="Swipe back and forward twice in Alook")
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
     navigation.add_argument("--https-redirect", action="store_true", help="Verify an explicit redirect to https://example.org/")
@@ -631,6 +675,10 @@ if __name__ == "__main__":
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
+    if options.history and (not options.tap_helper or not options.restart or options.lan or options.scheme
+                            or options.compare or options.jit_fallback or options.menu_refresh or options.reload
+                            or options.system or options.user_agent):
+        parser.error("Use --history with --restart, --tap-helper and the default Yozora User-Agent.")
     options.https_target = None
     if options.https_redirect:
         options.https_target = b"https://example.org/"
