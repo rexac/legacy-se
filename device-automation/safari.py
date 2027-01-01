@@ -54,7 +54,7 @@ async def check(args):
         port = 20000 + secrets.randbelow(20000)
         address = f"127.0.0.1:{port}"
         async with (
-            fixture(device, args.ssh_control, loopback_port=port) as (events, requests),
+            fixture(device, args.ssh_control, loopback_port=port, navigate=args.history) as (events, requests),
             app_taps(device, args, "safari", pid) as tap,
             capture_session(device),
         ):
@@ -79,14 +79,26 @@ async def check(args):
                 raise RuntimeError("The Safari test button is not visible.")
             await tap(point, frame)
             callbacks.append(await asyncio.wait_for(events.get(), 10))
-            if callbacks[1] != f"tap-{engine}":
+            action = "navigated" if args.history else "tap"
+            if callbacks[1] != f"{action}-{engine}":
                 raise RuntimeError(f"Unexpected Safari tap: {callbacks[1]}")
+            if args.history:
+                # The SE portrait toolbar places Back and Forward at 22 and 91 pt.
+                for x, expected in [(0.07, "load-modern"), (0.28, "navigated-modern")] * 2:
+                    await asyncio.sleep(1.5)
+                    frame = await snapshot(device)
+                    if not test_button(frame):
+                        raise RuntimeError("Safari history test page disappeared.")
+                    await tap([x, 0.96], frame)
+                    callbacks.append(await asyncio.wait_for(events.get(), 10))
+                    if callbacks[-1] != expected:
+                        raise RuntimeError(f"Expected {expected}, got {callbacks[-1]}")
             if args.cycle:
                 await cycle(device, args, tap, events, callbacks)
             with private_file(args.directory / "events.json") as output:
                 result = {"callbacks": callbacks, "documentRequests": len(requests)}
                 output.write(json.dumps(result, indent=2).encode("ascii") + b"\n")
-            print(f"MobileSafari on iOS {device.product_version}: {engine} load and tap OK.")
+            print(f"MobileSafari on iOS {device.product_version}: {', '.join(callbacks)} OK.")
 
 
 if __name__ == "__main__":
@@ -98,6 +110,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--system", action="store_true")
     mode.add_argument("--cycle", action="store_true")
+    mode.add_argument("--history", action="store_true")
     try:
         asyncio.run(check(parser.parse_args()))
     except TimeoutError:

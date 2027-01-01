@@ -10,13 +10,16 @@ static char historyKey;
 @property(nonatomic, copy) NSURL *initialURL;
 @property(nonatomic, copy) NSURL *URL;
 @property(nonatomic, copy) NSString *title;
+// MobileSafari reads these per-entry values when moving between pages.
+// The bookmark identifier occupies 32 bits on both iOS 9 and 10.
+@property(nonatomic, getter=safari_bookmarkID, setter=safari_setBookmarkID:) uint32_t bookmarkID;
+@property(nonatomic, copy, getter=safari_sharedLinkUniqueIdentifier, setter=safari_setSharedLinkUniqueIdentifier:) NSString *sharedLinkIdentifier;
+@property(nonatomic, strong, getter=safari_quickLookDocument, setter=safari_setQuickLookDocument:) id quickLookDocument;
+@property(nonatomic, getter=safari_navigationSnapshotRequiresBars, setter=safari_setNavigationSnapshotRequiresBars:) BOOL snapshotRequiresBars;
 // iOS 10 SafariServices stores its own security metadata on each history entry.
 @property(nonatomic, strong, getter=_sf_securityInfo, setter=_sf_setSecurityInfo:) id securityInfo;
 @end
 @implementation LSHistoryItem
-// MobileSafari asks the current item for its preview during didCommitNavigation:.
-// WebCore history entries represent rendered pages and have no Quick Look document.
-- (id)safari_quickLookDocument { return nil; }
 @end
 
 @interface LSHistory : NSObject

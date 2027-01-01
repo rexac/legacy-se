@@ -187,6 +187,8 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 ## 系统 Safari
 
+使用 `--history` 在同一 Safari 进程中从首页点击进入第二页，连续两轮点工具栏的后退和前进。程序逐次检查首页的 `load-modern` 和第二页的 `navigated-modern`，将顺序写入 `events.json`。
+
 在竖屏 SE 上选择英文键盘，保持 Safari 顶部地址栏可见。程序每轮随机选择 USB 回环端口，在地址栏输入本轮地址，核对文档、脚本与图片请求的默认 UA、BigInt 和网页点击回调。系统范围插件使用默认参数。切回系统引擎后加 `--system`。结果保存在 `events.json`。
 
 ```sh
