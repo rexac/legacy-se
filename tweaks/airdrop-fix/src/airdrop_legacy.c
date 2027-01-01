@@ -1,14 +1,51 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <Security/Security.h>
 #import <dlfcn.h>
 #import <dns_sd.h>
-#import <stdio.h>
 #import <strings.h>
 #import <notify.h>
 
 extern void MSHookMessageEx(Class cls, SEL sel, IMP imp, IMP *result);
 extern void MSHookFunction(void *symbol, void *replace, void **result);
+
+static id (*orig_copy9)(id, SEL);
+static id hook_copy9(id self, SEL _cmd) {
+    return nil;
+}
+
+static id (*orig_copy10)(id, SEL);
+static id hook_copy10(id self, SEL _cmd) {
+    return nil;
+}
+
+static BOOL (*orig_receiver9)(id, SEL, SecTrustRef);
+static BOOL hook_receiver9(id self, SEL _cmd, SecTrustRef trust) {
+    return YES;
+}
+
+static BOOL (*orig_sender9)(id, SEL, id);
+static BOOL hook_sender9(id self, SEL _cmd, id sender) {
+    return YES;
+}
+
+static BOOL (*orig_receiver10)(id, SEL, SecTrustRef);
+static BOOL hook_receiver10(id self, SEL _cmd, SecTrustRef trust) {
+    return YES;
+}
+
+static BOOL (*orig_sender10)(id, SEL, id);
+static BOOL hook_sender10(id self, SEL _cmd, id sender) {
+    return YES;
+}
+
+static OSStatus (*orig_eval)(SecTrustRef, SecTrustResultType *);
+static OSStatus hook_eval(SecTrustRef trust, SecTrustResultType *result) {
+    OSStatus st = orig_eval ? orig_eval(trust, result) : errSecSuccess;
+    if (result) *result = kSecTrustResultUnspecified;
+    return errSecSuccess;
+}
 
 /* Keep the legacy AirDrop HTTP server/Bonjour advertisement alive.
  * iOS 9/10 stop the server 30 seconds after the last connection
@@ -257,6 +294,74 @@ static void hook_stop_proximity10(id self, SEL _cmd) {
     }
 }
 
+/* Pre-generate the same kind of self-signed identity CFHTTPServer would
+ * produce (O=Apple Inc., CN=Root CA, RSA-1024, SHA-1, 1 year).  Normally the
+ * old server creates this lazily during the first TLS handshake; that ~0.8s
+ * keygen on iOS 9 can make a modern client abort the handshake and then cache
+ * the failed peer for a long time.  Supplying the identity before advertising
+ * makes the first handshake fast. */
+typedef SecCertificateRef (*SDGenerateSelfSignedCertFn)(CFArrayRef, CFDictionaryRef, SecKeyRef, SecKeyRef);
+typedef SecIdentityRef (*SDIdentityCreateFn)(CFAllocatorRef, SecCertificateRef, SecKeyRef);
+
+static SecIdentityRef create_self_signed_identity(void) {
+    static SecIdentityRef identity = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SDGenerateSelfSignedCertFn gen = (SDGenerateSelfSignedCertFn)dlsym(RTLD_DEFAULT, "SecGenerateSelfSignedCertificate");
+        SDIdentityCreateFn mkid = (SDIdentityCreateFn)dlsym(RTLD_DEFAULT, "SecIdentityCreate");
+        if (!gen || !mkid) return;
+        NSDictionary *attrs = @{
+            (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
+            (__bridge id)kSecAttrKeySizeInBits: @1024,
+            (__bridge id)kSecAttrIsPermanent: @NO,
+        };
+        SecKeyRef pub = NULL, priv = NULL;
+        if (SecKeyGeneratePair((__bridge CFDictionaryRef)attrs, &pub, &priv) != errSecSuccess || !pub || !priv) {
+            if (pub) CFRelease(pub);
+            if (priv) CFRelease(priv);
+            return;
+        }
+        NSArray *subject = @[
+            @[@[@"2.5.4.10", @"Apple Inc."]],
+            @[@[@"2.5.4.3", @"Root CA"]],
+        ];
+        NSDictionary *params = @{};
+        SecCertificateRef cert = gen((__bridge CFArrayRef)subject, (__bridge CFDictionaryRef)params, pub, priv);
+        if (cert) {
+            SecIdentityRef ident = mkid(kCFAllocatorDefault, cert, priv);
+            CFRelease(cert);
+            identity = ident;
+        }
+        CFRelease(pub);
+        CFRelease(priv);
+    });
+    return identity;
+}
+
+static void inject_identity(id server) {
+    if (!server) return;
+    Ivar iv = class_getInstanceVariable([server class], "_identity");
+    if (!iv) return;
+    void **slot = (void **)((char *)(__bridge void *)server + ivar_getOffset(iv));
+    if (*slot) return;
+    SecIdentityRef ident = create_self_signed_identity();
+    if (!ident) return;
+    CFRetain(ident);
+    *slot = (void *)ident;
+}
+
+static void (*orig_start_http9)(id, SEL, unsigned short);
+static void hook_start_http9(id self, SEL _cmd, unsigned short port) {
+    inject_identity(self);
+    if (orig_start_http9) orig_start_http9(self, _cmd, port);
+}
+
+static void (*orig_start_http10)(id, SEL, unsigned short);
+static void hook_start_http10(id self, SEL _cmd, unsigned short port) {
+    inject_identity(self);
+    if (orig_start_http10) orig_start_http10(self, _cmd, port);
+}
+
 /* Keep the system hostname untouched (iPhone/SE) while giving AirDrop's
  * Bonjour SRV target a unique per-device alias derived from the AirDrop
  * service instance name (the AirDrop/Wormhole ID).  mDNSResponder
@@ -390,6 +495,12 @@ __attribute__((constructor)) static void airdrop_legacy_init(void) {
     add_optional_wpawdl_callbacks(objc_getClass("SDWormholeServer"));
     add_optional_wpawdl_callbacks(objc_getClass("SDAirDropServer"));
     add_optional_wpawdl_callbacks(objc_getClass("SDBonjourBrowser"));
+    hook_method("SDStatusMonitor", "copyMyAppleIDSecIdentity", (IMP)hook_copy9, (IMP *)&orig_copy9);
+    hook_method("SDStatusMonitor", "_copyMyAppleIDSecIdentity", (IMP)hook_copy10, (IMP *)&orig_copy10);
+    hook_method("SDWormholeClient", "receiverIsTrusted:", (IMP)hook_receiver9, (IMP *)&orig_receiver9);
+    hook_method("SDWormholeConnection", "senderIsTrusted:", (IMP)hook_sender9, (IMP *)&orig_sender9);
+    hook_method("SDAirDropClient", "receiverIsTrusted:", (IMP)hook_receiver10, (IMP *)&orig_receiver10);
+    hook_method("SDAirDropConnection", "senderIsTrusted:", (IMP)hook_sender10, (IMP *)&orig_sender10);
     hook_method("SDWormholeServer", "awdlTimeoutFired:", (IMP)hook_awdl_timeout9, (IMP *)&orig_awdl_timeout9);
     hook_method("SDAirDropServer", "awdlTimeoutFired:", (IMP)hook_awdl_timeout10, (IMP *)&orig_awdl_timeout10);
     hook_method("SDWormholeServer", "didReceiveError:", (IMP)hook_did_receive_error9, (IMP *)&orig_did_receive_error9);
@@ -402,8 +513,11 @@ __attribute__((constructor)) static void airdrop_legacy_init(void) {
     hook_method("SDAirDropServer", "stopScanningAndStartServer", (IMP)hook_stop_scan_start10, (IMP *)&orig_stop_scan_start10);
     hook_method("SDWormholeServer", "stopProximityScanner", (IMP)hook_stop_proximity9, (IMP *)&orig_stop_proximity9);
     hook_method("SDAirDropServer", "stopProximityScanner", (IMP)hook_stop_proximity10, (IMP *)&orig_stop_proximity10);
+    hook_method("SDWormholeServer", "startHTTPServer:", (IMP)hook_start_http9, (IMP *)&orig_start_http9);
+    hook_method("SDAirDropServer", "startHTTPServer:", (IMP)hook_start_http10, (IMP *)&orig_start_http10);
     void *registerFn = dlsym(RTLD_DEFAULT, "DNSServiceRegister");
     if (registerFn) {
         MSHookFunction(registerFn, (void *)hook_dnsservice_register, (void **)&orig_dnsservice_register);
     }
+    MSHookFunction((void *)SecTrustEvaluate, (void *)hook_eval, (void **)&orig_eval);
 }

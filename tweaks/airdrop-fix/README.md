@@ -8,13 +8,14 @@
 2. 开启 Wi-Fi 和蓝牙，解锁手机，打开 AirDrop 并选择接收范围。另一台设备打开 AirDrop，观察手机在 30 秒后及一分钟后是否仍可见。
 3. 分别发送和接收一个文件，核对接收提示与文件内容。锁屏后再解锁，检查发现能否恢复。关闭 AirDrop，确认设备从列表消失。
 
-从 1.5.14 开始，证书和收发方身份由系统验证。发现设备与建立传输连接是两个阶段，过期的 Apple ID 证书可能导致已发现的设备连接失败。
+1.5.14 保留原项目的证书兼容和对端信任处理。iOS 10 会改用 AirDrop 自签名身份，旧系统收发方检查和信任评估也沿用原项目兼容行为。
 
 ## 工作原理
 
 - `src/airdrop_legacy.c` 在 AirDrop 启用时启动服务广播，处理旧版服务的 30 秒空闲超时和短暂连接错误。
 - AWDL 扫描使用 WPAWDL 回调。启动阶段每秒重试一次，最多八次。停止回调根据 AirDrop 开关决定是否恢复扫描。关闭接收或锁屏后释放扫描资源。
 - Bonjour 为 AirDrop 单独生成 `airdrop-<AirDropID>.local.` 目标名。文件通过 AWDL 点对点传输，两台设备可以连接不同的 Wi-Fi 网络。
+- 证书兼容会使用 AirDrop 服务生成的自签名身份，并调整 iOS 9 和 iOS 10 旧版信任评估，以连接新旧系统。
 - 在 Mac 上运行 `dns-sd -includeAWDL -B _airdrop._tcp local`，观察服务出现与消失的时间。使用 `dns-sd -includeAWDL -L <AirDropID> _airdrop._tcp local` 查看服务目标。
 
 ## 构建和维护
