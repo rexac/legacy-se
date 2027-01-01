@@ -19,9 +19,9 @@
 
 普通 HTTP(S) 视频直链交给 Alook 原生播放器。YouTube 移动版和桌面版优先使用网站直接提供的视频流，避免 MediaSource 更新播放列表时反复重建播放器。
 
-视频播放时，点画面左侧的「悬窗」即可在当前网页内拖动视频。点「暂停」或「播放」控制进度，点「返回」将画面放回网页原位。切走标签页时，页内悬窗关闭并暂停播放。
+在 YouTube 视频开始播放后点画面左侧的「悬窗」。Alook 通过 Yozora 流代理打开视频，网页播放器暂停。原生悬窗从头播放，可拖动进度条选取位置。在 Alook 中切换标签页时保留原视频标签页，悬窗会继续播放。轻点悬窗显示控件，点左上角的关闭按钮退出。
 
-[PageMedia.m](engine/PageMedia.m) 在网页和悬窗间移动同一个视频图层。[MediaPlayback.patch](engine/MediaPlayback.patch) 适配上游播放器及流代理。
+其他使用页内悬窗的视频可在当前网页内拖动，点「返回」将画面放回网页原位。[PageMedia.m](engine/PageMedia.m) 管理视频图层，[EngineView.m](engine/EngineView.m) 将 YouTube 播放地址交给 Alook 的 VideoHandler，[MediaPlayback.patch](engine/MediaPlayback.patch) 适配上游播放器及流代理。
 
 ## 引擎构建
 
