@@ -4,6 +4,7 @@
 #import "PageScript.h"
 #import "PrivateSession.h"
 #import "YZPageView.h"
+#import "PageMedia.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WKError.h>
@@ -372,6 +373,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 @implementation LSEngineView {
     yozora_core *_core;
     YZPageView *_page;
+    LSPageMedia *_media;
     CADisplayLink *_link;
     LSFrameTarget *_target;
     BOOL _pending;
@@ -472,6 +474,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 
 - (void)dealloc {
     [_link invalidate];
+    [_media shutDown];
     [_picker cancel];
     _page.delegate = nil;
     _page.core = NULL;
@@ -608,6 +611,7 @@ static char previewKey;
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
+        [_media detach];
         [self clearSwipe];
         [_previews removeAllObjects];
     }
@@ -697,6 +701,11 @@ static char previewKey;
         self.stateChanged(self);
     }
     [self updatePopup];
+    yozora_media_request request;
+    while (yozora_core_take_media(_core, &request)) {
+        if (!_media) _media = [[LSPageMedia alloc] initWithPage:_page allowFloating:_previews != nil];
+        [_media handleRequest:&request];
+    }
     [_page advanceFlingAtTime:link.timestamp];
     yozora_scene *scene = yozora_core_take_scene(_core);
     if (scene) {
@@ -704,6 +713,7 @@ static char previewKey;
         if (_waitingForPaint && !_pending) [self clearSwipe];
         yozora_scene_release(scene);
     } else [_page syncScrollOffset];
+    [_media updateLayers];
     if (!_popup && !_picker) {
         [_page updateInput];
         [_page updateSelection];

@@ -1,0 +1,30 @@
+--- a/app/YZStreamProxy.m
++++ b/app/YZStreamProxy.m
+@@ -86,7 +86,7 @@
+         yozora_proxy_stop(_proxy);
+         _proxy = NULL;
+     }
+-    NSString *roots = [YZCertificates rootsPath];
++    NSString *roots = @"/Library/Application Support/LegacySE/Yozora/ca-bundle.crt";
+     if (!roots) {
+         NSLog(@"yozora: the root certificates are missing from the bundle, the stream proxy cannot start");
+         return NO;
+--- a/app/YZMediaPlayer.m
++++ b/app/YZMediaPlayer.m
+@@ -81,7 +81,6 @@
+             _failed = YES;
+             return self;
+         }
+-        NSLog(@"yozora: media %u plays the stream of a media source at %@", _mediaID, [playURL path]);
+         url = playURL;
+     } else if (!url || !([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
+         [self send:YOZORA_MEDIA_ERROR value:4 extra:0];
+@@ -509,7 +508,7 @@
+     if (_shut)
+         return;
+     _failed = YES;
+-    NSLog(@"yozora: media %u: %@", _mediaID, error);
++    NSLog(@"yozora: media %u failed (%ld)", _mediaID, (long)error.code);
+     int code = 3;
+     if ([[error domain] isEqualToString:NSURLErrorDomain])
+         code = 2;

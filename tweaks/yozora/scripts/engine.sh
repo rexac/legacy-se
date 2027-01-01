@@ -54,7 +54,8 @@ source "$adapter/scripts/package.sh"
 for file in "$adapter"/engine/*.m; do
     "${cc[@]}" -fobjc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
 done
-for file in app/YZPageView.m app/YZSceneView.m core/yozora_divdc3.c; do
+git apply "$adapter/engine/MediaPlayback.patch"
+for file in app/YZPageView.m app/YZSceneView.m app/YZMediaPlayer.m app/YZStreamProxy.m core/yozora_divdc3.c; do
     "${cc[@]}" -fno-objc-arc -c "$file" -o "$base/objects/$(basename "$file").o"
 done
 
@@ -160,7 +161,7 @@ printf '%s\n' '_OBJC_CLASS_$_LSEngineView' '_OBJC_METACLASS_$_LSEngineView' > "$
     -Wl,-exported_symbols_list,"$base/exports" -Wl,-map,"$base/engine.map" \
     -install_name "/Library/Application Support/LegacySE/Yozora/LegacyEngine.dylib" \
     "$base"/objects/*.o "$objects/FontManagerYozora.cpp.o" "$objects"/webkit-*.o \
-    -framework UIKit -framework QuartzCore -framework AVFoundation \
+    -framework UIKit -framework QuartzCore -framework AVFoundation -framework CoreMedia \
     -framework CoreLocation -framework SystemConfiguration -framework Security \
     @"$kit/link.rsp" -o "$dylib"
 # Keep live symbol addresses for crash reports. Drop linker paths and dead code.
