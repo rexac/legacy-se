@@ -14,7 +14,7 @@
 
 | 工作流 | 组件 |
 | --- | --- |
-| [Tweaks](https://github.com/rexac/legacy-se/actions/workflows/tweaks.yml) | `yozora`、`airdrop-fix`、`ctlte-ims-fix` |
+| [Tweaks](https://github.com/rexac/legacy-se/actions/workflows/tweaks.yml) | `yozora-test`、`yozora-system`、`airdrop-fix`、`ctlte-ims-fix` |
 | [IPA](https://github.com/rexac/legacy-se/actions/workflows/ipa.yml) | `retro`、`se-browser`、`ui-tests-ios9`、`ui-tests-ios10` |
 
 Yozora 按[加载范围](tweaks/yozora/README.md#当前测试范围)自动生成版本号。按组件发布的流程见 [AGENTS.md](AGENTS.md)。

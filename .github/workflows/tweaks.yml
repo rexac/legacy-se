@@ -8,13 +8,8 @@ on:
         description: Tweak
         type: choice
         required: true
-        default: yozora
-        options: [yozora, airdrop-fix, ctlte-ims-fix]
-      scope:
-        description: Yozora · 加载范围
-        type: choice
-        default: test
-        options: [test, system]
+        default: yozora-test
+        options: [yozora-test, yozora-system, airdrop-fix, ctlte-ims-fix]
   push:
     tags: ['yozora-v*', 'airdrop-fix-v*', 'ctlte-ims-fix-v*']
 
@@ -25,7 +20,7 @@ concurrency: tweaks-${{ github.ref }}-${{ inputs.component }}
 
 jobs:
   packages:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component != 'yozora'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !startsWith(inputs.component, 'yozora-')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -47,7 +42,7 @@ jobs:
           if-no-files-found: error
 
   yozora:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component == 'yozora'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(inputs.component, 'yozora-')
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -78,7 +73,7 @@ jobs:
       - name: Build Yozora for iOS 9 and 10
         id: engine
         env:
-          YOZORA_SCOPE: ${{ inputs.scope }}
+          YOZORA_SCOPE: ${{ inputs.component == 'yozora-system' && 'system' || 'test' }}
           EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/webkit.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/DocumentHistory.h', 'tweaks/yozora/engine/PrivateSession.*') }}
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4

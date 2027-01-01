@@ -17,7 +17,7 @@
 
 ## 引擎构建
 
-在 Actions 选择 **Tweaks → Run workflow → main → yozora**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。
+在 Actions 选择 **Tweaks → Run workflow → main → yozora-test**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。
 
 - [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
@@ -43,10 +43,10 @@
 
 ## 当前测试范围
 
-`yozora-arm64` 归档含 `yozora.deb`、SHA-256 和 `LegacyEngine.symbols.gz`。SE Browser 通过 **IPA → se-browser** 独立构建，`se-browser-ipa` 归档含 `Browser.ipa` 和 SHA-256。符号表首行给出引擎摘要，后续行按地址列出链接符号和长度。分析退出记录时用同一引擎的模块内偏移查找函数。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
+`yozora-arm64` 归档含 `yozora.deb`、SHA-256 和 `LegacyEngine.symbols.gz`。SE Browser 通过 **IPA → se-browser** 独立构建，`se-browser-ipa` 归档含 `Browser.ipa` 和 SHA-256。符号表首行给出引擎摘要，后续行按地址列出链接符号和长度。分析退出记录时用同一引擎的模块内偏移查找函数。安装包依赖 MobileSubstrate 和 PreferenceLoader。
 
-- `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
-- `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
+- `yozora-test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
+- `yozora-system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
 
 打开「设置 → Yozora」。两个开关默认关闭。
 
@@ -74,7 +74,7 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 
 ## 发布
 
-在 Actions 的 **Tweaks** 中选择 `yozora`。工作流读取当前提交历史中版本最高的 `yozora-vX.Y.Z` 标签，将补丁号加一。日常构建选 `test`，包版本追加 `~test<运行编号>.<重试序号>`。测试范围通过 iOS 9 和 10 的检查后，选择 `system` 生成候选包。版本和 SHA-256 见构建摘要。
+工作流读取当前提交历史中版本最高的 `yozora-vX.Y.Z` 标签，将补丁号加一。日常构建选 `yozora-test`，包版本追加 `~test<运行编号>.<重试序号>`。测试范围通过 iOS 9 和 10 的检查后，选择 `yozora-system` 生成候选包。版本和 SHA-256 见构建摘要。
 
 使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建与包版本对应的带注释标签 `yozora-vX.Y.Z`，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
 
