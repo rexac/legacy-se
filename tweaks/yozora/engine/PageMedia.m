@@ -107,7 +107,16 @@
 }
 
 - (void)floatVideo {
-    if (_candidate) [self present:_candidate fullscreen:NO];
+    YZMediaPlayer *player = _candidate;
+    if (!player) return;
+    AVPlayerLayer *layer = (AVPlayerLayer *)player.videoLayer;
+    AVAsset *asset = layer.player.currentItem.asset;
+    if (_openInHost && [asset isKindOfClass:AVURLAsset.class] &&
+        _openInHost(((AVURLAsset *)asset).URL)) {
+        [player pause];
+        return;
+    }
+    [self present:player fullscreen:NO];
 }
 
 - (void)present:(YZMediaPlayer *)player fullscreen:(BOOL)fullscreen {

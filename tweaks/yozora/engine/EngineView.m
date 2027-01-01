@@ -703,7 +703,29 @@ static char previewKey;
     [self updatePopup];
     yozora_media_request request;
     while (yozora_core_take_media(_core, &request)) {
-        if (!_media) _media = [[LSPageMedia alloc] initWithPage:_page allowFloating:_previews != nil];
+        if (!_media) {
+            _media = [[LSPageMedia alloc] initWithPage:_page allowFloating:_previews != nil];
+            __weak LSEngineView *weakView = self;
+            _media.openInHost = ^BOOL(NSURL *stream) {
+                LSEngineView *view = weakView;
+                NSURL *url = view.URL;
+                if (!([url.host isEqual:@"m.youtube.com"] || [url.host isEqual:@"www.youtube.com"]) ||
+                    !view.scriptMessage || ![view.handlerNames containsObject:@"VideoHandler"] ||
+                    ![stream.host isEqual:@"127.0.0.1"]) return NO;
+                // Keep the signed source and its request headers inside the stream proxy.
+                NSMutableDictionary *message = [@{
+                    @"msgId": @"get", @"src": stream.absoluteString, @"title": view.title ?: @"",
+                    @"referer": url.absoluteString, @"isMainFrame": @YES, @"autoPlay": @1,
+                    @"videoEnable": @YES, @"video": @YES, @"cues": @[]
+                } mutableCopy];
+                view.scriptMessage(@"VideoHandler", [message copy], url, view.documentOrigin, YES);
+                message[@"msgId"] = @"play";
+                message[@"autoPlay"] = @0;
+                if (!view.scriptMessage) return NO;
+                view.scriptMessage(@"VideoHandler", [message copy], url, view.documentOrigin, YES);
+                return YES;
+            };
+        }
         [_media handleRequest:&request];
     }
     [_page advanceFlingAtTime:link.timestamp];
