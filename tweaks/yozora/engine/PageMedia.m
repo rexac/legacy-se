@@ -15,6 +15,8 @@
     UIButton *_play;
     BOOL _fullscreen;
     BOOL _layersChanged;
+    BOOL _trace;
+    CFTimeInterval _nextSample;
 }
 
 - (UIButton *)button:(NSString *)title action:(SEL)action {
@@ -32,6 +34,7 @@
     if (self) {
         _page = page;
         _players = [NSMutableDictionary dictionary];
+        _trace = [NSProcessInfo.processInfo.environment[@"SE_MEDIA_TRACE"] boolValue];
         if (floating) _floatButton = [self button:@"悬窗" action:@selector(floatVideo)];
     }
     return self;
@@ -39,6 +42,8 @@
 
 - (void)handleRequest:(const yozora_media_request *)request {
     NSNumber *key = @(request->id);
+    if (_trace)
+        NSLog(@"SEMedia: %u command %d %.2f", request->id, request->command, request->value);
     YZMediaPlayer *player = _players[key];
     if (request->command == YOZORA_MEDIA_OPEN || request->command == YOZORA_MEDIA_CLOSE) {
         if (player && player == _presented) [self dismiss];
@@ -64,6 +69,12 @@
     _layersChanged = NO;
     if (_presented.failed) [self dismiss];
     NSArray *players = _players.allValues;
+    if (_trace && CACurrentMediaTime() >= _nextSample) {
+        _nextSample = CACurrentMediaTime() + 2;
+        for (YZMediaPlayer *player in players)
+            NSLog(@"SEMedia: %u state %d %d %.2f %.2f", player.mediaID, player.playing,
+                  player.buffering, player.position, player.bufferedEnd);
+    }
     [_page showMediaPlayers:players excluding:_presented.mediaID];
     if (_presented) {
         [CATransaction begin];
@@ -79,7 +90,7 @@
     CGRect best = CGRectZero;
     for (YZMediaPlayer *player in players) {
         CALayer *layer = player.videoLayer;
-        if (!player.playing || !layer.superlayer) continue;
+        if ((!player.playing && !player.buffering) || !layer.superlayer) continue;
         CGRect rect = CGRectIntersection(host.bounds, [layer convertRect:layer.bounds toLayer:host.layer]);
         if (rect.size.width < 140 || rect.size.height < 80) continue;
         if (rect.size.width * rect.size.height > best.size.width * best.size.height) {
@@ -91,7 +102,7 @@
         [_floatButton removeFromSuperview];
         return;
     }
-    _floatButton.frame = CGRectMake(best.origin.x + 6, best.origin.y + 6, 48, 32);
+    _floatButton.frame = CGRectMake(best.origin.x + 6, CGRectGetMidY(best) - 16, 48, 32);
     if (!_floatButton.superview) [host addSubview:_floatButton];
 }
 

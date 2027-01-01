@@ -104,13 +104,20 @@ void LSBindHandlers(WKWebView *view, LSEngineView *page) {
         // Notify Alook's own player when WebCore resolves an HTTP source.
         // Blob URLs stay in the document that owns their MediaSource.
         [page addUserScript:
-            @"document.addEventListener('loadedmetadata',function(event){"
+            @"(function(){"
+             "function notify(event){"
              "const v=event.target;"
-             "if(!(v instanceof HTMLVideoElement)||!/^https?:\\/\\//i.test(v.currentSrc))return;"
+             "if(!event.isTrusted||!(v instanceof HTMLVideoElement)||!/^https?:\\/\\//i.test(v.currentSrc))return;"
+             "const play=event.type==='play';"
+             "if(play&&(v.muted||v.autoplay||v.paused))return;"
              "window.webkit.messageHandlers.VideoHandler.postMessage({"
-             "msgId:'get',src:v.currentSrc,title:document.title,referer:location.href,"
-             "isMainFrame:window===top,autoPlay:1,videoEnable:true,video:true,cues:[]});"
-             "},true);"
+             "msgId:play?'play':'get',src:v.currentSrc,title:document.title,referer:location.href,"
+             "isMainFrame:window===top,autoPlay:play?0:1,videoEnable:true,video:true,cues:[]});"
+             "if(play)v.pause();"
+             "}"
+             "document.addEventListener('loadedmetadata',notify,true);"
+             "document.addEventListener('play',notify,true);"
+             "})();"
               atEnd:NO mainFrameOnly:NO];
     }
     page.handlerNames = registered.allKeys;
