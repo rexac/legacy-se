@@ -1,0 +1,92 @@
+#!/bin/sh
+set -e
+
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+BUNDLE_SRC="/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle"
+BUNDLE_DEST="/System/Library/Carrier Bundles/iPhone/ChinaTelecom_USIM_cn.bundle"
+OVERLAY_SRC="/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist"
+OVERLAY_DIR="/private/var/mobile/Library/Carrier Bundles/Overlay"
+OVERLAY_DEST="$OVERLAY_DIR/device+carrier+46011+N69AP+50.0.plist"
+PREF_DIR="/private/var/mobile/Library/Preferences"
+DYLIB_DIR="/var/stash/_.ioxH0C/DynamicLibraries"
+
+# Versions <= 1.0.7 shipped a hardcoded QMI profile tweak. The signed 50.0
+# carrier bundle now lets CommCenter create the IMS profile natively, so remove
+# that legacy tweak during an upgrade.
+rm -f "$DYLIB_DIR/ctlte_ims.dylib" "$DYLIB_DIR/ctlte_ims.plist" \
+      "$DYLIB_DIR/ctlte_ims.dylib.off_diag" "$DYLIB_DIR/ctlte_ims.plist.off_diag" 2>/dev/null || true
+
+# Install the complete signed 50.0 base bundle + final carrier/override files.
+rm -rf "$BUNDLE_DEST"
+cp -a "$BUNDLE_SRC" "$BUNDLE_DEST"
+chown -R 0:0 "$BUNDLE_DEST"
+chmod -R u+rwX,go+rX "$BUNDLE_DEST"
+
+# Clear helper-managed carrier caches/links so CommCenterMobileHelper rebuilds
+# the complete merged overlay from the installed 50.0 bundle.
+rm -rf "/private/var/mobile/Library/Carrier Bundles"
+rm -rf "/private/var/mobile/Library/Carrier Bundle.bundle"
+rm -f "$PREF_DIR/com.apple.carrier.plist"
+rm -f "$PREF_DIR/com.apple.carrier.default.plist"
+rm -f "$PREF_DIR/com.apple.operator.plist"
+
+/usr/bin/killall -9 CommCenter 2>/dev/null || true
+
+# Wait for the helper to regenerate the overlay and preference symlink.
+i=0
+while [ "$i" -lt 25 ]; do
+    [ -e "$OVERLAY_DEST" ] && [ -e "$PREF_DIR/com.apple.carrier.plist" ] && break
+    /bin/sleep 1
+    i=$((i + 1))
+done
+
+# Fallback: install the complete archived overlay if the helper did not finish.
+fallback=0
+if [ ! -e "$OVERLAY_DEST" ] || [ ! -e "$PREF_DIR/com.apple.carrier.plist" ]; then
+    fallback=1
+    mkdir -p "$OVERLAY_DIR"
+    chown -R mobile:mobile "/private/var/mobile/Library/Carrier Bundles"
+    cp "$OVERLAY_SRC" "$OVERLAY_DEST"
+    chown mobile:mobile "$OVERLAY_DEST"
+    chmod 644 "$OVERLAY_DEST"
+    ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.carrier.plist"
+    ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.operator.plist"
+    chown -h mobile:mobile "$PREF_DIR/com.apple.carrier.plist" "$PREF_DIR/com.apple.operator.plist"
+fi
+
+if [ ! -e "$PREF_DIR/com.apple.operator.plist" ]; then
+    ln -sf "$OVERLAY_DEST" "$PREF_DIR/com.apple.operator.plist"
+    chown -h mobile:mobile "$PREF_DIR/com.apple.operator.plist"
+fi
+
+if [ -e "/System/Library/Carrier Bundles/iPhone/46011" ] && [ ! -e "/private/var/mobile/Library/Carrier Bundle.bundle" ]; then
+    ln -sf "/System/Library/Carrier Bundles/iPhone/46011" "/private/var/mobile/Library/Carrier Bundle.bundle"
+    chown -h mobile:mobile "/private/var/mobile/Library/Carrier Bundle.bundle"
+fi
+
+# Refresh the mobile cfprefsd cache for com.apple.carrier/StatusBarImages.
+if [ -x "/usr/share/ctlte_ims_fix/ctlte_setstatusbar" ]; then
+    /usr/share/ctlte_ims_fix/ctlte_setstatusbar "CHN-CT" "中国电信" >/dev/null 2>&1 || true
+fi
+
+if [ "$fallback" = "1" ]; then
+    /usr/bin/killall -9 CommCenter 2>/dev/null || true
+fi
+
+# Remember the current carrier target so the event-driven swap watcher does
+# not run during/just after a normal installation. Normalize /private/var to
+# /var so the watcher's spelling-insensitive state comparison matches.
+/bin/readlink "$PREF_DIR/com.apple.carrier.plist" 2>/dev/null | /bin/sed 's#^/private/var/#/var/#' > /var/root/.ctlte_ims_fix_last_target 2>/dev/null || true
+
+# Load the launchd WatchPaths job (event-driven, no polling loop).
+if [ -f /Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist ]; then
+    launchctl unload /Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist >/dev/null 2>&1 || true
+    launchctl load -w /Library/LaunchDaemons/com.ctlte.imsfix.swapwatch.plist >/dev/null 2>&1 || true
+fi
+
+# Refresh SpringBoard's carrier/status-bar cache (respring, never a reboot).
+/usr/bin/killall -9 SpringBoard 2>/dev/null || true
+
+echo "ctlte_ims_fix installed. Wait 1-3 minutes for LTE/IMS registration."
+echo "If the device sticks on 'No Service', toggle Airplane Mode once and wait."
+exit 0
