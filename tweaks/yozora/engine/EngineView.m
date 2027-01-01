@@ -8,6 +8,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WKError.h>
 #import <WebKit/WKWebView.h>
+#import <WebKit/WKBackForwardList.h>
 #include "webgl/yozora_gl.h"
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
