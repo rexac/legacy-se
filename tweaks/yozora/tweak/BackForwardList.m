@@ -22,6 +22,17 @@ static char historyKey;
 @implementation LSHistoryItem
 @end
 
+// Alook bridges backList and forwardList to [WKBackForwardListItem] when
+// saving a tab. Keep the proxy's own storage and WebKit snapshot guards.
+@interface LSAlookHistoryItem : LSHistoryItem
+@end
+
+@implementation LSAlookHistoryItem
+- (BOOL)isKindOfClass:(Class)cls {
+    return cls == WKBackForwardListItem.class || [super isKindOfClass:cls];
+}
+@end
+
 @interface LSHistory : NSObject
 @property(nonatomic, strong) NSMutableArray<LSHistoryItem *> *items;
 @property(nonatomic) NSUInteger current;
@@ -58,6 +69,8 @@ void LSAttachHistory(WKWebView *view, LSEngineView *page) {
     LSHistory *history = [LSHistory new];
     history.items = [NSMutableArray array];
     objc_setAssociatedObject(view.backForwardList, &historyKey, history, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL alook = [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"];
+    Class itemClass = alook ? LSAlookHistoryItem.class : LSHistoryItem.class;
     __weak LSEngineView *pending = page;
     // Keep the previous document and its history visible until WebCore commits.
     page.hidden = YES;
@@ -67,7 +80,7 @@ void LSAttachHistory(WKWebView *view, LSEngineView *page) {
             NSUInteger keep = items.count ? history.current + 1 : 0;
             [items removeObjectsInRange:NSMakeRange(keep, items.count - keep)];
             if (items.count == count) [items removeObjectAtIndex:0];
-            LSHistoryItem *item = [LSHistoryItem new];
+            LSHistoryItem *item = [itemClass new];
             item.initialURL = initial;
             [items addObject:item];
         }
