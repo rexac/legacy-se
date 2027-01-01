@@ -17,7 +17,11 @@ if (len(blocks) != 2 or blocks[0].strip() != '#include "YozoraMetal.h"'
 cpu = metal.sub("", source)
 if "yozora_metal" in cpu or "SkSurfaces::Raster(" not in cpu:
     raise SystemExit("Expected the upstream Skia CPU renderer.")
-raster.write_text(cpu)
+# Keep text at native resolution on narrow Retina screens during a fling.
+wide = "scene->width >= 768 && scene->scale == 2.0f"
+if cpu.count(wide) != 1:
+    raise SystemExit("Review the upstream scrolling resolution policy.")
+raster.write_text(cpu.replace(wide, "scene->scale == 2.0f"))
 
 for patch in ("HostNavigation.patch", "PrivateSession.patch"):
     subprocess.run(["git", "apply", "--no-index", "--exclude=core/yozora_navigation.c", engine / patch], check=True)

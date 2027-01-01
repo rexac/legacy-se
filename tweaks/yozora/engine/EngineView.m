@@ -381,6 +381,12 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     LSEngineView *_popup;
     UINavigationBar *_popupBar;
     __weak LSPagePicker *_picker;
+    NSCache<NSUUID *, UIView *> *_previews;
+    UIView *_swipe;
+    UIView *_slidingPage;
+    UIView *_underPage;
+    BOOL _backward;
+    BOOL _waitingForPaint;
 }
 
 + (BOOL)prepareJavaScriptBeforeUIApplication {
@@ -444,6 +450,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     [self addSubview:_page];
     // Alook's original scroll view is a sibling of the replacement page.
     if (!popupCore && [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) {
+        _previews = [NSCache new];
+        _previews.countLimit = 2;
         UIPanGestureRecognizer *history = [[UIPanGestureRecognizer alloc]
             initWithTarget:self action:@selector(swipeHistory:)];
         history.maximumNumberOfTouches = 1;
@@ -475,7 +483,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if (gesture.delegate != self) return [super gestureRecognizerShouldBegin:gesture];
-    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:_page];
+    if (_swipe || _popup || _picker) return NO;
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:self];
     if (fabs(velocity.x) <= 2 * fabs(velocity.y)) return NO;
     return velocity.x > 0 ? self.canGoBack : self.canGoForward;
 }
@@ -485,33 +494,129 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     return [other.view isDescendantOfView:_page];
 }
 
-- (void)swipeHistory:(UIPanGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded || !self.window || _popup || _picker) return;
-    CGPoint delta = [gesture translationInView:_page];
-    if (fabs(delta.x) < MAX(60, CGRectGetWidth(_page.bounds) * 0.25) ||
-        fabs(delta.x) <= 2 * fabs(delta.y)) return;
+// Key previews by the actual history entry, including repeated visits to one URL.
+- (WKBackForwardList *)hostHistory {
+    UIView *host = self.superview;
+    return [host isKindOfClass:NSClassFromString(@"WKWebView")] ? ((WKWebView *)host).backForwardList : nil;
+}
 
-    // Route through the host so navigation policy and history callbacks run.
+static char previewKey;
+
+- (void)rememberCurrentPage {
+    WKBackForwardListItem *item = self.hostHistory.currentItem;
+    if (!item || !self.window || self.hidden) return;
+    UIView *preview = [_page snapshotViewAfterScreenUpdates:NO];
+    if (!preview) return;
+    NSUUID *key = objc_getAssociatedObject(item, &previewKey) ?: NSUUID.UUID;
+    objc_setAssociatedObject(item, &previewKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [_previews setObject:preview forKey:key];
+}
+
+- (void)clearSwipe {
+    [_swipe removeFromSuperview];
+    _slidingPage = nil;
+    _underPage = nil;
+    _swipe = nil;
+    _waitingForPaint = NO;
+}
+
+- (void)positionSwipe:(CGFloat)progress {
+    CGFloat width = self.bounds.size.width;
+    CGFloat offset = _backward ? progress : 1 - progress;
+    _slidingPage.transform = CGAffineTransformMakeTranslation(width * offset, 0);
+    _underPage.transform = CGAffineTransformMakeTranslation(-width * 0.25 * (1 - offset), 0);
+}
+
+- (void)beginSwipe {
+    WKBackForwardList *history = self.hostHistory;
+    id item = _backward ? history.backItem : history.forwardItem;
+    NSUUID *key = item ? objc_getAssociatedObject(item, &previewKey) : nil;
+    UIView *destination = key ? [_previews objectForKey:key] : nil;
+    if (!destination) {
+        destination = [[UIView alloc] initWithFrame:self.bounds];
+        destination.backgroundColor = _page.backgroundColor ?: self.backgroundColor;
+    }
+    UIView *current = [_page snapshotViewAfterScreenUpdates:NO];
+    if (!current) return;
+    _swipe = [[UIView alloc] initWithFrame:self.bounds];
+    _swipe.userInteractionEnabled = NO;
+    _swipe.backgroundColor = self.backgroundColor;
+    _slidingPage = _backward ? current : destination;
+    _underPage = _backward ? destination : current;
+    for (UIView *page in @[_underPage, _slidingPage]) {
+        page.transform = CGAffineTransformIdentity;
+        page.frame = self.bounds;
+        page.layer.shadowOpacity = 0;
+        [_swipe addSubview:page];
+    }
+    _slidingPage.layer.shadowPath = [UIBezierPath bezierPathWithRect:self.bounds].CGPath;
+    _slidingPage.layer.shadowOffset = CGSizeMake(-2, 0);
+    _slidingPage.layer.shadowRadius = 6;
+    _slidingPage.layer.shadowOpacity = 0.22;
+    [self addSubview:_swipe];
+}
+
+- (void)swipeHistory:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        _backward = [gesture velocityInView:self].x > 0;
+        if (!UIAccessibilityIsReduceMotionEnabled()) [self beginSwipe];
+    }
+    CGPoint delta = [gesture translationInView:self];
+    CGFloat distance = _backward ? delta.x : -delta.x;
+    CGFloat width = MAX(1, self.bounds.size.width);
+    CGFloat progress = MIN(1, MAX(0, distance / width));
+    if (gesture.state == UIGestureRecognizerStateBegan || gesture.state == UIGestureRecognizerStateChanged) {
+        [self positionSwipe:progress];
+        return;
+    }
+    BOOL complete = gesture.state == UIGestureRecognizerStateEnded && self.window && !_popup && !_picker &&
+        distance >= MAX(60, width * 0.25) && distance > 2 * fabs(delta.y) &&
+        (_backward ? self.canGoBack : self.canGoForward);
+    UIView *overlay = _swipe;
+    if (overlay) {
+        [UIView animateWithDuration:0.12 + 0.16 * (complete ? 1 - progress : progress)
+                              delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ [self positionSwipe:complete ? 1 : 0]; }
+                         completion:^(BOOL finished) {
+            if (self->_swipe != overlay) return;
+            if (!complete || !self->_pending) {
+                [self clearSwipe];
+                return;
+            }
+            self->_waitingForPaint = YES;
+            // Never leave a preview covering a stalled navigation.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                if (self->_swipe == overlay) [self clearSwipe];
+            });
+        }];
+    }
+    if (!complete) return;
+    // The snapshots animate independently while the host authorizes the load.
     UIView *host = self.superview;
     if ([host isKindOfClass:NSClassFromString(@"WKWebView")]) {
         WKWebView *view = (WKWebView *)host;
-        if (delta.x > 0 && view.canGoBack) [view goBack];
-        if (delta.x < 0 && view.canGoForward) [view goForward];
+        if (_backward) [view goBack];
+        else [view goForward];
     } else if ([host isKindOfClass:UIWebView.class]) {
         UIWebView *view = (UIWebView *)host;
-        if (delta.x > 0 && view.canGoBack) [view goBack];
-        if (delta.x < 0 && view.canGoForward) [view goForward];
+        if (_backward) [view goBack];
+        else [view goForward];
     }
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    if (!self.window) {
+        [self clearSwipe];
+        [_previews removeAllObjects];
+    }
     _link.paused = !self.window;
     if (_core) yozora_core_set_suspended(_core, !self.window);
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (_swipe && !CGSizeEqualToSize(_swipe.bounds.size, self.bounds.size)) [self clearSwipe];
     _page.frame = self.bounds;
     if (_popup) {
         _popupBar.frame = CGRectMake(0, 0, self.bounds.size.width, 44);
@@ -595,6 +700,7 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     yozora_scene *scene = yozora_core_take_scene(_core);
     if (scene) {
         [_page showScene:scene];
+        if (_waitingForPaint && !_pending) [self clearSwipe];
         yozora_scene_release(scene);
     } else [_page syncScrollOffset];
     if (!_popup && !_picker) {
@@ -648,7 +754,10 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         NSInteger code = event == LSCancel ? NSURLErrorCancelled : NetworkError(error);
         failure = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
     }
-    if (event == LSHostStart || event == LSPageStart) _pending = YES;
+    if (event == LSHostStart || event == LSPageStart) {
+        if (_previews) [self rememberCurrentPage];
+        _pending = YES;
+    }
     if (event == LSCommit) _documentOrigin = origin;
     if (failure || event == LSFinish) _pending = NO;
     // A successful VM start alone does not exercise generated page code.
