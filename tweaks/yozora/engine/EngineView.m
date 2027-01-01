@@ -7,6 +7,7 @@
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WKError.h>
+#import <WebKit/WKWebView.h>
 #include "webgl/yozora_gl.h"
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
@@ -228,7 +229,7 @@ static BOOL StartEngine(void) {
 - (void)dealloc { LSReleaseStore(handle); }
 @end
 
-@interface LSEngineView () <YZPageViewDelegate>
+@interface LSEngineView () <YZPageViewDelegate, UIGestureRecognizerDelegate>
 - (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
 - (BOOL)acceptsGeneration:(uint64_t)generation;
@@ -441,6 +442,15 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     _page.core = _core;
     _page.delegate = self;
     [self addSubview:_page];
+    // Alook's original scroll view is a sibling of the replacement page.
+    if (!popupCore && [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) {
+        UIPanGestureRecognizer *history = [[UIPanGestureRecognizer alloc]
+            initWithTarget:self action:@selector(swipeHistory:)];
+        history.maximumNumberOfTouches = 1;
+        history.cancelsTouchesInView = NO;
+        history.delegate = self;
+        [_page addGestureRecognizer:history];
+    }
     _target = [LSFrameTarget new];
     _target.view = self;
     LSObserve(_core, NavigationChanged, (__bridge_retained void *)_target);
@@ -460,6 +470,37 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         LSRemoveHandlers(_core);
         LSUnobserve(_core);
         yozora_core_destroy_async(_core);
+    }
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    if (gesture.delegate != self) return [super gestureRecognizerShouldBegin:gesture];
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:_page];
+    if (fabs(velocity.x) <= 2 * fabs(velocity.y)) return NO;
+    return velocity.x > 0 ? self.canGoBack : self.canGoForward;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+        shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return [other.view isDescendantOfView:_page];
+}
+
+- (void)swipeHistory:(UIPanGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded || !self.window || _popup || _picker) return;
+    CGPoint delta = [gesture translationInView:_page];
+    if (fabs(delta.x) < MAX(60, CGRectGetWidth(_page.bounds) * 0.25) ||
+        fabs(delta.x) <= 2 * fabs(delta.y)) return;
+
+    // Route through the host so navigation policy and history callbacks run.
+    UIView *host = self.superview;
+    if ([host isKindOfClass:NSClassFromString(@"WKWebView")]) {
+        WKWebView *view = (WKWebView *)host;
+        if (delta.x > 0 && view.canGoBack) [view goBack];
+        if (delta.x < 0 && view.canGoForward) [view goForward];
+    } else if ([host isKindOfClass:UIWebView.class]) {
+        UIWebView *view = (UIWebView *)host;
+        if (delta.x > 0 && view.canGoBack) [view goBack];
+        if (delta.x < 0 && view.canGoForward) [view goForward];
     }
 }
 
