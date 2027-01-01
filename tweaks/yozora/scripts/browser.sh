@@ -14,10 +14,11 @@ sed "s/BUILD_NUMBER/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT/" "$adapter/tests/Bro
 "${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 -dynamiclib -install_name @rpath/BrowserUI.dylib \
     "$adapter/tests/"*.m -framework UIKit -framework Foundation -framework WebKit -framework SafariServices \
     -framework CoreFoundation -framework CoreGraphics -o "$app/Frameworks/BrowserUI.dylib"
-"$IOS_BIN/ldid" -S "$app/Frameworks/BrowserUI.dylib"
+sign=(python3 "$GITHUB_WORKSPACE/.github/scripts/sign-ios.py")
+"${sign[@]}" "$app/Frameworks/BrowserUI.dylib"
 "${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/launcher/Main.m" \
     -framework UIKit -framework Foundation -o "$app/Browser"
-"$IOS_BIN/ldid" -S"$adapter/tests/Browser.entitlements" "$app/Browser"
+"${sign[@]}" "$app" --entitlements "$adapter/tests/Browser.entitlements"
 (
     cd "$base"
     zip -qr "$GITHUB_WORKSPACE/dist/Browser.ipa" Payload

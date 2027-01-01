@@ -17,7 +17,6 @@ sdk = Path(os.environ['IOS_SDK'])
 cc = toolchain/'clang'
 otool = toolchain/'otool'
 nm = toolchain/'nm'
-ldid = toolchain/'ldid'
 build=Path(args.build_dir).resolve();out=Path(args.output).resolve()
 build.mkdir(parents=True,exist_ok=True);out.mkdir(parents=True,exist_ok=True)
 staging=build/'package';app=staging/'Payload/LegacyCodex.app'
@@ -117,19 +116,8 @@ for resource in ('Info.plist', 'UIViewController-launch.nib', 'launch-view-view.
     if not (launch/resource).is_file():
         sys.exit('Missing launch screen resource: ' + resource)
 shutil.copy2(build/'compiler-rt-LICENSE.txt', app)
-entitlements = source/'Entitlements.plist'
-run([ldid, '-Hsha1', '-Hsha256', '-S' + str(entitlements), app])
-signed = run([ldid, '-e', executable], capture_output=True).stdout
-if plistlib.loads(signed) != plistlib.loads(entitlements.read_bytes()):
-    sys.exit('Unexpected Retro entitlements')
-signature = run([ldid, '-h', executable], capture_output=True, text=True).stdout
-for expected in ('Identifier=' + info['CFBundleIdentifier'], 'CandidateCDHash sha1=', 'CandidateCDHash sha256='):
-    if expected not in signature:
-        sys.exit('Missing signature field: ' + expected)
-manifest = plistlib.loads((app/'_CodeSignature/CodeResources').read_bytes())
-for name, entry in manifest['files2'].items():
-    if 'hash2' in entry and hashlib.sha256((app/name).read_bytes()).digest() != entry['hash2']:
-        sys.exit('Signed resource mismatch: ' + name)
+run([sys.executable, ROOT.parents[1]/'.github/scripts/sign-ios.py', app,
+     '--entitlements', source/'Entitlements.plist'])
 package_name="-".join(info["CFBundleDisplayName"].split())
 ipa=out/f"{package_name}-{info['CFBundleShortVersionString']}-ios{MINIMUM_OS.split('.')[0]}-arm64-adhoc.ipa"
 temporary=ipa.with_suffix('.ipa.tmp')

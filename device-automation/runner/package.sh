@@ -48,10 +48,10 @@ for binary in "$app/LegacySE-Runner" "$tests/LegacySE"; do
     "$IOS_BIN/otool" -L "$binary" | grep -F '@rpath/XCTest.framework/XCTest'
 done
 
-sign=("$IOS_BIN/ldid" -Hsha1 -Hsha256)
-"${sign[@]}" -STap.entitlements "$output/se-tap"
-"${sign[@]}" -S "$tests"
-"${sign[@]}" -SRunner.entitlements "$app"
+sign=(python3 "$GITHUB_WORKSPACE/.github/scripts/sign-ios.py")
+"${sign[@]}" "$output/se-tap" --entitlements Tap.entitlements
+"${sign[@]}" "$tests"
+"${sign[@]}" "$app" --entitlements Runner.entitlements
 for binary in "$app/LegacySE-Runner" "$tests/LegacySE" "$output/se-tap"; do
     "$IOS_BIN/lipo" "$binary" -verify_arch arm64
     "$IOS_BIN/otool" -l "$binary" > "$scratch/load-commands"
@@ -60,18 +60,6 @@ for binary in "$app/LegacySE-Runner" "$tests/LegacySE" "$output/se-tap"; do
         awk -v minimum="$minimum_os" '$1 == "version" && $2 == minimum {found=1} END {exit !found}'
 done
 
-python3 - "$IOS_BIN/ldid" "$output/se-tap" "$app/LegacySE-Runner" <<'PY'
-import plistlib
-import subprocess
-import sys
-from pathlib import Path
-
-ldid, tap, runner = sys.argv[1:]
-for binary, expected in [(tap, 'Tap.entitlements'), (runner, 'Runner.entitlements')]:
-    actual = plistlib.loads(subprocess.check_output([ldid, '-e', binary]))
-    if actual != plistlib.loads(Path(expected).read_bytes()):
-        raise SystemExit(f'Unexpected entitlements for {binary}')
-PY
 cd "$scratch"
 zip -qr "$output/LegacySE-Runner.ipa" Payload
 cd "$output"
