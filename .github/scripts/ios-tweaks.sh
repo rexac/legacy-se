@@ -46,9 +46,4 @@ package() (
     cat "$1.deb.sha256"
 )
 
-if [[ "$COMPONENT" == both ]]; then
-    package ctlte-ims-fix
-    package airdrop-fix
-else
-    package "$COMPONENT"
-fi
+package "$COMPONENT"

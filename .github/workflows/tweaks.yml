@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       component:
-        description: Tweak（both 选择 AirDrop 和 VoLTE）
+        description: Tweak
         type: choice
         required: true
         default: yozora
-        options: [yozora, airdrop-fix, ctlte-ims-fix, both]
+        options: [yozora, airdrop-fix, ctlte-ims-fix]
       scope:
         description: Yozora · 加载范围
         type: choice
