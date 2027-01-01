@@ -100,6 +100,19 @@ void LSBindHandlers(WKWebView *view, LSEngineView *page) {
               mainFrameOnly:script.isForMainFrameOnly];
     }
     NSDictionary *registered = [Registrations(controller) copy];
+    if (registered[@"VideoHandler"] && [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) {
+        // Notify Alook's own player when WebCore resolves an HTTP source.
+        // Blob URLs stay in the document that owns their MediaSource.
+        [page addUserScript:
+            @"document.addEventListener('loadedmetadata',function(event){"
+             "const v=event.target;"
+             "if(!(v instanceof HTMLVideoElement)||!/^https?:\\/\\//i.test(v.currentSrc))return;"
+             "window.webkit.messageHandlers.VideoHandler.postMessage({"
+             "msgId:'get',src:v.currentSrc,title:document.title,referer:location.href,"
+             "isMainFrame:window===top,autoPlay:1,videoEnable:true,video:true,cues:[]});"
+             "},true);"
+              atEnd:NO mainFrameOnly:NO];
+    }
     page.handlerNames = registered.allKeys;
     page.scriptMessage = nil;
     if (!registered.count) return;
