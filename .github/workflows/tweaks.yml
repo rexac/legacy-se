@@ -1,0 +1,58 @@
+name: AirDrop & VoLTE
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Component
+        type: choice
+        required: true
+        default: both
+        options: [both, airdrop-fix, ctlte-ims-fix]
+  push:
+    tags: ['airdrop-fix-v*', 'ctlte-ims-fix-v*']
+
+permissions:
+  contents: read
+
+concurrency: tweaks-${{ github.ref }}-${{ inputs.component }}
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: build/ios-kit
+          key: ios-kit-x64-v1-${{ hashFiles('tweaks/yozora/upstream.lock') }}
+      - name: Compile, sign and verify packages
+        env:
+          COMPONENT: ${{ inputs.component }}
+        run: bash .github/scripts/ios-tweaks.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tweaks-arm64
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Publish the approved package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/release-tweak.sh

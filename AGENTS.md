@@ -7,3 +7,11 @@
 - Retro 验收通过后推送带注释的 retro-v* 标签，注释首行使用 `retro-run=<运行编号> sha256=<IPA SHA-256>`。发布作业校验同一份安装包后自动上传 Releases。
 - [Yozora](tweaks/yozora/) 按 engine、tweak、tests、scripts 分目录维护，根目录保留说明、许可和上游锁文件。引擎直接使用 sqmrak/yozora 的上游源码和构建脚本。系统目标为越狱 iOS 9 和 10 ARM64。发布前检查网页接管、登录与会话隔离、开关和卸载恢复。
 - 凭据交给本机凭据助手或 GitHub Actions Secrets。公开文档用具体操作和结果说明功能。清理工作流每天自动清理旧的失败、取消和清理记录，每个工作流保留最近十次运行。
+
+## AirDrop 与中国电信 VoLTE
+
+[AirDrop](tweaks/airdrop-fix/) 和 [VoLTE](tweaks/ctlte-ims-fix/) 的源仓库分别合并自 `2ca2e70` 和 `aca9ddf`。两个目录随普通克隆获取。使用 `git log 2ca2e70 -- src/airdrop_legacy.c` 或 `git log aca9ddf -- packaging/swap_recover.sh` 查阅合并前的历史。原 AirDrop 标签以 `airdrop-fix-` 为前缀。
+
+1. 手动运行 [AirDrop & VoLTE](.github/workflows/tweaks.yml)。[构建脚本](.github/scripts/ios-tweaks.sh) 读取 Yozora 的工具链和 SDK 锁定值。修改组件版本时同步检查打包脚本和 Debian 元数据。
+2. 从 `tweaks-arm64` 取对应的 DEB 与 SHA-256。AirDrop 检查持续可见、双向传输和锁屏恢复，VoLTE 检查驻网、呼入呼出和换卡恢复。记录运行 ID、提交及包摘要。
+3. 通过后在构建提交创建带注释的 `airdrop-fix-vX.Y.Z` 或 `ctlte-ims-fix-vX.Y.Z` 标签，首行写 `tweaks-run=<运行 ID> sha256=<对应 DEB 的 SHA-256>`。推送该标签后，[发布脚本](.github/scripts/release-tweak.sh) 核对工作流、提交、包名、版本和摘要，上传同一份 DEB 与校验文件。

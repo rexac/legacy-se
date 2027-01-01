@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build and install the tweak on one device over SSH.
+# Install the tweak on one device over SSH.
 # Usage: ./deploy.sh <ssh-port> [host]
 set -e
 cd "$(dirname "$0")"
@@ -7,9 +7,8 @@ cd "$(dirname "$0")"
 PORT=${1:?usage: $0 <ssh-port> [host]}
 HOST=${2:-root@127.0.0.1}
 PASS="${DEVICE_PASS:-}"
-DEB=dist/airdrop_legacy_1.5.13_iphoneos-arm.deb
-
-python3 tools/make_deb.py
+DEB=dist/airdrop-fix.deb
+[ -f "$DEB" ] || { echo "Place the downloaded package in $DEB" >&2; exit 1; }
 
 SSHPASS_BIN=""
 for p in sshpass "$HOME/Legacy-iOS-Kit/bin/macos/sshpass"; do

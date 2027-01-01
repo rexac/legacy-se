@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 PKG_ID = "com.ctlte.imsfix"
 ARCH = "iphoneos-arm"
 OUT_NAME = f"ctlte_ims_fix_{VERSION}_{ARCH}.deb"
@@ -104,8 +104,8 @@ def main():
     carrier = ROOT / "carrier" / "ChinaTelecom_USIM_cn_carrier.plist"
     override = ROOT / "carrier" / "ChinaTelecom_USIM_cn_overrides_N69.plist"
     overlay = ROOT / "carrier" / "device+carrier+46011+N69AP+50.0.plist"
-    setstatusbar = ROOT / "prebuilt" / "ctlte_setstatusbar"
-    syncprefs = ROOT / "prebuilt" / "ctlte_syncprefs"
+    setstatusbar = ROOT / "build" / "ctlte_setstatusbar"
+    syncprefs = ROOT / "build" / "ctlte_syncprefs"
     stock_tar = ROOT / "carrier" / "ChinaTelecom_USIM_cn_24.0_stock.tar"
     swap_recover = ROOT / "packaging" / "swap_recover.sh"
     swapwatch_plist = ROOT / "packaging" / "com.ctlte.imsfix.swapwatch.plist"

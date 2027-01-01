@@ -2,7 +2,7 @@
 
 iOS 9.3.4（13G35）iPhone SE 第一代 / iPhone8,4（N69AP）、中国电信 4G、基带 `13.00.00` 的 VoLTE 配置修复与换卡自动恢复包。
 
-> 适用前提：设备已越狱并保留 hacktivation，已安装 MobileSubstrate；`chinasnow.ccpatch.plist` 必须保持**只注入 `CommCenter`**，不要加入 `CommCenterRootHelper`。本包不再安装任何改写 QMI profile 的 tweak；IMS 承载由 CommCenter 使用正确签名的 50.0 运营商配置原生创建。
+适用设备已越狱并安装 MobileSubstrate，使用原项目的激活环境。`chinasnow.ccpatch.plist` 的注入范围为 `CommCenter`。
 
 ## 根因与方案
 
@@ -25,7 +25,7 @@ carrier/
   ChinaTelecom_USIM_cn_carrier.plist          carrier.plist（最终配置，无旧签名键）
   ChinaTelecom_USIM_cn_overrides_N69.plist    overrides_N69.plist（最终配置，无旧签名键）
   device+carrier+46011+N69AP+50.0.plist       helper 兼容的完整 merged overlay
-prebuilt/
+prebuilt/                             历史版本工具，供备用 SSH 脚本使用
   ctlte_setstatusbar                  状态栏名称缓存刷新工具
   ctlte_syncprefs                     carrier/operator 偏好同步工具
 packaging/
@@ -72,23 +72,13 @@ b5c2add56dc5ee77670db943845f4439cb5946789c15b18c45c012eeea7f25a4  carrier/ChinaT
 c63d81041ea1453c7c3b0bbb3bdf435b9f57a7b7909f202debd36850218c9694  carrier/ChinaTelecom_USIM_cn_24.0_stock.tar
 ```
 
-## 构建 deb
+## 构建与安装
 
-构建不依赖主机上的 `dpkg-deb`：
+在 GitHub Actions 的 [AirDrop & VoLTE](../../.github/workflows/tweaks.yml) 中选择 `main` 和 `ctlte-ims-fix`。Ubuntu 从 `src/` 编译并签名两个 ARM64 工具，随后打包运营商配置和换卡恢复服务。工作流解包并逐字节核对两个工具。版本号由 `tools/build_deb.py` 维护。
 
-```sh
-cd ctlte_ims_fix
-./build_deb.sh
-# 输出：dist/ctlte_ims_fix_1.0.8_iphoneos-arm.deb
-```
+从 [Releases](https://github.com/rexac/legacy-se/releases) 下载 `ctlte-ims-fix.deb` 和对应的 `.sha256` 文件。可用 Zebra 或 Filza 安装，也可在设备上执行 `dpkg -i /var/tmp/ctlte-ims-fix.deb`。
 
-设备上安装（Zebra/Filza 安装，或 SSH 执行）：
-
-```sh
-/usr/bin/dpkg -i /var/tmp/ctlte_ims_fix_1.0.8_iphoneos-arm.deb
-```
-
-deb 包 ID 为 `com.ctlte.imsfix`，版本 `1.0.8`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。包含：
+deb 包 ID 为 `com.ctlte.imsfix`，版本 `1.0.9`，依赖 `mobilesubstrate` 与 `firmware (>= 9.0)`。包含：
 
 - `/usr/share/ctlte_ims_fix/ChinaTelecom_USIM_cn.bundle`（带官方签名的 50.0 base + 最终 carrier/override）
 - `/usr/share/ctlte_ims_fix/device+carrier+46011+N69AP+50.0.plist`（完整 merged overlay 兜底）
@@ -111,7 +101,7 @@ deb 包 ID 为 `com.ctlte.imsfix`，版本 `1.0.8`，依赖 `mobilesubstrate` �
 `deploy.sh` 通过 SSH 操作已越狱设备，默认连接 `root@127.0.0.1:2222`。会先备份设备现有文件到 `/var/root/ctlte_ims_fix_backup/<时间戳>/`，并拒绝在 `chinasnow.ccpatch.plist` 含 `CommCenterRootHelper` 时继续。
 
 ```sh
-cd ctlte_ims_fix
+cd tweaks/ctlte-ims-fix
 
 # 从 iOS 9.3.4 原厂 24.0 bundle 恢复干净基线（不会自动部署；需要时再执行 deploy）
 ./deploy.sh restore-stock /path/to/bundle_24.0_original.tar
@@ -153,20 +143,6 @@ carrier/device+carrier+46011+N69AP+50.0.plist
 - 修改运营商配置后热重载：`killall -9 CommCenter`；如重启后偶发无服务，开关一次飞行模式并等待 1–3 分钟恢复驻网。
 - 不要修改/删除 `com.apple.commcenter.device_specific_nobackup.plist` 整体；不要 `killall cfprefsd`。
 
-## 本机号码说明
+## 维护
 
-仓库不包含任何真实手机号码、ICCID、IMSI、IMEI 或设备 UDID。
-
-在设备本地，如果 SIM 卡 EF_MSISDN 为空，可通过 CFPreferences（`_wireless` 身份）向 `/var/wireless/Library/Preferences/com.apple.commcenter.plist` 写入网络侧已识别的 MDN 字段，涉及键名：
-
-```text
-PhoneNumber
-CDMANetworkPhoneNumber
-CDMANetworkPhoneNumberICCID
-```
-
-这些值属于设备/SIM 本地数据，不应提交到仓库或日志。
-
-## 交接
-
-完整诊断记录、回退文件和日志归档位于仓库外的交接目录；本仓库只保留可复现的源码、最终配置、构建和打包脚本。
+从仓库根目录运行 `git log aca9ddf -- packaging/swap_recover.sh` 查看换卡恢复逻辑的演进。发布流程见 [维护入口](../../AGENTS.md)。检查范围包括电信驻网、呼入振铃与接听、呼出通话和换卡恢复。

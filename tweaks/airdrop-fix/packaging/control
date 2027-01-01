@@ -1,11 +1,8 @@
 Package: com.airdroplegacy.fix
 Name: AirDrop Legacy Fix
-Version: 1.5.13
+Version: 1.5.14
 Architecture: iphoneos-arm
-Description: Makes iOS 9/10 AirDrop work with modern iOS and macOS.
- The tweak makes sharingd use its generated self-signed certificate instead of an
- expired Apple ID certificate and accepts legacy AirDrop peers. Put the helper at
- /Library/MobileSubstrate/DynamicLibraries/airdrop_legacy.dylib.
+Description: Improve AirDrop discovery and AWDL scanning on iOS 9 and 10.
 Maintainer: local
 Author: local
 Section: Tweaks
