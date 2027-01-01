@@ -314,12 +314,52 @@ async def https_navigation(device, lines, pid, tap, point, reference, stages):
     return frame
 
 
+async def check_playback(lines, pid, directory):
+    # Ignore the restored tab until the new document has committed.
+    committed = False
+    positions = []
+    player = None
+    async with asyncio.timeout(75):
+        async for line in lines:
+            if not isinstance(line, str) or f"[{pid}]" not in line:
+                continue
+            if line.rstrip().endswith("LegacySE: WK document committed"):
+                committed = True
+                positions.clear()
+                continue
+            if not committed:
+                continue
+            match = re.search(r"SEMedia: (\d+) state (\d) (\d) (\d+\.\d+) ", line)
+            if not match:
+                continue
+            media_id, playing, buffering, seconds = match.groups()
+            if playing != "1" or buffering != "0":
+                if player == media_id:
+                    positions.clear()
+                continue
+            position = float(seconds)
+            if player != media_id or (positions and not 0 < position - positions[-1] <= 5):
+                positions.clear()
+            player = media_id
+            positions.append(position)
+            if len(positions) >= 16 and position - positions[0] >= 30:
+                with private_file(directory / "playback.json") as output:
+                    output.write(json.dumps({"positions": positions}).encode("ascii") + b"\n")
+                print("Alook played continuously for at least 30 seconds.")
+                return
+    raise RuntimeError("Media log ended before playback advanced for 30 seconds.")
+
+
 async def check_https(device, args, pid, tap, document_requests):
     reference = await snapshot(device)
     if address_keyboard(reference) != "numbers":
         raise RuntimeError("The address keyboard changed.")
     async with SyslogService(device) as log:
         lines = log.watch()
+        if args.youtube:
+            await tap(GO, reference)
+            await check_playback(lines, pid, args.directory)
+            return
         if args.reject_certificate:
             async with https_check.certificate_check(device, args.ssh_control, count=1):
                 await navigation_events(lines, pid, tap, GO, reference, ["WK redirect decision=1", "WK load failed"])
@@ -574,7 +614,8 @@ async def check_address(device, args, pid=None):
     ) as (events, document_requests):
         if pid is None and (args.restart or args.compare):
             await check_display(device)
-            pid = await launch_app(device, "alook", args.restart)
+            environment = {"SE_MEDIA_TRACE": "1"} if args.youtube else None
+            pid = await launch_app(device, "alook", args.restart, environment=environment)
             # Alook can present a temporary address bar while restoring the last tab.
             await asyncio.sleep(4)
         observed = []
@@ -747,6 +788,7 @@ if __name__ == "__main__":
     navigation = parser.add_mutually_exclusive_group()
     parser.add_argument("--tabs", action="store_true", help="Cycle Alook tabs before each history swipe")
     navigation.add_argument("--history", action="store_true", help="Swipe back and forward twice in Alook")
+    navigation.add_argument("--youtube", metavar="VIDEO_ID", help="Check 30 seconds of continuous playback")
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
     navigation.add_argument("--https-redirect", action="store_true", help="Verify an explicit redirect to https://example.org/")
@@ -766,7 +808,7 @@ if __name__ == "__main__":
                 or not port.isdecimal() or len(port) > 5 or not 1024 <= int(port) <= 65535):
             parser.error("Use --lan with a Mac interface such as en0 and a port from 1024 to 65535.")
         if (not options.tap_helper or options.scheme or options.reload or options.restore_switch
-                or options.https_redirect or options.reject_certificate):
+                or options.https_redirect or options.reject_certificate or options.youtube is not None):
             parser.error("Use --lan with --tap-helper and an HTTP address-bar check.")
     if options.restore_switch and (not options.ssh_control or options.compare or options.scheme or options.tap_helper
                                    or options.restart or options.reload or options.system or options.user_agent):
@@ -792,6 +834,11 @@ if __name__ == "__main__":
                             or options.system or options.user_agent):
         parser.error("Use --history with --restart, --tap-helper and the default Yozora User-Agent.")
     options.https_target = None
+    if options.youtube is not None:
+        if (not re.fullmatch(r"[A-Za-z0-9_-]{11}", options.youtube)
+                or options.menu_refresh or options.compare or options.jit_fallback):
+            parser.error("Use --youtube with an 11-character video ID and a fresh playback check.")
+        options.https_target = f"https://m.youtube.com/watch?v={options.youtube}".encode("ascii")
     if options.https_redirect:
         options.https_target = b"https://example.org/"
     if options.reject_certificate:

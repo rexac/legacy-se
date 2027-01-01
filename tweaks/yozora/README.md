@@ -15,6 +15,14 @@
 | [tests](tests/) | 使用系统 API 的独立测试应用 |
 | [scripts](scripts/) | 上游同步预检、交叉编译与打包 |
 
+## Alook 视频
+
+普通 HTTP(S) 视频直链交给 Alook 原生播放器。YouTube 移动版和桌面版优先使用网站直接提供的视频流，避免 MediaSource 更新播放列表时反复重建播放器。
+
+视频播放时，点画面左侧的「悬窗」即可在当前网页内拖动视频。点「暂停」或「播放」控制进度，点「返回」将画面放回网页原位。切走标签页时，页内悬窗关闭并暂停播放。
+
+[PageMedia.m](engine/PageMedia.m) 在网页和悬窗间移动同一个视频图层。[MediaPlayback.patch](engine/MediaPlayback.patch) 适配上游播放器及流代理。
+
 ## 引擎构建
 
 在 Actions 选择 **Tweaks → Run workflow → main → yozora-test**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。

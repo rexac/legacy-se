@@ -354,12 +354,12 @@ async def display_status(device):
             print(category, *stamps[-3:])
 
 
-async def launch_app(device, app, restart):
+async def launch_app(device, app, restart, *, environment=None):
     await require_developer_image(device)
     async with DvtProvider(device) as dvt, ProcessControl(dvt) as processes:
         try:
             async with asyncio.timeout(25):
-                return await processes.launch(APPS[app], kill_existing=restart)
+                return await processes.launch(APPS[app], kill_existing=restart, environment=environment)
         except TimeoutError:
             raise RuntimeError(f"Timed out waiting for SpringBoard to launch {app}.") from None
         except DTXProtocolError as error:

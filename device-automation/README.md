@@ -199,6 +199,14 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 ## Alook
 
+在初代 SE 竖屏上开启 Yozora，使用 Alook 默认移动模式和英文键盘。选择一条能自动播放、时长超过 30 秒的公开视频，将链接中 `v=` 后的 11 位视频 ID 传给以下命令。
+
+```sh
+python alook.py /tmp/alook-video --restart --youtube "$VIDEO_ID" --tap-helper ./se-tap "$SHA256" --ssh-control "$SOCKET"
+```
+
+脚本重启 Alook，为本次进程开启 `SE_MEDIA_TRACE`，从 USB 回环页跳转到 YouTube。网页提交后，程序按进程和播放器编号检查连续播放时间。播放进度连续增长至少 30 秒后，`playback.json` 保存以秒为单位的采样序列。暂停、缓冲或进度跳变时重新计时。
+
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
 使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡，将导航回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
