@@ -1,5 +1,5 @@
 name: IPA
-run-name: IPA · ${{ inputs.release_tag || inputs.component || github.ref_name }}
+run-name: IPA · ${{ inputs.component || github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -10,10 +10,6 @@ on:
         required: true
         default: retro
         options: [retro, se-browser, ui-tests-ios9, ui-tests-ios10]
-      release_tag:
-        description: Retro · 重新发布已有的 retro-v* 标签（构建时留空）
-        type: string
-        required: false
   push:
     tags: ['retro-v*']
 
@@ -22,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.component != 'retro' || inputs.release_tag == '')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency: ipa-${{ inputs.component }}
@@ -58,12 +54,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: >-
-      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component == 'retro' && inputs.release_tag != '')
-    env:
-      RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-    concurrency: publish-${{ inputs.release_tag || github.ref_name }}
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    concurrency: publish-${{ github.ref_name }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -81,8 +73,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^retro-v[0-9][a-zA-Z0-9.+-]*$ ]]
-          tag_ref="refs/tags/$RELEASE_TAG"
+          [[ "$GITHUB_REF_NAME" =~ ^retro-v[0-9][a-zA-Z0-9.+-]*$ ]]
+          tag_ref="refs/tags/$GITHUB_REF_NAME"
           test "$(git cat-file -t "$tag_ref")" = tag
           annotation=$(git for-each-ref --format='%(contents:subject)' "$tag_ref")
           [[ "$annotation" =~ ^retro-run=([0-9]+)\ sha256=([a-f0-9]{64})$ ]]
@@ -90,9 +82,7 @@ jobs:
           digest=${BASH_REMATCH[2]}
           commit=$(git rev-parse "$tag_ref^{commit}")
           git merge-base --is-ancestor "$commit" HEAD
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          fi
+          test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
             jq -e --arg commit "$commit" --arg repository "$GITHUB_REPOSITORY" '
               (.path == ".github/workflows/ipa.yml" or .path == ".github/workflows/retro.yml") and
@@ -118,6 +108,6 @@ jobs:
           sha256sum -c ./*.ipa.sha256
           printf '%s  %s\n' "$TESTED_DIGEST" ./*.ipa | sha256sum -c -
           minimum_os=$(jq -er '.minimumOSVersion | select(test("^[0-9]+[.][0-9]+$"))' build-report.json)
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --notes "Ad hoc signed ARM64 IPA for iOS ${minimum_os} and later. Install it on a device that supports ad hoc packages." \
             ./*.ipa ./*.ipa.sha256 build-report.json

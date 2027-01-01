@@ -32,6 +32,6 @@
 
 客户端代码位于 `ios/`。Ubuntu 24.04 使用锁定的 iOS 工具链和 SDK 交叉编译应用，缓存 Merman 静态库，生成最低系统版本为 iOS 9.0 的 ARM64 IPA。启动页资源 `LaunchScreen.storyboardc` 来自 Retro 构建 41（Actions 52323154659）。修改启动页时，同步更新编译资源和 `tools/build-ipa.py` 中的源码摘要。SocketRocket、iosMath、pulldown-cmark 和 Mermaid 渲染器的许可证随包保留。
 
-在 GitHub 的 **Actions → IPA → Run workflow** 选择 `main` 和 `retro`，将 `release_tag` 留空，从构建归档 `retro-ipa` 取待验收包。在运行 iOS 9.3.4 的第一代 iPhone SE 上检查安装启动、登录、线程与流式回复、Markdown 与 Mermaid、键盘开合及旋转、文件共享和附件上传。验收通过后，将带注释的 `retro-v*` 标签指向构建提交。注释首行填写 `retro-run=<Actions 运行 ID> sha256=<IPA SHA-256>`。推送标签后，GitHub Actions 自动校验并发布该次构建的 IPA 和校验文件。
+在 GitHub 的 **Actions → IPA → Run workflow** 选择 `main` 和 `retro`，从构建归档 `retro-ipa` 取待验收包。在运行 iOS 9.3.4 的第一代 iPhone SE 上检查安装启动、登录、线程与流式回复、Markdown 与 Mermaid、键盘开合及旋转、文件共享和附件上传。验收通过后，将带注释的 `retro-v*` 标签指向构建提交。注释首行填写 `retro-run=<Actions 运行 ID> sha256=<IPA SHA-256>`。推送标签后，GitHub Actions 自动校验并发布该次构建的 IPA 和校验文件。
 
 在 iOS 9 和 iOS 10 上，通过 Finder 或 iTunes 的文件共享将文件添加到 Retro，然后在文件面板点「上传文件」，或在消息中点「添加附件 → 选择文件」。在 iOS 11 及以上，这两个入口打开系统文件选择器。
