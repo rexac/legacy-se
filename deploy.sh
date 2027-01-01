@@ -112,7 +112,10 @@ if [[ -n "$SSH_PASSWORD" ]]; then
         echo "ERROR: sshpass not found; set SSHPASS_BIN or SSH_PASSWORD=''" >&2
         exit 1
     fi
-    SSH_CMD=("$SSHPASS_BIN" -p "$SSH_PASSWORD" ssh "${SSH_OPTS[@]}" "$SSH_TARGET")
+    run_sshpass() {
+        SSHPASS="$SSH_PASSWORD" "$SSHPASS_BIN" -e "$@"
+    }
+    SSH_CMD=(run_sshpass ssh "${SSH_OPTS[@]}" "$SSH_TARGET")
 else
     SSH_CMD=(ssh "${SSH_OPTS[@]}" "$SSH_TARGET")
 fi
