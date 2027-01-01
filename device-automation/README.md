@@ -201,7 +201,7 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
-使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，每次核对目标页面的回调并写入 `events.json`。
+使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡，将导航回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
 
 加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
 

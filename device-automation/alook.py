@@ -14,7 +14,7 @@ import secrets
 import sys
 from uuid import UUID, uuid4
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 from browser import check_previous_window, current_report, preflight
 from device import APPS, DvtProvider, ProcessControl, SyslogService, device_script, launch_app, private_file, usb_device
@@ -77,11 +77,12 @@ async def lan_endpoints(device, args):
 
 @asynccontextmanager
 async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
-                  https_target=None, lan=None, loopback_port=PORT):
+                  https_target=None, lan=None, loopback_port=PORT, extra_html=b""):
     host, port, peer = lan or ("127.0.0.1", 0, None)
     address = f"{host}:{port if lan else loopback_port}"
     session = secrets.token_hex(16)
     page = (PAGE + NAVIGATE if run_id else PAGE).replace(b"SESSION", session.encode("ascii"))
+    page += extra_html
     if navigate:
         page = page.replace(b"report('tap')", b"location.assign('/" + session.encode("ascii") + b"/next')")
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
@@ -414,12 +415,60 @@ async def open_scheme(device, args):
             print(f"Alook load and navigation OK ({engine}).")
 
 
+def motion_page(label, color):
+    style = f"<style>body{{background:{color};font:13px/22px Helvetica}}</style>"
+    row = f"<div>{label} 1234567890 ABC abc iOS Retina</div>"
+    return (style + row * 420).encode("ascii")
+
+
+async def capture_drag(device, tap, points):
+    frame = await snapshot(device)
+    if not test_button(frame):
+        raise RuntimeError("Alook history test page disappeared.")
+    frames = [frame]
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(tap(points, frame))
+        await asyncio.sleep(0.29)
+        for _ in range(12):
+            frames.append(await snapshot(device))
+    await asyncio.sleep(1.2)
+    frames.append(await snapshot(device))
+    return frames
+
+
+def check_transition(frames, direction):
+    # Count the mint and yellow page backgrounds along a horizontal scanline.
+    samples = []
+    for data in frames:
+        with Image.open(BytesIO(data)) as image:
+            rgb = image.convert("RGB")
+            row = [rgb.getpixel((x, 490)) for x in range(0, 640, 4)]
+            samples.append((sum(g > r + 20 for r, g, b in row), sum(r > b + 30 for r, g, b in row)))
+    if not any(min(sample) >= 5 for sample in samples):
+        raise RuntimeError(f"No overlapping pages during {direction}.")
+    if samples[-1][0 if direction == "back" else 1] < 100:
+        raise RuntimeError(f"Unexpected page after {direction}.")
+
+
+def check_scroll(frames):
+    # Five identical 44-pixel lines keep the same edge energy at every scroll offset.
+    contrast = []
+    for data in frames:
+        with Image.open(BytesIO(data)) as image:
+            area = image.crop((60, 800, 580, 1020)).convert("L")
+            edges = ImageChops.difference(area, ImageChops.offset(area, 1, 0))
+            contrast.append(ImageStat.Stat(edges).rms[0])
+    if test_button(frames[-1]) or min(contrast) < contrast[0] * 0.85:
+        raise RuntimeError("The page did not scroll or text lost contrast during scrolling.")
+    return contrast
+
+
 async def check_history(device, args):
     # Separate ports give each history entry its own callback queue.
     async with (
         asyncio.timeout(180),
-        fixture(device, args.ssh_control) as first,
-        fixture(device, args.ssh_control, loopback_port=PORT + 2) as second,
+        fixture(device, args.ssh_control, extra_html=motion_page("FIRST", "#c5f6ef")) as first,
+        fixture(device, args.ssh_control, loopback_port=PORT + 2, extra_html=motion_page("SECOND", "#fff0c7")) as second,
     ):
         await check_display(device)
         pid = await launch_app(device, "alook", True)
@@ -428,6 +477,12 @@ async def check_history(device, args):
         async with app_taps(device, args, "alook", pid) as tap, capture_session(device):
             for port, (events, requests) in [(PORT, first), (PORT + 2, second)]:
                 frame = await snapshot(device)
+                if not address_bar(frame) and not test_button(frame):
+                    done = await locate_control(frame, "storage")
+                    if done:
+                        await tap(done, frame)
+                        await asyncio.sleep(0.6)
+                        frame = await snapshot(device)
                 if not (address_bar(frame) or test_button(frame)):
                     raise RuntimeError("Expected the Alook address bar or test page.")
                 await tap([0.32, 0.074], frame)
@@ -438,18 +493,18 @@ async def check_history(device, args):
                     raise RuntimeError("Expected a Yozora test page.")
                 await asyncio.sleep(2)
 
+            check_transition(await capture_drag(device, tap, [0.18, 0.55, 0.33, 0.55]), "cancel")
             for start, end, direction, target in [(0.18, 0.82, "back", first), (0.82, 0.18, "forward", second)] * 2:
-                frame = await snapshot(device)
-                if not test_button(frame):
-                    raise RuntimeError("Alook history test page disappeared.")
                 if not first[0].empty() or not second[0].empty():
                     raise RuntimeError("Unexpected page callback before swipe.")
-                await tap([start, 0.55, end, 0.55], frame)
+                check_transition(await capture_drag(device, tap, [start, 0.55, end, 0.55]), direction)
                 event = await asyncio.wait_for(target[0].get(), 10)
                 if event != "load-modern":
                     raise RuntimeError(f"Unexpected {direction} callback: {event}")
                 callbacks.append([direction, event])
-                await asyncio.sleep(2)
+            contrast = check_scroll(await capture_drag(device, tap, [0.52, 0.78, 0.52, 0.23]))
+            with private_file(args.directory / "contrast.json") as output:
+                output.write(json.dumps(contrast).encode("ascii") + b"\n")
         with private_file(args.directory / "events.json") as output:
             output.write(json.dumps(callbacks, indent=2).encode("ascii") + b"\n")
         print(f"Alook on iOS {device.product_version}: two back/forward cycles OK.")
