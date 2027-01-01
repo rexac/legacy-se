@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${GITHUB_WORKSPACE:?Run the Yozora workflow}"
+: "${GITHUB_WORKSPACE:?Select yozora in Tweaks}"
 adapter="$GITHUB_WORKSPACE/tweaks/yozora"
 source "$adapter/upstream.lock"
 base="$GITHUB_WORKSPACE/build"

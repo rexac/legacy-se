@@ -8,8 +8,13 @@
 - [AirDrop Legacy Fix](tweaks/airdrop-fix/) 改善 iOS 9 和 10 设备的 AirDrop 广播、发现与扫描恢复。
 - [中国电信 VoLTE](tweaks/ctlte-ims-fix/) 为 iOS 9.3.4 的 N69AP 提供 IMS 配置和电信 SIM 换卡恢复。
 
-## 构建插件
+## 手动构建
 
-进入 [AirDrop & VoLTE](https://github.com/rexac/legacy-se/actions/workflows/tweaks.yml)，点 **Run workflow**，选择 `main`。选 `both` 可在同一个 Ubuntu 作业中构建两个包，也可单选 `airdrop-fix` 或 `ctlte-ims-fix`。工作流下载并缓存 iOS 工具链和 SDK，输出 DEB 与 SHA-256。正式安装包在 [Releases](https://github.com/rexac/legacy-se/releases) 按组件发布。
+在 GitHub Actions 打开对应工作流，点 **Run workflow**，选择 `main` 和组件。构建运行在 Ubuntu 24.04，安装包和 SHA-256 随构建归档提供。
 
-维护流程见 [AGENTS.md](AGENTS.md)。
+| 工作流 | 组件 |
+| --- | --- |
+| [Tweaks](https://github.com/rexac/legacy-se/actions/workflows/tweaks.yml) | `yozora`、`airdrop-fix`、`ctlte-ims-fix`。选 `both` 一起构建 AirDrop 和 VoLTE |
+| [IPA](https://github.com/rexac/legacy-se/actions/workflows/ipa.yml) | `retro`、`se-browser`、`ui-tests-ios9`、`ui-tests-ios10` |
+
+Yozora 的 `scope` 和 `version` 见[插件说明](tweaks/yozora/README.md#引擎构建)。构建 IPA 时将 `release_tag` 留空。按组件发布的流程见 [AGENTS.md](AGENTS.md)。

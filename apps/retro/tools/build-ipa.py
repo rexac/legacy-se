@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
-"""Direct Clang/ld build; no xcodebuild, signing account or third-party packages."""
+"""Compile and package Retro with the pinned Linux iOS toolchain."""
 import argparse, hashlib, json, os, plistlib, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
 MINIMUM_OS = '9.0'
 TARGET = 'arm64-apple-ios' + MINIMUM_OS
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
-parser.add_argument('--developer-dir',default=os.environ.get('DEVELOPER_DIR','/Applications/Xcode.app/Contents/Developer'))
-parser.add_argument('--build-dir',default='/tmp/native-codex-direct-build')
-parser.add_argument('--compile-only', action='store_true')
-parser.add_argument('--output',default=str(ROOT/'dist'))
-args=parser.parse_args()
-developer=Path(args.developer_dir)
-toolchain=developer/'Toolchains/XcodeDefault.xctoolchain/usr/bin'
-sdk=developer/'Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk'
-cc=toolchain/'clang';otool=toolchain/'otool';nm=toolchain/'nm'
-for required in [cc,otool,nm,sdk,developer/'usr/bin/ibtool']:
- if not required.exists():parser.error('Missing Apple build tool/SDK: '+str(required))
+parser.add_argument('--build-dir', required=True)
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument('--compile-only', action='store_true')
+mode.add_argument('--package-only', action='store_true')
+parser.add_argument('--output', default=str(ROOT/'dist'))
+args = parser.parse_args()
+toolchain = Path(os.environ['IOS_BIN'])
+sdk = Path(os.environ['IOS_SDK'])
+cc = toolchain/'clang'
+otool = toolchain/'otool'
+nm = toolchain/'nm'
+ldid = toolchain/'ldid'
 build=Path(args.build_dir).resolve();out=Path(args.output).resolve()
 build.mkdir(parents=True,exist_ok=True);out.mkdir(parents=True,exist_ok=True)
 staging=build/'package';app=staging/'Payload/LegacyCodex.app'
@@ -27,33 +28,54 @@ def run(command,**kwargs):return subprocess.run([str(x) for x in command],check=
 objects=[]
 compile_failures=[]
 vendor=ROOT/'vendor/SocketRocket/SocketRocket'
-math=ROOT/'vendor/iosMath/iosMath'
-headers=sorted({str(p.parent) for p in vendor.rglob('*.h')}|{str(vendor.parent)}|{str(p.parent) for p in math.rglob('*.h')})
-for name in ['main.m','LCCompatibility.m','LCLegacyClock.c','LCAppDelegate.m','LCViewController.m','LCIcon.m','LCRichText.m','LCForm.m','LCFolderPicker.m','LCThreadDrawer.m','LCMenu.m','LCState.m','LCTerminal.m','LCPreview.m','LCLogin.m','LCTextEditor.m','LCDiagram.m','LCGoalPanel.m','LCDirectoryView.m','LCDocumentImport.m','LCContextPanel.m','LCSettingsPanel.m','LCWallpaper.m','LCApprovalBanner.m','LCBranchSheet.m']+[str(p) for p in vendor.rglob('*.m')]+[str(p) for p in math.rglob('*.m')]:
- target=build/(Path(name).stem+'.o')
- command=[cc,'-target',TARGET,'-isysroot',sdk,'-I',source,'-fmodules','-fmodules-cache-path='+str(build/'ModuleCache'),'-Werror=unguarded-availability','-Wall','-Wextra','-Wno-unused-parameter','-Os','-c',source/name,'-o',target]+[flag for h in headers for flag in ['-I',h]]
- if name.endswith('.m'):command+=['-include','UIKit/UIKit.h','-fobjc-arc']
- try:
-  run(command)
- except subprocess.CalledProcessError:
-  compile_failures.append(str(name))
- else:
-  objects.append(target)
+# iosMath uses Apple framework modules. Build with the SDK's public headers
+# directly so that Clang does not require Xcode's module cache or overlay.
+math = build/'iosMath'
+if not args.package_only:
+    shutil.copytree(ROOT/'vendor/iosMath/iosMath', math, dirs_exist_ok=True)
+    for header in math.rglob('*.h'):
+        text = header.read_text()
+        if '@import ' in text:
+            header.write_text(re.sub(r'@import (\w+);', r'#import <\1/\1.h>', text))
+headers = sorted({p.parent for p in vendor.rglob('*.h')} | {vendor.parent}
+                 | {p.parent for p in math.rglob('*.h')})
+sources = sorted(p for p in source.glob('*.[mc]') if p.name != 'LCPreviewAudit.m')
+sources += sorted(vendor.rglob('*.m')) + sorted(math.rglob('*.m'))
+sources.append(build/'os_version_check.c')
+clang = [cc, '-target', TARGET, '-B', toolchain, '-isysroot', sdk, '-mlinker-version=253']
+for path in sources:
+    target = build/(path.stem + '.o')
+    objects.append(target)
+    if args.package_only:
+        continue
+    command = [*clang, '-I', source, '-Werror=unguarded-availability', '-Wall', '-Wextra',
+               '-Wno-unused-parameter', '-Os', '-c', path, '-o', target]
+    if path.suffix == '.m':
+        command += ['-include', 'UIKit/UIKit.h', '-fobjc-arc']
+        for header_dir in headers:
+            command += ['-I', header_dir]
+    if path.name == 'os_version_check.c':
+        command += ['-fblocks', '-fvisibility=hidden', '-include', 'stdbool.h']
+    try:
+        run(command)
+    except subprocess.CalledProcessError:
+        compile_failures.append(str(path))
 if compile_failures:
  sys.exit('Could not compile: ' + ', '.join(compile_failures))
 if args.compile_only:
  sys.exit(0)
 executable=app/'LegacyCodex'
-command=[cc,'-target',TARGET,'-isysroot',sdk,*objects,'-fobjc-arc']
-for framework in ['UIKit','Foundation','QuartzCore','CFNetwork','Security','QuickLook','MobileCoreServices','CoreText','CoreGraphics','AVKit','AVFoundation','CoreImage']:command+=['-framework',framework]
+command = [*clang, *objects, '-fobjc-arc', '-Wl,-sdk_version,16.5']
+for framework in ['UIKit','Foundation','CoreFoundation','QuartzCore','CFNetwork','Security','QuickLook','MobileCoreServices','CoreText','CoreGraphics','AVKit','AVFoundation','CoreImage']:command+=['-framework',framework]
 diagrams=ROOT/'vendor/NativeDiagrams/ios-arm64/libnative_codex_diagrams.a'
 assert diagrams.is_file(),'Build the native diagram dependency first: tools/build-native-diagrams.py'
 provenance = json.loads(diagrams.with_name('provenance.json').read_text())
 with diagrams.open('rb') as archive:
  assert hashlib.file_digest(archive, 'sha256').hexdigest() == provenance['sha256'], 'Renderer SHA-256 mismatch'
 command += [diagrams,'-liconv','-lresolv','-Wl,-dead_strip']
-command+=['-licucore','-Wl,-no_fixup_chains','-Wl,-no_adhoc_codesign','-o',executable]
+command += ['-licucore', '-o', executable]
 run(command)
+run([toolchain/'lipo', executable, '-verify_arch', 'arm64'])
 load=run([otool,'-l',executable],capture_output=True,text=True).stdout
 assert re.search(rf'LC_VERSION_MIN_IPHONEOS\s+cmdsize \d+\s+version {re.escape(MINIMUM_OS)}\b',load),'Unexpected iOS deployment target'
 assert 'LC_DYLD_CHAINED_FIXUPS' not in load,'Chained fixups are incompatible with iOS 9'
@@ -85,11 +107,29 @@ icons=source/'Resources/Assets.xcassets/AppIcon.appiconset'
 for size,scale,pt in [(40,2,20),(60,3,20),(58,2,29),(87,3,29),(80,2,40),(120,3,40),(120,2,60),(180,3,60),(76,1,76),(152,2,76),(167,2,83.5)]:
  suffix='' if scale==1 else '@'+str(scale)+'x'
  shutil.copy2(icons/f'icon-{size}.png',app/f'Icon-{pt:g}{suffix}.png')
-environment=dict(os.environ,DEVELOPER_DIR=str(developer))
-run([developer/'usr/bin/ibtool','--compile',app/'LaunchScreen.storyboardc',source/'Resources/LaunchScreen.storyboard','--minimum-deployment-target',MINIMUM_OS,'--target-device','iphone','--target-device','ipad'],env=environment)
-assert (app/'LaunchScreen.storyboardc/Info.plist').is_file(),'Launch screen compilation failed'
-run(['/usr/bin/codesign','--force','--sign','-','--timestamp=none','--digest-algorithm=sha1,sha256','--entitlements',source/'Entitlements.plist',app],capture_output=True,text=True)
-run(['/usr/bin/codesign','--verify','--deep','--strict',app],capture_output=True,text=True)
+# The launch screen is the compiled resource from Retro build 41.
+resources = source/'Resources'
+storyboard = resources/'LaunchScreen.storyboard'
+if hashlib.sha256(storyboard.read_bytes()).hexdigest() != 'ef96e1c0ae56366e2381bc9256922e39ff7fb3a43574fca7dcfdb80b7aeef63d':
+    sys.exit('Refresh LaunchScreen.storyboardc and its source digest together.')
+launch = shutil.copytree(resources/'LaunchScreen.storyboardc', app/'LaunchScreen.storyboardc')
+for resource in ('Info.plist', 'UIViewController-launch.nib', 'launch-view-view.nib'):
+    if not (launch/resource).is_file():
+        sys.exit('Missing launch screen resource: ' + resource)
+shutil.copy2(build/'compiler-rt-LICENSE.txt', app)
+entitlements = source/'Entitlements.plist'
+run([ldid, '-Hsha1', '-Hsha256', '-S' + str(entitlements), app])
+signed = run([ldid, '-e', executable], capture_output=True).stdout
+if plistlib.loads(signed) != plistlib.loads(entitlements.read_bytes()):
+    sys.exit('Unexpected Retro entitlements')
+signature = run([ldid, '-h', executable], capture_output=True, text=True).stdout
+for expected in ('Identifier=' + info['CFBundleIdentifier'], 'CandidateCDHash sha1=', 'CandidateCDHash sha256='):
+    if expected not in signature:
+        sys.exit('Missing signature field: ' + expected)
+manifest = plistlib.loads((app/'_CodeSignature/CodeResources').read_bytes())
+for name, entry in manifest['files2'].items():
+    if 'hash2' in entry and hashlib.sha256((app/name).read_bytes()).digest() != entry['hash2']:
+        sys.exit('Signed resource mismatch: ' + name)
 package_name="-".join(info["CFBundleDisplayName"].split())
 ipa=out/f"{package_name}-{info['CFBundleShortVersionString']}-ios{MINIMUM_OS.split('.')[0]}-arm64-adhoc.ipa"
 temporary=ipa.with_suffix('.ipa.tmp')

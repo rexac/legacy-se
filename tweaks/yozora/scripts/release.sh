@@ -15,7 +15,8 @@ digest=${BASH_REMATCH[2]}
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
     jq -e --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" '
         .head_repository.full_name == $repo and .head_branch == "main" and
-        .head_sha == $commit and .path == ".github/workflows/yozora.yml" and
+        .head_sha == $commit and
+        (.path == ".github/workflows/tweaks.yml" or .path == ".github/workflows/yozora.yml") and
         .event == "workflow_dispatch" and .conclusion == "success"
     '
 gh run download "$run" --name yozora-arm64 --dir dist

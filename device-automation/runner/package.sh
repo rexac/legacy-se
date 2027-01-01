@@ -1,71 +1,79 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
 cd "$(dirname "$0")"
 output=$1
 minimum_os=${2:-10.0}
 case "$minimum_os" in 9.0|10.0) ;; *) exit 2 ;; esac
-runner_build=10
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 app="$scratch/Payload/LegacySE-Runner.app"
 tests="$app/PlugIns/LegacySE.xctest"
 mkdir -p "$tests" "$output"
 
-xcrun --sdk iphoneos clang -target "arm64-apple-ios$minimum_os" -Os -Wall -Wextra -Werror \
-    -Wl,-no_fixup_chains -framework CoreFoundation IOKit.tbd SpringBoardServices.tbd Tap.c -o "$output/se-tap"
-codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 \
-    --entitlements Tap.entitlements "$output/se-tap"
-codesign --verify "$output/se-tap"
-codesign -d --entitlements - --xml "$output/se-tap" > "$scratch/tap.plist"
-python3 - "$scratch/tap.plist" <<'PY'
-import plistlib, sys
+cc=("$IOS_BIN/clang" -target "arm64-apple-ios$minimum_os" -B "$IOS_BIN"
+    -isysroot "$IOS_SDK" -mlinker-version=253 -Wl,-sdk_version,16.5 -Os -Wall -Wextra -Werror)
+"${cc[@]}" -framework CoreFoundation IOKit.tbd SpringBoardServices.tbd Tap.c -o "$output/se-tap"
+
+python3 - "$app" "$tests" "$minimum_os" <<'PY'
 from pathlib import Path
-if plistlib.loads(Path(sys.argv[1]).read_bytes()) != plistlib.loads(Path("Tap.entitlements").read_bytes()):
-    raise SystemExit("The signed tap tool needs the HID dispatch entitlement.")
+import plistlib
+import sys
+
+app, tests, minimum_os = sys.argv[1:]
+for folder, name, kind, suffix in [(app, 'LegacySE-Runner', 'APPL', '.xctrunner'),
+                                    (tests, 'LegacySE', 'BNDL', '')]:
+    info = {
+        'CFBundleIdentifier': 'com.rexac.legacy-se.uitests' + suffix,
+        'CFBundleExecutable': name,
+        'CFBundleName': name,
+        'CFBundlePackageType': kind,
+        'CFBundleShortVersionString': '1.0',
+        'CFBundleVersion': '10',
+        'MinimumOSVersion': minimum_os,
+        'CFBundleSupportedPlatforms': ['iPhoneOS'],
+        'UIDeviceFamily': [1],
+    }
+    if folder == app:
+        info['UIFileSharingEnabled'] = True
+    (Path(folder) / 'Info.plist').write_bytes(plistlib.dumps(info))
 PY
 
-write_info() {
-    local path=$1 name=$2 identifier=$3 type=$4
-    cat > "$path/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>$identifier</string>
-<key>CFBundleExecutable</key><string>$name</string>
-<key>CFBundleName</key><string>$name</string>
-<key>CFBundlePackageType</key><string>$type</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>$runner_build</string>
-<key>MinimumOSVersion</key><string>$minimum_os</string>
-<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
-<key>UIDeviceFamily</key><array><integer>1</integer></array>
-</dict></plist>
-PLIST
-    plutil -lint "$path/Info.plist"
-}
-
-write_info "$app" LegacySE-Runner com.rexac.legacy-se.uitests.xctrunner APPL
-write_info "$tests" LegacySE com.rexac.legacy-se.uitests BNDL
-plutil -insert UIFileSharingEnabled -bool true "$app/Info.plist"
-
 # Link against the XCTest installation on the paired device's developer disk.
-flags=(-target "arm64-apple-ios$minimum_os" -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)"
-       -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework UIKit -framework CoreGraphics
-       -Wl,-no_fixup_chains -Wl,-rpath,/Developer/Library/Frameworks XCTest.tbd)
-xcrun --sdk iphoneos clang "${flags[@]}" Runner.m -o "$app/LegacySE-Runner"
-xcrun --sdk iphoneos clang "${flags[@]}" -bundle Interaction.m -o "$tests/LegacySE"
+flags=(-fobjc-arc -framework Foundation -framework UIKit -framework CoreGraphics
+       -Wl,-rpath,/Developer/Library/Frameworks XCTest.tbd)
+"${cc[@]}" "${flags[@]}" Runner.m -o "$app/LegacySE-Runner"
+"${cc[@]}" "${flags[@]}" -bundle Interaction.m -o "$tests/LegacySE"
 for binary in "$app/LegacySE-Runner" "$tests/LegacySE"; do
-    test "$(xcrun lipo -archs "$binary")" = arm64
-    xcrun otool -L "$binary" | grep -F '@rpath/XCTest.framework/XCTest'
-    xcrun vtool -show-build "$binary" | awk -v minimum="$minimum_os" '$1 ~ /^(version|minos)$/ && $2 == minimum {found=1} END {exit !found}'
+    "$IOS_BIN/otool" -L "$binary" | grep -F '@rpath/XCTest.framework/XCTest'
 done
-codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 "$tests"
-codesign --force --sign - --timestamp=none --digest-algorithm=sha1,sha256 --entitlements Runner.entitlements "$app"
-codesign --verify --deep "$app"
-codesign -d --entitlements - --xml "$app" > "$scratch/signed.plist"
-test "$(plutil -extract get-task-allow raw "$scratch/signed.plist")" = true
+
+sign=("$IOS_BIN/ldid" -Hsha1 -Hsha256)
+"${sign[@]}" -STap.entitlements "$output/se-tap"
+"${sign[@]}" -S "$tests"
+"${sign[@]}" -SRunner.entitlements "$app"
+for binary in "$app/LegacySE-Runner" "$tests/LegacySE" "$output/se-tap"; do
+    "$IOS_BIN/lipo" "$binary" -verify_arch arm64
+    "$IOS_BIN/otool" -l "$binary" > "$scratch/load-commands"
+    grep -q LC_CODE_SIGNATURE "$scratch/load-commands"
+    grep -A3 LC_VERSION_MIN_IPHONEOS "$scratch/load-commands" |
+        awk -v minimum="$minimum_os" '$1 == "version" && $2 == minimum {found=1} END {exit !found}'
+done
+
+python3 - "$IOS_BIN/ldid" "$output/se-tap" "$app/LegacySE-Runner" <<'PY'
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+ldid, tap, runner = sys.argv[1:]
+for binary, expected in [(tap, 'Tap.entitlements'), (runner, 'Runner.entitlements')]:
+    actual = plistlib.loads(subprocess.check_output([ldid, '-e', binary]))
+    if actual != plistlib.loads(Path(expected).read_bytes()):
+        raise SystemExit(f'Unexpected entitlements for {binary}')
+PY
 cd "$scratch"
 zip -qr "$output/LegacySE-Runner.ipa" Payload
 cd "$output"
-shasum -a 256 LegacySE-Runner.ipa > LegacySE-Runner.ipa.sha256
-shasum -a 256 se-tap > se-tap.sha256
+sha256sum LegacySE-Runner.ipa > LegacySE-Runner.ipa.sha256
+sha256sum se-tap > se-tap.sha256

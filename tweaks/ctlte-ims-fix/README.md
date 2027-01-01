@@ -74,7 +74,7 @@ c63d81041ea1453c7c3b0bbb3bdf435b9f57a7b7909f202debd36850218c9694  carrier/ChinaT
 
 ## 构建与安装
 
-在 GitHub Actions 的 [AirDrop & VoLTE](../../.github/workflows/tweaks.yml) 中选择 `main` 和 `ctlte-ims-fix`。Ubuntu 从 `src/` 编译并签名两个 ARM64 工具，随后打包运营商配置和换卡恢复服务。工作流解包并逐字节核对两个工具。版本号由 `tools/build_deb.py` 维护。
+在 GitHub Actions 的 [Tweaks](../../.github/workflows/tweaks.yml) 中选择 `main` 和 `ctlte-ims-fix`。Ubuntu 从 `src/` 编译并签名两个 ARM64 工具，随后打包运营商配置和换卡恢复服务。工作流解包并逐字节核对两个工具。版本号由 `tools/build_deb.py` 维护。
 
 从 [Releases](https://github.com/rexac/legacy-se/releases) 下载 `ctlte-ims-fix.deb` 和对应的 `.sha256` 文件。可用 Zebra 或 Filza 安装，也可在设备上执行 `dpkg -i /var/tmp/ctlte-ims-fix.deb`。
 

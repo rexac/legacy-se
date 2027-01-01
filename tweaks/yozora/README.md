@@ -17,7 +17,7 @@
 
 ## 引擎构建
 
-在 Actions 选择 **Yozora ARM64 → Run workflow → main**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。
+在 Actions 选择 **Tweaks → Run workflow → main → yozora**。构建使用上游的 cctools、iPhoneOS 16.5 SDK 和 LLVM 23，生成面向 iOS 9.0 的 ARM64 动态库。上游清单提供 WebKit、ICU、C++ 运行库和其他依赖的版本及校验值。
 
 - [engine.sh](scripts/engine.sh) 先编译页面视图，再调用上游的依赖和 WebCore 脚本，按上游 CMake 导出的链接顺序生成动态库。
 - [prepare.py](scripts/prepare.py) 在临时检出目录选择 ARM64 库目标，用 UIKit 颜色和中文分享按钮替换独立浏览器的主题与翻译入口。
@@ -39,11 +39,11 @@
 
 - [PrivateSession.cpp](engine/PrivateSession.cpp) 为每个临时 WKWebsiteDataStore 分配独立的 WebCore 会话、内存 Cookie 和 Cache API 存储。首次访问 IndexedDB 时为该容器创建内存数据库，容器及其页面释放后在存储队列关闭连接。[PrivateSession.patch](engine/PrivateSession.patch) 让页面、弹窗和重定向使用同一会话。私密请求跳过 HTTP 磁盘缓存，私密会话存续期间暂停进程的字节码缓存。下载交接仅支持普通页面。
 
-缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。v2.8.0-stable 与上一锁定提交 `28be625b` 的引擎、依赖清单和构建输入一致，工作流可读取上一版缓存。[engine.sh](scripts/engine.sh) 按 Ninja 目标重建整份 YozoraCore 静态库、字体匹配和 Cookie 数据库对象，确保各文件使用同一份输入状态结构。完整命中时直接编译视图、适配器和测试应用，重新链接引擎并打包。
+缓存键来自 [upstream.lock](upstream.lock) 和架构调整脚本。构建按运行库与 ICU、完整依赖、引擎静态库逐阶段复用缓存。v2.8.0-stable 与上一锁定提交 `28be625b` 的引擎、依赖清单和构建输入一致，工作流可读取上一版缓存。[engine.sh](scripts/engine.sh) 按 Ninja 目标重建整份 YozoraCore 静态库、字体匹配和 Cookie 数据库对象，确保各文件使用同一份输入状态结构。完整命中时直接编译视图和适配器，重新链接引擎并打包。
 
 ## 当前测试范围
 
-构建生成 `yozora.deb`、`Browser.ipa`、两份 SHA-256 和 `LegacyEngine.symbols.gz`。符号表首行给出引擎摘要，后续行按地址列出链接符号和长度。分析退出记录时用同一引擎的模块内偏移查找函数。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
+`yozora-arm64` 归档含 `yozora.deb`、SHA-256 和 `LegacyEngine.symbols.gz`。SE Browser 通过 **IPA → se-browser** 独立构建，`se-browser-ipa` 归档含 `Browser.ipa` 和 SHA-256。符号表首行给出引擎摘要，后续行按地址列出链接符号和长度。分析退出记录时用同一引擎的模块内偏移查找函数。安装包依赖 MobileSubstrate 和 PreferenceLoader。手动构建时用 `scope` 选择加载范围。
 
 - `test` 为默认值。[Filter.plist](tweak/Filter.plist) 选中 SE Browser、Alook 和 SafariViewService。Safari 视图按发起应用筛选。
 - `system` 用于两套系统的测试范围检查通过之后。[SystemFilter.plist](tweak/SystemFilter.plist) 选中 UIKit 和 SafariViewService。适配器在应用主进程和 SafariViewService 内接管网页，SpringBoard 走系统路径。
@@ -74,6 +74,6 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 
 ## 发布
 
-在 Actions 手动运行 **Yozora ARM64**。日常构建将 `version` 留空。测试范围通过 iOS 9 和 10 的检查后，选择 `scope=system`，填写 `X.Y.Z` 生成候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
+在 Actions 的 **Tweaks** 中选择 `yozora`。日常构建将 `version` 留空。测试范围通过 iOS 9 和 10 的检查后，选择 `scope=system`，填写 `X.Y.Z` 生成候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
 
 [发布脚本](scripts/release.sh)核对标签、成功运行的提交、包版本和系统范围过滤清单，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。

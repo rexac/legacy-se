@@ -1,16 +1,26 @@
-name: AirDrop & VoLTE
+name: Tweaks
+run-name: Tweaks · ${{ inputs.component || github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
       component:
-        description: Component
+        description: Tweak（both 选择 AirDrop 和 VoLTE）
         type: choice
         required: true
-        default: both
-        options: [both, airdrop-fix, ctlte-ims-fix]
+        default: yozora
+        options: [yozora, airdrop-fix, ctlte-ims-fix, both]
+      scope:
+        description: Yozora · 加载范围
+        type: choice
+        default: test
+        options: [test, system]
+      version:
+        description: Yozora · 候选版本 X.Y.Z（留空生成测试版）
+        type: string
+        required: false
   push:
-    tags: ['airdrop-fix-v*', 'ctlte-ims-fix-v*']
+    tags: ['yozora-v*', 'airdrop-fix-v*', 'ctlte-ims-fix-v*']
 
 permissions:
   contents: read
@@ -18,8 +28,8 @@ permissions:
 concurrency: tweaks-${{ github.ref }}-${{ inputs.component }}
 
 jobs:
-  build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  packages:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component != 'yozora'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -40,6 +50,52 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  yozora:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component == 'yozora'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/webkit.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/DocumentHistory.h', 'tweaks/yozora/engine/PrivateSession.*') }}
+          restore-keys: |
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-embed-
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-full
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-deps
+            yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-runtime
+            ${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') == '9eeb75b95a43652018e3bca8b494ba9947e0193ffaa387a88b7ae351a900f0a5' && 'yozora-b5dab17752192b93be3e6d77cbdebdd23f24083c4565b02963997ddde06f486b-embed-' || '' }}
+          path: &libraries |
+            build/kit
+            build/yozora/build/core/deps/host/tools
+            build/yozora/build/core/deps/sdk
+            build/yozora/build/core/deps/arm64/compiler
+            build/yozora/build/core/deps/arm64/runtime
+            build/yozora/build/core/deps/arm64/icu
+            build/yozora/build/core/deps/arm64/web
+            build/yozora/build/core/deps/arm64/text
+            build/yozora/build/core/webcore-ios/arm64/**/*.a
+      - name: Build Yozora for iOS 9 and 10
+        id: engine
+        env:
+          YOZORA_SCOPE: ${{ inputs.scope }}
+          YOZORA_VERSION: ${{ inputs.version }}
+          EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/webkit.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/DocumentHistory.h', 'tweaks/yozora/engine/PrivateSession.*') }}
+        run: bash tweaks/yozora/scripts/engine.sh
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.engine.outputs.stage != '' }}
+        with:
+          key: yozora-${{ hashFiles('tweaks/yozora/upstream.lock', 'tweaks/yozora/scripts/prepare.py') }}-${{ steps.engine.outputs.stage }}
+          path: *libraries
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yozora-arm64
+          path: dist/
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'push' && !github.event.deleted
     runs-on: ubuntu-24.04
@@ -55,4 +111,8 @@ jobs:
       - name: Publish the approved package
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/release-tweak.sh
+        run: |
+          case "$GITHUB_REF_NAME" in
+            yozora-v*) bash tweaks/yozora/scripts/release.sh ;;
+            *) bash .github/scripts/release-tweak.sh ;;
+          esac

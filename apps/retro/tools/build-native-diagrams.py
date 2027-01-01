@@ -13,10 +13,16 @@ if revision!=COMMIT:raise SystemExit('Merman revision differs; use a dedicated c
 shutil.copy2(ROOT/'native-diagrams/lib.rs',build/'lib.rs')
 lock=ROOT/'native-diagrams/Cargo.lock'
 if lock.exists():shutil.copy2(lock,build/'Cargo.lock')
-env=dict(os.environ);env.setdefault('CARGO_HOME','/tmp/native-rust-cargo');env.setdefault('RUSTUP_HOME','/tmp/native-rustup');env.setdefault('CARGO_BUILD_JOBS','4');env['DEVELOPER_DIR']='/Applications/Xcode.app/Contents/Developer'
-if args.target=='aarch64-apple-ios':env['IPHONEOS_DEPLOYMENT_TARGET']='10.0';env['SDKROOT']=env['DEVELOPER_DIR']+'/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk'
-else:env['SDKROOT']=env['DEVELOPER_DIR']+'/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk'
-cargo=Path(env['CARGO_HOME'])/'bin/cargo';command=[str(cargo),'build','--manifest-path',str(build/'Cargo.toml'),'--target',args.target,'--release']
+env = dict(os.environ)
+env.setdefault('CARGO_BUILD_JOBS', '4')
+if args.target == 'aarch64-apple-ios':
+    env['IPHONEOS_DEPLOYMENT_TARGET'] = '10.0'
+if not env.get('SDKROOT'):
+    sdk = 'iphoneos' if args.target == 'aarch64-apple-ios' else 'macosx'
+    env['SDKROOT'] = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
+cargo = 'cargo'
+command = [cargo, 'rustc', '--lib', '--crate-type', 'staticlib', '--manifest-path',
+           str(build/'Cargo.toml'), '--target', args.target, '--release']
 if lock.exists():command.append('--locked')
 subprocess.run(command,env=env,check=True)
 shutil.copy2(build/'Cargo.lock',lock)

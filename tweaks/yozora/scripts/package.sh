@@ -54,22 +54,6 @@ EOF
     -o "$out/Adapter.dylib"
 "$YOZORA_TC/ldid" -S "$out/Adapter.dylib"
 
-app="$base/Payload/Browser.app"
-mkdir -p "$app/Frameworks"
-cp app/launch/LaunchImage-Portrait-320x568@2x.png "$app/"
-cp "$adapter/tests/SessionCheck.js" "$app/"
-sed "s/BUILD_NUMBER/$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT/" "$adapter/tests/Browser.plist" > "$app/Info.plist"
-"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 -dynamiclib -install_name @rpath/BrowserUI.dylib \
-    "$adapter/tests/"*.m -framework UIKit -framework Foundation -framework WebKit -framework SafariServices \
-    -framework CoreFoundation -framework CoreGraphics -o "$app/Frameworks/BrowserUI.dylib"
-"$YOZORA_TC/ldid" -S "$app/Frameworks/BrowserUI.dylib"
-"${cc[@]}" -fobjc-arc -Wl,-sdk_version,16.5 "$adapter/tests/launcher/Main.m" \
-    -framework UIKit -framework Foundation -o "$app/Browser"
-"$YOZORA_TC/ldid" -S"$adapter/tests/Browser.entitlements" "$app/Browser"
-(
-    cd "$base"
-    zip -qr "$GITHUB_WORKSPACE/dist/Browser.ipa" Payload
-)
 finish_package() {
     local dist="$GITHUB_WORKSPACE/dist"
     dpkg-deb --root-owner-group -Zgzip -z6 --build "$package" "$dist/yozora.deb"
@@ -77,6 +61,5 @@ finish_package() {
     test "$(dpkg-deb --field yozora.deb Package)" = com.rexac.legacy-se.yozora
     test "$(dpkg-deb --field yozora.deb Version)" = "$version"
     dpkg-deb --contents yozora.deb
-    sha256sum Browser.ipa > Browser.ipa.sha256
     sha256sum yozora.deb > yozora.deb.sha256
 }

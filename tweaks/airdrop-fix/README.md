@@ -20,7 +20,7 @@
 
 ## 构建和维护
 
-在 [AirDrop & VoLTE](../../.github/workflows/tweaks.yml) 工作流中选择 `main` 和 `airdrop-fix`。Ubuntu 上的 `build.sh` 编译 ARM64 动态库并签名，`tools/make_deb.py` 将动态库、注入范围和维护脚本打包。发布流程见 [维护入口](../../AGENTS.md)。
+在 [Tweaks](../../.github/workflows/tweaks.yml) 工作流中选择 `main` 和 `airdrop-fix`。Ubuntu 上的 `build.sh` 编译 ARM64 动态库并签名，`tools/make_deb.py` 将动态库、注入范围和维护脚本打包。发布流程见 [维护入口](../../AGENTS.md)。
 
 `deploy.sh` 从组件的 `dist/airdrop-fix.deb` 读取下载的包。USB 转发就绪后，可在本目录运行 `./deploy.sh <SSH端口> [主机]`。默认目标为本机回环地址，SSH 支持密钥或交互认证。
 

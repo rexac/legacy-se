@@ -1,65 +1,70 @@
-name: Retro IPA
+name: IPA
+run-name: IPA · ${{ inputs.release_tag || inputs.component || github.ref_name }}
 
 on:
   workflow_dispatch:
     inputs:
+      component:
+        description: IPA
+        type: choice
+        required: true
+        default: retro
+        options: [retro, se-browser, ui-tests-ios9, ui-tests-ios10]
       release_tag:
-        description: 'Publish an existing tested retro-v* tag using the current release workflow'
-        required: false
+        description: Retro · 重新发布已有的 retro-v* 标签（构建时留空）
         type: string
+        required: false
   push:
-    tags:
-      - 'retro-v*'
+    tags: ['retro-v*']
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag == ''
-    runs-on: macos-26-intel
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.component != 'retro' || inputs.release_tag == '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency: ipa-${{ inputs.component }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: '1.101.0'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check client and select toolchain
-        id: renderer-toolchain
-        working-directory: apps/retro
-        run: |
-          python3 tools/build-ipa.py --compile-only --build-dir "$RUNNER_TEMP/retro-preflight" --output "$RUNNER_TEMP/retro-dist"
-          rustup toolchain install stable --profile minimal
-          printf 'rust=%s\n' "$(rustc +stable --version | awk '{print $2 "-" $3}' | tr -d '(')" >> "$GITHUB_OUTPUT"
-          printf 'sdk=%s\n' "$(xcrun --sdk iphoneos --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
-          printf 'xcode=%s\n' "$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
-      - name: Cache the native renderer
-        id: renderer-cache
+      - uses: actions/cache@v4
+        with:
+          path: build/ios-kit
+          key: ios-kit-x64-v1-${{ hashFiles('tweaks/yozora/upstream.lock') }}
+      - name: Cache Retro renderer
+        if: inputs.component == 'retro'
+        id: renderer
         uses: actions/cache@v4
         with:
-          key: retro-renderer-v1-${{ runner.arch }}-${{ steps.renderer-toolchain.outputs.rust }}-${{ steps.renderer-toolchain.outputs.xcode }}-${{ steps.renderer-toolchain.outputs.sdk }}-${{ hashFiles('apps/retro/native-diagrams/**', 'apps/retro/tools/build-native-diagrams.py') }}
+          key: retro-renderer-linux-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('apps/retro/native-diagrams/**', 'apps/retro/tools/build-native-diagrams.py', 'tweaks/yozora/upstream.lock') }}
           path: |
             apps/retro/vendor/NativeDiagrams/ios-arm64
             apps/retro/vendor/NativeDiagrams/licenses
-      - name: Package Retro
-        working-directory: apps/retro
+      - name: Compile, sign and verify IPA
+        id: package
         env:
-          RENDERER_CACHED: ${{ steps.renderer-cache.outputs.cache-hit }}
-        run: bash ../../.github/scripts/retro.sh
+          COMPONENT: ${{ inputs.component }}
+          RENDERER_CACHED: ${{ steps.renderer.outputs.cache-hit }}
+        run: bash .github/scripts/ipa.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: retro-ipa
-          path: ${{ runner.temp }}/retro-dist/
+          name: ${{ steps.package.outputs.artifact }}
+          path: dist/
           if-no-files-found: error
 
   release:
     if: >-
       (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.component == 'retro' && inputs.release_tag != '')
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     concurrency: publish-${{ inputs.release_tag || github.ref_name }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
@@ -86,11 +91,11 @@ jobs:
           commit=$(git rev-parse "$tag_ref^{commit}")
           git merge-base --is-ancestor "$commit" HEAD
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            test "$commit" = "$GITHUB_SHA"
+            test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
             jq -e --arg commit "$commit" --arg repository "$GITHUB_REPOSITORY" '
-              .path == ".github/workflows/retro.yml" and
+              (.path == ".github/workflows/ipa.yml" or .path == ".github/workflows/retro.yml") and
               .head_repository.full_name == $repository and
               .head_sha == $commit and
               .conclusion == "success" and

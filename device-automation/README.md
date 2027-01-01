@@ -30,7 +30,7 @@ python retro.py <Retro.ipa> <sha256> --screenshot /tmp/retro-ios9.png
 
 ### 唤醒与解锁
 
-使用 **iPhone SE UI tests** 的 `se-tap` 和配对手机的 USB SSH 连接。背光关闭时，程序向 SpringBoard 发送一次亮屏请求。随后检查显示供电和 640 × 1136 的竖屏画面，图像只在内存中处理。
+使用 **IPA** 工作流中对应系统的 `se-tap` 和配对手机的 USB SSH 连接。背光关闭时，程序向 SpringBoard 发送一次亮屏请求。随后检查显示供电和 640 × 1136 的竖屏画面，图像只在内存中处理。
 
 ```sh
 python tap.py --wake --tap-helper ./se-tap <sha256> --ssh-control <socket>
@@ -46,7 +46,7 @@ python tap.py --unlock --tap-helper ./se-tap <sha256> --ssh-control <socket>
 
 ### 按截图单次点击
 
-在 **iPhone SE UI tests** 选择系统版本，下载归档中的 `se-tap` 和 `se-tap.sha256`。使用配对手机的 USB SSH 控制套接字。以下示例在初代 SE 竖屏上点击 Alook 首页地址栏，使用左上角为原点的比例坐标。
+在 **IPA** 选择 `ui-tests-ios9` 或 `ui-tests-ios10`，下载归档中的 `se-tap` 和 `se-tap.sha256`。使用配对手机的 USB SSH 控制套接字。以下示例在初代 SE 竖屏上点击 Alook 首页地址栏，使用左上角为原点的比例坐标。
 
 ```sh
 python device.py screenshot /tmp/alook-home.png
@@ -65,7 +65,7 @@ python browser.py /tmp/se-safari --safari --tap-helper ./se-tap <sha256> --ssh-c
 
 ### XCTest 交互会话
 
-在 iOS 9.3.4 上选择 `9.0` 构建目标，使用 `iOS9-UI-tests` 归档。安装后在会话中输入 `tap x y`、`hold x y`、`drag x y x y` 或 `done`。运行器第 10 版起支持原地长按 0.8 秒。
+在 iOS 9.3.4 上选择 `ui-tests-ios9` 构建目标，使用 `iOS9-UI-tests` 归档。安装后在会话中输入 `tap x y`、`hold x y`、`drag x y x y` 或 `done`。运行器第 10 版起支持原地长按 0.8 秒。
 
 ```sh
 python ui.py --ios 9.3.4 install <LegacySE-Runner.ipa> <sha256>
@@ -83,7 +83,7 @@ SE Browser、Alook 和设置脚本重启目标应用前，以及运行器启动�
 
 ## Yozora 测试应用
 
-解压本次构建的 `yozora-arm64` 归档到独立目录。以下命令用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号，再把同一份归档中的插件和 SE Browser 安装到选定的手机。
+将 **Tweaks → yozora** 的 `yozora-arm64` 和 **IPA → se-browser** 的 `se-browser-ipa` 解压到同一目录。以下命令用对应系统的 ARM64 缓存检查适配器、引擎和测试应用的导入符号，再安装插件和 SE Browser。仅更新插件时，解压 `yozora-arm64`，使用 `--install-deb --ssh-usb`。
 
 ```sh
 python yozora.py /tmp/yozora-arm64 /tmp/dyld_shared_cache_arm64 --install-deb --install-browser --ssh-usb

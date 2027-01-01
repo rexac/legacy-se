@@ -20,11 +20,14 @@ from device import (
 )
 
 
-def candidate_files(directory, output):
+def candidate_files(directory, output, require_browser=False):
     deb = directory / "yozora.deb"
     ipa = directory / "Browser.ipa"
     digests = {}
-    for file in (deb, ipa):
+    artifacts = [deb]
+    if require_browser or ipa.exists() or (directory / "Browser.ipa.sha256").exists():
+        artifacts.append(ipa)
+    for file in artifacts:
         manifest = (directory / (file.name + ".sha256")).read_text().split()
         if len(manifest) != 2 or manifest[1] != file.name:
             raise ValueError(f"Unexpected checksum manifest for {file.name}.")
@@ -56,6 +59,8 @@ def candidate_files(directory, output):
             with package.extractfile(item) as member:
                 binary.write_bytes(member.read())
             binaries.append(binary)
+    if ipa not in digests:
+        return binaries, None, None, digests[deb]
     with ZipFile(ipa) as package:
         info = plistlib.loads(package.read("Payload/Browser.app/Info.plist"))
         if info["CFBundleIdentifier"] != APPS["browser"] or info["MinimumOSVersion"] != "9.0":
@@ -96,7 +101,7 @@ def main():
         parser.error("Use --install-deb together with one SSH transport.")
     args.deb = args.directory / "yozora.deb"
     with tempfile.TemporaryDirectory() as scratch:
-        binaries, ipa, build, args.sha256 = candidate_files(args.directory, Path(scratch))
+        binaries, ipa, build, args.sha256 = candidate_files(args.directory, Path(scratch), args.install_browser)
         with args.cache.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
             if audit(IOS10Cache(data), binaries):
                 return 1
