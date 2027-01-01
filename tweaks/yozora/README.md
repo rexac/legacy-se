@@ -74,6 +74,8 @@ SE Browser 在初代 SE 上使用 320 × 568 点的窗口，顶部 100 点显示
 
 ## 发布
 
-在 Actions 的 **Tweaks** 中选择 `yozora`。日常构建将 `version` 留空。测试范围通过 iOS 9 和 10 的检查后，选择 `scope=system`，填写 `X.Y.Z` 生成候选包。使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建带注释的 `yozora-vX.Y.Z` 标签，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
+在 Actions 的 **Tweaks** 中选择 `yozora`。工作流读取当前提交历史中版本最高的 `yozora-vX.Y.Z` 标签，将补丁号加一。日常构建选 `test`，包版本追加 `~test<运行编号>.<重试序号>`。测试范围通过 iOS 9 和 10 的检查后，选择 `system` 生成候选包。版本和 SHA-256 见构建摘要。
+
+使用[设备自动化](../../device-automation/#yozora-测试应用)检查同一份包在两个系统上的表现，覆盖新增宿主应用和 Safari 视图。全部功能通过后，在该构建提交上创建与包版本对应的带注释标签 `yozora-vX.Y.Z`，注释首行填写 `yozora-run=<Actions 运行 ID> sha256=<deb 校验值>`。
 
 [发布脚本](scripts/release.sh)核对标签、成功运行的提交、包版本和系统范围过滤清单，按校验值将原包、SHA-256 和上游源代码上传至 GitHub Releases。当前测试包使用 `0.1~test` 版本前缀。

@@ -17,4 +17,4 @@
 | [Tweaks](https://github.com/rexac/legacy-se/actions/workflows/tweaks.yml) | `yozora`、`airdrop-fix`、`ctlte-ims-fix` |
 | [IPA](https://github.com/rexac/legacy-se/actions/workflows/ipa.yml) | `retro`、`se-browser`、`ui-tests-ios9`、`ui-tests-ios10` |
 
-Yozora 的 `scope` 和 `version` 见[插件说明](tweaks/yozora/README.md#引擎构建)。构建 IPA 时将 `release_tag` 留空。按组件发布的流程见 [AGENTS.md](AGENTS.md)。
+Yozora 按[加载范围](tweaks/yozora/README.md#当前测试范围)自动生成版本号。构建 IPA 时将 `release_tag` 留空。按组件发布的流程见 [AGENTS.md](AGENTS.md)。

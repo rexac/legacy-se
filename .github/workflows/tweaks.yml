@@ -15,10 +15,6 @@ on:
         type: choice
         default: test
         options: [test, system]
-      version:
-        description: Yozora · 候选版本 X.Y.Z（留空生成测试版）
-        type: string
-        required: false
   push:
     tags: ['yozora-v*', 'airdrop-fix-v*', 'ctlte-ims-fix-v*']
 
@@ -57,6 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/cache/restore@v4
         id: cache
@@ -82,7 +79,6 @@ jobs:
         id: engine
         env:
           YOZORA_SCOPE: ${{ inputs.scope }}
-          YOZORA_VERSION: ${{ inputs.version }}
           EMBED_REV: ${{ hashFiles('tweaks/yozora/scripts/embedding.py', 'tweaks/yozora/scripts/webkit.py', 'tweaks/yozora/engine/PageScript.*', 'tweaks/yozora/engine/HostNavigation.*', 'tweaks/yozora/engine/DocumentHistory.h', 'tweaks/yozora/engine/PrivateSession.*') }}
         run: bash tweaks/yozora/scripts/engine.sh
       - uses: actions/cache/save@v4

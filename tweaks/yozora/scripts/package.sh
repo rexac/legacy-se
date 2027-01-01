@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Sourced by engine.sh. Compile and sign the small adapter first.
-version="${YOZORA_VERSION:-}"
-if [[ -z "$version" ]]; then
-    version="0.1~test$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-elif [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "Enter a Yozora version in X.Y.Z format." >&2
-    exit 1
+# engine.sh runs inside the upstream checkout. Use the plugin tags on main.
+latest=$(git -C "$GITHUB_WORKSPACE" tag --merged HEAD --sort=version:refname --list 'yozora-v*' |
+    sed -nE 's/^yozora-v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | tail -n 1)
+version=0.1.0
+if [[ -n "$latest" ]]; then
+    patch=${latest##*.}
+    version="${latest%.*}.$((10#$patch + 1))"
 fi
 case "${YOZORA_SCOPE:-test}" in
     test)
+        version="$version~test$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
         system_wide=0
         filter=Filter.plist
         description="Yozora for SE Browser, Alook and their Safari views on ARM64."
@@ -60,6 +62,7 @@ finish_package() {
     cd "$dist"
     test "$(dpkg-deb --field yozora.deb Package)" = com.rexac.legacy-se.yozora
     test "$(dpkg-deb --field yozora.deb Version)" = "$version"
+    echo "Yozora $version" | tee -a "$GITHUB_STEP_SUMMARY"
     dpkg-deb --contents yozora.deb
-    sha256sum yozora.deb > yozora.deb.sha256
+    sha256sum yozora.deb | tee yozora.deb.sha256 >> "$GITHUB_STEP_SUMMARY"
 }
