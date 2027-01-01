@@ -436,7 +436,7 @@ async def capture_drag(device, tap, points):
     return frames
 
 
-def check_transition(frames, direction):
+def check_transition(frames, direction, *, switched=False):
     # Count the mint and yellow page backgrounds along a horizontal scanline.
     samples = []
     for data in frames:
@@ -444,7 +444,13 @@ def check_transition(frames, direction):
             rgb = image.convert("RGB")
             row = [rgb.getpixel((x, 490)) for x in range(0, 640, 4)]
             samples.append((sum(g > r + 20 for r, g, b in row), sum(r > b + 30 for r, g, b in row)))
-    if not any(min(sample) >= 5 for sample in samples):
+    if switched:
+        # Detaching a tab evicts its destination snapshot. The outgoing
+        # document should still slide partially offscreen before navigation.
+        outgoing = 1 if direction == "back" else 0
+        if not any(5 <= sample[outgoing] <= 145 for sample in samples[1:-1]):
+            raise RuntimeError(f"No motion after switching tabs during {direction}.")
+    elif not any(min(sample) >= 5 for sample in samples):
         raise RuntimeError(f"No overlapping pages during {direction}.")
     if samples[-1][0 if direction == "back" else 1] < 100:
         raise RuntimeError(f"Unexpected page after {direction}.")
@@ -463,10 +469,54 @@ def check_scroll(frames):
     return contrast
 
 
+def check_tab_grid(frame, *, second):
+    # Portrait Alook 17.7 places the first two cards in the bottom row.
+    with Image.open(BytesIO(frame)) as image:
+        rgb = image.convert("RGB")
+        for x, y in [(100, 670), (240, 670)]:
+            if max(abs(a - b) for a, b in zip(rgb.getpixel((x, y)), (18, 125, 173))) > 18:
+                raise RuntimeError("Expected the test page in the first Alook card.")
+        for point in [(150, 330), (470, 330), (320, 800)]:
+            if max(rgb.getpixel(point)) > 110:
+                raise RuntimeError("Expected a single row of Alook cards.")
+        if second:
+            if min(rgb.getpixel((495, 915))) < 200 or min(rgb.getpixel((595, 608))) > 160:
+                raise RuntimeError("Expected the new home card and its close button.")
+        elif max(rgb.getpixel((495, 915))) > 110:
+            raise RuntimeError("Start the tab test with one Alook window.")
+
+
+async def cycle_tabs(device, tap):
+    async def press(point, frame):
+        await tap(point, frame)
+        await asyncio.sleep(1)
+        return await snapshot(device)
+
+    frame = await snapshot(device)
+    if not test_button(frame):
+        raise RuntimeError("Expected the Alook test page.")
+    grid = await press([0.70, 0.96], frame)
+    check_tab_grid(grid, second=False)
+    home = await press([0.50, 0.96], grid)
+    if not address_bar(home) or test_button(home):
+        raise RuntimeError("Alook did not open a new tab.")
+    grid = await press([0.70, 0.96], home)
+    check_tab_grid(grid, second=True)
+    original = await press([0.26, 0.65], grid)
+    if not test_button(original):
+        raise RuntimeError("Alook did not restore the original tab.")
+    grid = await press([0.70, 0.96], original)
+    check_tab_grid(grid, second=True)
+    grid = await press([0.93, 0.535], grid)
+    check_tab_grid(grid, second=False)
+    if not test_button(await press([0.26, 0.65], grid)):
+        raise RuntimeError("Alook lost the original page after closing the new tab.")
+
+
 async def check_history(device, args):
     # Separate ports give each history entry its own callback queue.
     async with (
-        asyncio.timeout(180),
+        asyncio.timeout(300 if args.tabs else 180),
         fixture(device, args.ssh_control, extra_html=motion_page("FIRST", "#c5f6ef")) as first,
         fixture(device, args.ssh_control, loopback_port=PORT + 2, extra_html=motion_page("SECOND", "#fff0c7")) as second,
     ):
@@ -497,7 +547,11 @@ async def check_history(device, args):
             for start, end, direction, target in [(0.18, 0.82, "back", first), (0.82, 0.18, "forward", second)] * 2:
                 if not first[0].empty() or not second[0].empty():
                     raise RuntimeError("Unexpected page callback before swipe.")
-                check_transition(await capture_drag(device, tap, [start, 0.55, end, 0.55]), direction)
+                if args.tabs:
+                    await cycle_tabs(device, tap)
+                    print(f"Tab cycle before {direction} OK.", flush=True)
+                frames = await capture_drag(device, tap, [start, 0.55, end, 0.55])
+                check_transition(frames, direction, switched=args.tabs)
                 event = await asyncio.wait_for(target[0].get(), 10)
                 if event != "load-modern":
                     raise RuntimeError(f"Unexpected {direction} callback: {event}")
@@ -691,6 +745,7 @@ if __name__ == "__main__":
     parser.add_argument("--user-agent", help="Expected explicit Alook User-Agent for the Yozora engine")
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     navigation = parser.add_mutually_exclusive_group()
+    parser.add_argument("--tabs", action="store_true", help="Cycle Alook tabs before each history swipe")
     navigation.add_argument("--history", action="store_true", help="Swipe back and forward twice in Alook")
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
@@ -730,6 +785,8 @@ if __name__ == "__main__":
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
+    if options.tabs and not options.history:
+        parser.error("Use --tabs with --history.")
     if options.history and (not options.tap_helper or not options.restart or options.lan or options.scheme
                             or options.compare or options.jit_fallback or options.menu_refresh or options.reload
                             or options.system or options.user_agent):

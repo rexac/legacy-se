@@ -203,6 +203,8 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡，将导航回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
 
+在 Alook 17.7 竖屏、仅打开一个测试窗口时，可加 `--tabs`。每次滑动前，程序新建窗口、切回原页面并关闭新窗口，再检查原页面的滑动动画和导航回调。
+
 加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
 
 使用 `--redirect` 从地址栏发起 HTTP 302 跳转。每轮使用独立的目标路径，`events.json` 中的 `redirectRequests` 和 `destinationRequests` 分别记录入口和目标文档的请求数。加入 `--menu-refresh` 后，刷新检查要求再次请求目标文档并收到加载回调。
@@ -218,6 +220,7 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 ```sh
 python alook.py /tmp/alook-on
 python alook.py /tmp/alook-swipes --restart --history --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-tabs --restart --history --tabs --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-jit --jit-fallback --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
