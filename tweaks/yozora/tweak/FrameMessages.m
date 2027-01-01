@@ -95,6 +95,13 @@ BOOL LSCanBridge(WKUserContentController *controller) {
 void LSBindHandlers(WKWebView *view, LSEngineView *page) {
     WKUserContentController *controller = view.configuration.userContentController;
     [page resetUserScripts];
+    // Use the site's HLS rendition. Its MediaSource appends repeatedly
+    // replace the local AVPlayer playlist before playback can advance.
+    [page addUserScript:
+        @"if (location.hostname==='m.youtube.com'||location.hostname==='www.youtube.com') {"
+         "delete window.MediaSource;delete window.ManagedMediaSource;delete window.WebKitMediaSource;"
+         "}"
+        atEnd:NO mainFrameOnly:NO];
     for (WKUserScript *script in controller.userScripts) {
         [page addUserScript:script.source atEnd:script.injectionTime == WKUserScriptInjectionTimeAtDocumentEnd
               mainFrameOnly:script.isForMainFrameOnly];
@@ -105,6 +112,7 @@ void LSBindHandlers(WKWebView *view, LSEngineView *page) {
         // Blob URLs stay in the document that owns their MediaSource.
         [page addUserScript:
             @"(function(){"
+             "if(location.hostname==='m.youtube.com'||location.hostname==='www.youtube.com')return;"
              "function notify(event){"
              "const v=event.target;"
              "if(!event.isTrusted||!(v instanceof HTMLVideoElement)||!/^https?:\\/\\//i.test(v.currentSrc))return;"
