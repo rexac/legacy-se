@@ -443,6 +443,9 @@ static NSUInteger HistoryCapacity(void) {
         if (task.phys_footprint >= budget) return 0;
         capacity = MIN(capacity, (budget - task.phys_footprint) / (32ULL << 20));
     }
+    if ([NSProcessInfo.processInfo.environment[@"SE_HISTORY_TRACE"] boolValue])
+        NSLog(@"Yozora history: available %llu footprint %llu limit %lu", availableMiB,
+              (uint64_t)task.phys_footprint >> 20, (unsigned long)capacity);
     return capacity;
 }
 
@@ -564,6 +567,7 @@ static char positionKey;
 }
 
 - (void)discardPages:(NSNotification *)note {
+    if ([NSProcessInfo.processInfo.environment[@"SE_HISTORY_TRACE"] boolValue]) NSLog(@"Yozora history: pressure");
     historyCooldown = CACurrentMediaTime() + 30;
     [historyPages removeAllObjects];
     [_previews removeAllObjects];
@@ -1143,6 +1147,9 @@ static char previewKey;
     // Alook updates customUserAgent while moving through history. A live
     // document retains its own agent. prepareLoad applies changes on new loads.
     BOOL sameHandlers = saved.handlers == self.handlerNames || [saved.handlers isEqual:self.handlerNames];
+    if ([NSProcessInfo.processInfo.environment[@"SE_HISTORY_TRACE"] boolValue])
+        NSLog(@"Yozora history: entries %lu hit %d handlers %d pending %d",
+              (unsigned long)historyPages.count, saved.core != NULL, sameHandlers, _pending);
     if (saved.core && !_pending && sameHandlers) {
         uint64_t sequence = ++_policySequence;
         __weak LSEngineView *weakSelf = self;
