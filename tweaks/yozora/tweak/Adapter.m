@@ -455,21 +455,22 @@ static BOOL LSIsAlookRestore(NSURL *url) {
     return [path containsString:@"restore"] || [path containsString:@"session"];
 }
 
-// Alook reconstructs its list in a local document. A history restoration
-// can publish a committed URL without another loadRequest: or policy action.
-static void FollowSession(WKWebView *view, NSURL *local, NSObject *token, NSUInteger remaining) {
+// Alook's local history page redirects without calling loadRequest: again.
+// Take the provisional destination before system WebKit starts its player.
+static void FollowSession(WKWebView *view, NSURL *local, NSURL *previous, NSObject *token, NSUInteger remaining) {
     __weak WKWebView *weakView = view;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 60), dispatch_get_main_queue(), ^{
         WKWebView *host = weakView;
         if (!host || objc_getAssociatedObject(host, &sessionKey) != token) return;
-        NSURL *url = host.backForwardList.currentItem.URL;
+        NSURL *url = host.URL;
         BOOL web = [url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"];
         BOOL internal = [url.host isEqual:local.host] && [url.port isEqual:local.port];
-        if (enabled && !Engine(host) && web && !internal && [url isEqual:host.URL]) {
+        if (enabled && !Engine(host) && web && !internal && ![url isEqual:previous]) {
             objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [host stopLoading];
             [host loadRequest:[NSURLRequest requestWithURL:url]];
         } else if (enabled && !Engine(host) && remaining > 1) {
-            FollowSession(host, local, token, remaining - 1);
+            FollowSession(host, local, internal ? nil : previous, token, remaining - 1);
         } else {
             objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
@@ -495,11 +496,12 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
             objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (enabled && [request.HTTPMethod isEqual:@"GET"] && LSIsAlookRestore(request.URL)) {
                 Detach(host);
+                NSURL *previous = host.URL;
                 WKNavigation *navigation = LSLoadNativeRequest(host, request);
                 if (navigation) {
                     NSObject *token = [NSObject new];
                     objc_setAssociatedObject(host, &sessionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    FollowSession(host, request.URL, token, 150);
+                    FollowSession(host, request.URL, previous, token, 900);
                 }
                 return navigation;
             }
