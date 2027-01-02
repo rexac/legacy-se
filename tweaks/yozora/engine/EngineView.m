@@ -610,6 +610,8 @@ static char previewKey;
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    if ([NSProcessInfo.processInfo.environment[@"SE_MEDIA_TRACE"] boolValue])
+        NSLog(@"SEMedia: window %d pending %d", self.window != nil, _pending);
     if (!self.window) {
         [_media detach];
         [self clearSwipe];
@@ -839,6 +841,13 @@ static char previewKey;
 }
 
 - (BOOL)loadRequest:(NSURLRequest *)request {
+    if ([NSProcessInfo.processInfo.environment[@"SE_MEDIA_TRACE"] boolValue]) {
+        NSString *host = request.URL.host.lowercaseString;
+        NSLog(@"SEMedia: request local %d youtube %d secure %d viewport %d active %d timeout %.0f",
+              [host isEqual:@"127.0.0.1"], [host hasSuffix:@".youtube.com"],
+              [request.URL.scheme isEqual:@"https"], !CGRectIsEmpty(self.bounds),
+              UIApplication.sharedApplication.applicationState == UIApplicationStateActive, request.timeoutInterval);
+    }
     NSDictionary *headers = request.allHTTPHeaderFields;
     NSMutableData *storage = [NSMutableData dataWithLength:headers.count * sizeof(LSHeader)];
     LSHeader *fields = storage.mutableBytes;
