@@ -185,6 +185,51 @@ static void reportNavigation(yozora_core& core, LSNavigationEvent event, const c
     observer.callback(observer.owner, observer.current, event, url, origin.data(), &history, core.page_error);
 }
 
+// One tab owns one navigation list, even when several documents are alive.
+// A zero offset transfers the list to a fresh page before its first request.
+extern "C" int LSTransferHistory(yozora_core* from, yozora_core* to, int offset)
+{
+    bool moved = false;
+    YozoraCoreThread::call([&] {
+        auto source = pageObservers().find(from);
+        auto destination = pageObservers().find(to);
+        if (source == pageObservers().end() || destination == pageObservers().end())
+            return;
+        auto& documents = source->second.documents;
+        if (offset) {
+            if (!to->suspended || !documents.next)
+                return;
+            uint64_t token = 0;
+            if (yozora_navigation_traverse(from->navigation, offset, &token) != YOZORA_OK)
+                return;
+            auto time = static_cast<int64_t>(WTF::WallTime::now().secondsSinceEpoch().milliseconds());
+            if (yozora_navigation_commit(from->navigation, token, to->url.data(), "", time) != YOZORA_OK) {
+                yozora_navigation_cancel(from->navigation, token);
+                return;
+            }
+            yozora_navigation_finish(from->navigation, token);
+            documents.traverse(token, documents.next - 1 + offset);
+            from->token = token;
+        }
+        std::swap(from->navigation, to->navigation);
+        std::swap(from->token, to->token);
+        std::swap(documents, destination->second.documents);
+        yozora_navigation_snapshot snapshot { };
+        yozora_navigation_read(to->navigation, &snapshot);
+        pthread_mutex_lock(&to->lock);
+        to->shared.can_go_back = to->can_go_back = snapshot.can_go_back;
+        to->shared.can_go_forward = to->can_go_forward = snapshot.can_go_forward;
+        pthread_mutex_unlock(&to->lock);
+        moved = true;
+        if (offset) {
+            reportNavigation(*to, LSHostStart, to->url.data());
+            reportNavigation(*to, LSCommit, to->url.data());
+            reportNavigation(*to, LSFinish, to->url.data());
+        }
+    });
+    return moved;
+}
+
 static bool isAppLink(const WebCore::NavigationAction& action,
     const WebCore::ResourceRequest& request, bool mainFrame)
 {

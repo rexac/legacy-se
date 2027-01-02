@@ -10,6 +10,8 @@
 #import <WebKit/WKError.h>
 #import <WebKit/WKWebView.h>
 #import <WebKit/WKBackForwardList.h>
+#import <WebKit/WKBackForwardListItem.h>
+#import <WebKit/WKNavigationAction.h>
 #include "webgl/yozora_gl.h"
 
 static NSString *const Resources = @"/Library/Application Support/LegacySE/Yozora";
@@ -234,6 +236,8 @@ static BOOL StartEngine(void) {
 @interface LSEngineView () <YZPageViewDelegate, UIGestureRecognizerDelegate>
 - (instancetype)initWithFrame:(CGRect)frame privateStore:(id)store popupCore:(yozora_core *)popupCore;
 - (void)drawFrame:(CADisplayLink *)link;
+- (BOOL)followLink:(NSURLRequest *)request;
+- (BOOL)consumeAuthorizedLink:(NSURL *)url;
 - (BOOL)acceptsGeneration:(uint64_t)generation;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
               origin:(NSURL *)origin pageError:(yozora_page_error)error;
@@ -332,8 +336,16 @@ static void DecidePolicy(void *owner, uint64_t generation, const LSPolicy *info)
         dispatch_async(dispatch_get_main_queue(), ^{
             LSEngineView *view = target.view;
             request.mainDocumentURL = main ? url : view.URL;
-            LSPolicyReply reply = ^(BOOL allow) { LSResolvePolicy(token, allow); };
+            BOOL link = main && !isResponse && !action.redirect && action.canHandle && action.sourceMainFrame &&
+                action.type == WKNavigationTypeLinkActivated && [request.HTTPMethod isEqual:@"GET"] &&
+                ([url.scheme isEqual:@"https"] || [url.scheme isEqual:@"http"]);
+            LSPolicyReply reply = ^(BOOL allow) {
+                if (allow && link && [target.view acceptsGeneration:generation] && [target.view followLink:request])
+                    allow = NO;
+                LSResolvePolicy(token, allow);
+            };
             if (![view acceptsGeneration:generation]) reply(NO);
+            else if (main && !isResponse && !action.redirect && [view consumeAuthorizedLink:url]) reply(YES);
             else if (!isResponse && view.requestPolicy) view.requestPolicy(request, action, main, source, origin, requestURL, reply);
             else if (response && view.responsePolicy) view.responsePolicy(response, request, main, supported, reply);
             else reply(NO);
@@ -370,7 +382,53 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     }
 }
 
+static yozora_core *CreateCore(id store) {
+    char error[256];
+    const char *fonts = [Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation;
+    const char *roots = [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation;
+    if (store) {
+        static char ownerKey;
+        LSStoreOwner *owner = objc_getAssociatedObject(store, &ownerKey);
+        if (!owner) {
+            owner = [LSStoreOwner new];
+            objc_setAssociatedObject(store, &ownerKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return LSCreatePrivateCore(&owner->handle, fonts, roots, error, sizeof(error));
+    } else {
+        return yozora_core_create(fonts, roots, error, sizeof(error));
+    }
+}
+
+// Suspended pages retain the DOM and JS heap. The tab keeps the history list.
+@interface LSStoredPage : NSObject
+@property(nonatomic) yozora_core *core;
+@property(nonatomic, strong) LSFrameTarget *target;
+@property(nonatomic) uint64_t generation;
+@property(nonatomic, copy) NSArray *handlers;
+@property(nonatomic, copy) NSString *agent;
+@end
+@implementation LSStoredPage
+- (void)dealloc {
+    if (!_core) return;
+    LSRemoveHandlers(_core);
+    LSUnobserve(_core);
+    yozora_core_destroy_async(_core);
+}
+@end
+
+static char positionKey, storedKey;
+
 @implementation LSEngineView {
+    id _store;
+    NSCache<NSUUID *, LSStoredPage *> *_pages;
+    LSStoredPage *_outgoing;
+    NSMutableArray *_scripts;
+    int _restoreY;
+    CFTimeInterval _restoreDeadline;
+    BOOL _restoring;
+    NSURL *_authorizedLink;
+    BOOL _linkStarted;
+    uint64_t _policySequence;
     yozora_core *_core;
     YZPageView *_page;
     LSPageMedia *_media;
@@ -425,20 +483,8 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
     _core = popupCore;
     if (!_core) {
         if (!StartEngine()) return nil;
-        char error[256];
-        const char *fonts = [Resources stringByAppendingPathComponent:@"fonts"].fileSystemRepresentation;
-        const char *roots = [Resources stringByAppendingPathComponent:@"ca-bundle.crt"].fileSystemRepresentation;
-        if (store) {
-            static char ownerKey;
-            LSStoreOwner *owner = objc_getAssociatedObject(store, &ownerKey);
-            if (!owner) {
-                owner = [LSStoreOwner new];
-                objc_setAssociatedObject(store, &ownerKey, owner, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            _core = LSCreatePrivateCore(&owner->handle, fonts, roots, error, sizeof(error));
-        } else {
-            _core = yozora_core_create(fonts, roots, error, sizeof(error));
-        }
+        _store = store;
+        _core = CreateCore(store);
         if (!_core) {
             NSLog(@"LegacySE: core creation failed");
             return nil;
@@ -462,17 +508,28 @@ static void MessagePosted(void *owner, uint64_t generation, const LSFrameMessage
         history.delegate = self;
         [_page addGestureRecognizer:history];
     }
+    _pages = [NSCache new];
+    _pages.countLimit = 2;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(discardPages:)
+        name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     _target = [LSFrameTarget new];
     _target.view = self;
     LSObserve(_core, NavigationChanged, (__bridge_retained void *)_target);
-    _link = [CADisplayLink displayLinkWithTarget:_target selector:@selector(tick:)];
+    LSFrameTarget *clock = [LSFrameTarget new];
+    clock.view = self;
+    _link = [CADisplayLink displayLinkWithTarget:clock selector:@selector(tick:)];
     _link.paused = YES;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self layoutIfNeeded];
     return self;
 }
 
+- (void)discardPages:(NSNotification *)note {
+    [_pages removeAllObjects];
+}
+
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [_link invalidate];
     [_media shutDown];
     [_picker cancel];
@@ -508,7 +565,9 @@ static char previewKey;
 
 - (void)rememberCurrentPage {
     WKBackForwardListItem *item = self.hostHistory.currentItem;
-    if (!item || !self.window || self.hidden) return;
+    if (item && !_outgoing && !_restoring)
+        objc_setAssociatedObject(item, &positionKey, @(yozora_core_scroll_y(_core)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!_previews || !item || !self.window || self.hidden) return;
     UIView *preview = [_page snapshotViewAfterScreenUpdates:NO];
     if (!preview) return;
     NSUUID *key = objc_getAssociatedObject(item, &previewKey) ?: NSUUID.UUID;
@@ -730,6 +789,14 @@ static char previewKey;
         }
         [_media handleRequest:&request];
     }
+    if (_restoreY) {
+        if (_page.active || link.timestamp > _restoreDeadline) {
+            _restoreY = 0;
+        } else {
+            yozora_core_scroll(_core, _restoreY - yozora_core_scroll_y(_core));
+            if (yozora_core_scroll_y(_core) == _restoreY) _restoreY = 0;
+        }
+    }
     [_page advanceFlingAtTime:link.timestamp];
     yozora_scene *scene = yozora_core_take_scene(_core);
     if (scene) {
@@ -780,6 +847,10 @@ static char previewKey;
 - (void)receiveEvent:(LSNavigationEvent)event generation:(uint64_t)generation URL:(NSURL *)url
               origin:(NSURL *)origin pageError:(yozora_page_error)error {
     if (generation != _generation) return;
+    if (_linkStarted && event == LSHostStart) {
+        _linkStarted = NO;
+        event = LSPageStart;
+    }
     if (event == LSAppLink) {
         [self openAppLink:url];
         return;
@@ -790,10 +861,21 @@ static char previewKey;
         failure = [NSError errorWithDomain:NSURLErrorDomain code:code userInfo:nil];
     }
     if (event == LSHostStart || event == LSPageStart) {
-        if (_previews) [self rememberCurrentPage];
+        if (!_outgoing && !_restoring) [self rememberCurrentPage];
         _pending = YES;
     }
-    if (event == LSCommit) _documentOrigin = origin;
+    if (event == LSCommit) {
+        _documentOrigin = origin;
+        _outgoing = nil;
+        _restoreY = (_restoring || !self.hostHistory.currentItem) ? 0 : [objc_getAssociatedObject(self.hostHistory.currentItem, &positionKey) intValue];
+        _restoreDeadline = CACurrentMediaTime() + 5;
+        _restoring = NO;
+    }
+    if (failure) {
+        [self rollbackPage];
+        generation = _generation;
+        url = nil;
+    }
     if (failure || event == LSFinish) _pending = NO;
     // A successful VM start alone does not exercise generated page code.
     if (event == LSFinish && jitStartupMarker) {
@@ -815,18 +897,109 @@ static char previewKey;
         self.scriptMessage(self.handlerNames[index], body, address, origin, mainFrame);
 }
 
+- (void)activate:(LSStoredPage *)page {
+    _target.view = nil;
+    [_media shutDown];
+    _media = nil;
+    _target = page.target;
+    _target.view = self;
+    _generation = page.generation;
+    _core = page.core;
+    page.core = NULL;
+    _page.core = _core;
+    [self pageViewDidChangeRasterFactor:_page];
+    _callbackURL = nil;
+    _restoreY = 0;
+    if (self.window) yozora_core_set_suspended(_core, 0);
+}
+
+- (BOOL)switchToPage:(LSStoredPage *)destination offset:(int)offset {
+    WKBackForwardListItem *item = self.hostHistory.currentItem;
+    if (!item || self.hidden || _pending || _outgoing || _popup || _picker) return NO;
+    [self rememberCurrentPage];
+    BOOL suspended = yozora_core_set_suspended(_core, 1);
+    if (!suspended && !destination) return NO;
+    if (!destination) {
+        destination = [LSStoredPage new];
+        destination.core = CreateCore(_store);
+        if (destination.core) {
+            destination.target = [LSFrameTarget new];
+            LSObserve(destination.core, NavigationChanged, (__bridge_retained void *)destination.target);
+            for (void (^install)(yozora_core *) in _scripts) install(destination.core);
+        }
+    }
+    if (!destination.core || !LSTransferHistory(_core, destination.core, offset)) {
+        if (suspended && self.window) yozora_core_set_suspended(_core, 0);
+        return NO;
+    }
+    LSStoredPage *old = [LSStoredPage new];
+    old.core = _core;
+    old.target = _target;
+    old.generation = _generation;
+    old.handlers = self.handlerNames;
+    old.agent = self.customUserAgent;
+    [self activate:destination];
+    if (suspended) {
+        NSUUID *key = NSUUID.UUID;
+        objc_setAssociatedObject(item, &storedKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [_pages setObject:old forKey:key];
+        if (!offset) _outgoing = old;
+    }
+    _restoring = offset != 0;
+    return YES;
+}
+
+// A rejected provisional navigation leaves the previous document active.
+- (void)rollbackPage {
+    if (!_outgoing || !LSTransferHistory(_core, _outgoing.core, 0)) return;
+    LSStoredPage *failed = [LSStoredPage new];
+    failed.core = _core;
+    failed.target = _target;
+    [self activate:_outgoing];
+    _outgoing = nil;
+}
+
+// A link has already passed the host's policy. Keep the outgoing page
+// suspended and let a new main frame follow the link and its redirects.
+- (BOOL)followLink:(NSURLRequest *)request {
+    if ([[self.URL.absoluteString componentsSeparatedByString:@"#"].firstObject
+            isEqual:[request.URL.absoluteString componentsSeparatedByString:@"#"].firstObject]) return NO;
+    if (![self switchToPage:nil offset:0]) return NO;
+    NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:request.URL];
+    [next setValue:[request valueForHTTPHeaderField:@"Referer"] forHTTPHeaderField:@"Referer"];
+    if (![self loadRequest:next]) return NO;
+    _authorizedLink = request.URL;
+    _linkStarted = YES;
+    return YES;
+}
+
+- (BOOL)consumeAuthorizedLink:(NSURL *)url {
+    BOOL matches = [_authorizedLink isEqual:url];
+    _authorizedLink = nil;
+    return matches;
+}
+
 - (void)resetUserScripts {
+    _scripts = [NSMutableArray array];
     LSResetUserScripts(_core);
 }
 
 - (void)addUserScript:(NSString *)source atEnd:(BOOL)atEnd mainFrameOnly:(BOOL)mainOnly {
     NSData *bytes = [source dataUsingEncoding:NSUTF8StringEncoding];
-    if (bytes.length) LSAddUserScript(_core, bytes.bytes, bytes.length, atEnd, mainOnly);
+    if (!bytes.length) return;
+    void (^install)(yozora_core *) = ^(yozora_core *core) {
+        LSAddUserScript(core, bytes.bytes, bytes.length, atEnd, mainOnly);
+    };
+    [_scripts addObject:install];
+    install(_core);
 }
 
 - (BOOL)acceptsGeneration:(uint64_t)generation { return _generation == generation; }
 
 - (void)prepareLoad {
+    ++_policySequence;
+    _authorizedLink = nil;
+    _linkStarted = NO;
     _callbackURL = nil;
     LSNextLoad(_core, _generation + 1, self.requestPolicy ? DecidePolicy : NULL,
                self.responsePolicy ? DecidePolicy : NULL, self.customUserAgent.UTF8String,
@@ -855,12 +1028,14 @@ static char previewKey;
     for (NSString *key in headers)
         fields[count++] = (LSHeader){ key.UTF8String, [headers[key] UTF8String] };
     NSData *body = request.HTTPBody;
+    if ([request.HTTPMethod isEqual:@"GET"]) [self switchToPage:nil offset:0];
     [self closeControls];
     [_page resetZoom];
     [self prepareLoad];
     ++_generation;
     _pending = LSLoadRequest(_core, request.URL.absoluteString.UTF8String, storage.bytes, count,
                              [request.HTTPMethod isEqual:@"POST"], body.bytes, body.length, request.timeoutInterval);
+    if (!_pending) [self rollbackPage];
     return _pending;
 }
 
@@ -908,30 +1083,46 @@ static char previewKey;
 - (BOOL)goToOffset:(int)offset {
     if (!offset) return [self reload];
     [self closeControls];
+    WKBackForwardListItem *item = [self.hostHistory itemAtIndex:offset];
+    NSUUID *key = item ? objc_getAssociatedObject(item, &storedKey) : nil;
+    LSStoredPage *saved = key ? [_pages objectForKey:key] : nil;
+    if (saved.core && !_pending && (saved.agent == self.customUserAgent || [saved.agent isEqual:self.customUserAgent])
+        && (saved.handlers == self.handlerNames || [saved.handlers isEqual:self.handlerNames])) {
+        uint64_t sequence = ++_policySequence;
+        __weak LSEngineView *weakSelf = self;
+        LSPolicyReply reply = ^(BOOL allow) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LSEngineView *view = weakSelf;
+                if (!view || sequence != view->_policySequence) return;
+                view->_pending = NO;
+                if (allow && [view.hostHistory itemAtIndex:offset] == item && [view switchToPage:saved offset:offset]) {
+                    [view->_pages removeObjectForKey:key];
+                    view->_pending = YES;
+                } else {
+                    [view receiveEvent:LSCancel generation:view->_generation URL:nil origin:nil pageError:YOZORA_PAGE_ERROR_OTHER];
+                }
+            });
+        };
+        _pending = YES;
+        if (self.requestPolicy) {
+            LSActionDetails details = { .type = WKNavigationTypeBackForward, .sourceMainFrame = 1, .canHandle = 1 };
+            self.requestPolicy([NSURLRequest requestWithURL:item.URL], details, YES, self.URL,
+                               self.documentOrigin, item.URL, reply);
+        } else reply(YES);
+        return YES;
+    }
+    if (item) [self switchToPage:nil offset:0];
     [self prepareLoad];
-    if (!LSGoToOffset(_core, offset)) return NO;
+    if (!LSGoToOffset(_core, offset)) {
+        [self rollbackPage];
+        return NO;
+    }
     ++_generation;
     _pending = YES;
     return YES;
 }
-- (BOOL)goBack {
-    if (!self.canGoBack) return NO;
-    [self closeControls];
-    [self prepareLoad];
-    if (!yozora_core_back(_core)) return NO;
-    ++_generation;
-    _pending = YES;
-    return YES;
-}
-- (BOOL)goForward {
-    if (!self.canGoForward) return NO;
-    [self closeControls];
-    [self prepareLoad];
-    if (!yozora_core_forward(_core)) return NO;
-    ++_generation;
-    _pending = YES;
-    return YES;
-}
+- (BOOL)goBack { return self.canGoBack && [self goToOffset:-1]; }
+- (BOOL)goForward { return self.canGoForward && [self goToOffset:1]; }
 - (BOOL)reload {
     [self closeControls];
     [self prepareLoad];
@@ -941,9 +1132,11 @@ static char previewKey;
 }
 - (void)stopLoading {
     [self closeControls];
+    ++_policySequence;
     LSCancelPolicies(_core);
     _pending = NO;
     yozora_core_stop(_core);
+    [self rollbackPage];
     if (self.stateChanged) self.stateChanged(self);
 }
 @end

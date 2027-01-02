@@ -27,6 +27,7 @@ typedef struct {
     const char *title;
 } LSHistoryChange;
 
+int LSTransferHistory(yozora_core *from, yozora_core *to, int offset);
 int LSGoToOffset(yozora_core *, int offset);
 typedef void (*LSObserver)(void *, uint64_t, LSNavigationEvent, const char *, const char *, const LSHistoryChange *, yozora_page_error);
 typedef struct {
