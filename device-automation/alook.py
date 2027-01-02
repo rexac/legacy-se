@@ -77,7 +77,7 @@ async def lan_endpoints(device, args):
 
 @asynccontextmanager
 async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, navigate=False, redirect=False,
-                  https_target=None, lan=None, loopback_port=PORT, extra_html=b""):
+                  https_target=None, lan=None, loopback_port=PORT, extra_html=b"", history_link=False):
     host, port, peer = lan or ("127.0.0.1", 0, None)
     address = f"{host}:{port if lan else loopback_port}"
     session = secrets.token_hex(16)
@@ -86,6 +86,12 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
     if navigate:
         page = page.replace(b"report('tap')", b"location.assign('/" + session.encode("ascii") + b"/next')")
     destination = PAGE.replace(b"report('load')", b"report('navigated')").replace(b"SESSION", session.encode("ascii"))
+    if history_link:
+        link = (b'<a href="/' + session.encode("ascii") + b'/next" '
+                b'onclick="if(this.visited){report(\'tap\');return false}this.visited=true">')
+        page = page.replace(b'<button onclick="this.textContent=\'Tapped\';report(\'tap\')">', link + b'<button>')
+        page = page.replace(b'</button>', b'</button></a>')
+        destination = destination.replace(b"report('tap')", b"report('resumed')")
     start = f"/{run_id}" if run_id else "/"
     if redirect:
         start = f"/{session}/index.html"
@@ -113,7 +119,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
                     return
                 agent = next((line.partition(b":")[2].strip() for line in lines
                               if line.lower().startswith(b"user-agent:")), b"")
-                if path == start or ((run_id or navigate) and path == f"/{session}/next"):
+                if path == start or ((run_id or navigate or history_link) and path == f"/{session}/next"):
                     document_requests.append(path)
                     content = page if path == start else destination
                     # A modern result needs matching document, script and image request agents.
@@ -125,7 +131,7 @@ async def fixture(device, control, run_id=None, expected_agent=MOBILE_AGENT, nav
                                  + f"Content-Length: {len(content)}\r\n\r\n".encode() + content)
                 else:
                     for event in ("load-modern", "load-legacy", "tap-modern", "tap-legacy", "unexpected-agent-modern",
-                                  "navigated-modern", "navigated-legacy"):
+                                  "navigated-modern", "navigated-legacy", "resumed-modern"):
                         if path == f"/{session}/{event}":
                             mismatch = event.endswith("-modern") and agent != expected_agent
                             events.put_nowait("unexpected-agent-modern" if mismatch else event)
@@ -462,10 +468,24 @@ async def open_scheme(device, args):
             print(f"Alook load and navigation OK ({engine}).")
 
 
-def motion_page(label, color):
+def motion_page(label, color, offset):
     style = f"<style>body{{background:{color};font:13px/22px Helvetica}}</style>"
     row = f"<div>{label} 1234567890 ABC abc iOS Retina</div>"
-    return (style + row * 420).encode("ascii")
+    # The first tap establishes state that a second execution cannot reproduce.
+    probe = f"""<style>button{{position:fixed;left:0;top:0}}</style>
+    <script>
+    let marked = false;
+    document.querySelector('button').onclick = function() {{
+        if (!marked) {{
+            marked = true;
+            window.scrollTo(0, {offset});
+            this.textContent = 'Marked';
+        }} else if (Math.abs(window.scrollY - {offset}) <= 1) {{
+            report('tap');
+        }}
+    }};
+    </script>"""
+    return (style + row * 420 + probe).encode("ascii")
 
 
 async def capture_drag(device, tap, points):
@@ -506,12 +526,18 @@ def check_transition(frames, direction, *, switched=False):
 def check_scroll(frames):
     # Five identical 44-pixel lines keep the same edge energy at every scroll offset.
     contrast = []
+    before = None
+    moved = False
     for data in frames:
         with Image.open(BytesIO(data)) as image:
             area = image.crop((60, 800, 580, 1020)).convert("L")
             edges = ImageChops.difference(area, ImageChops.offset(area, 1, 0))
             contrast.append(ImageStat.Stat(edges).rms[0])
-    if test_button(frames[-1]) or min(contrast) < contrast[0] * 0.85:
+            if before is None:
+                before = area
+            elif ImageStat.Stat(ImageChops.difference(before, area)).rms[0] > 10:
+                moved = True
+    if not moved or min(contrast) < contrast[0] * 0.85:
         raise RuntimeError("The page did not scroll or text lost contrast during scrolling.")
     return contrast
 
@@ -564,8 +590,8 @@ async def check_history(device, args):
     # Separate ports give each history entry its own callback queue.
     async with (
         asyncio.timeout(300 if args.tabs else 180),
-        fixture(device, args.ssh_control, extra_html=motion_page("FIRST", "#c5f6ef")) as first,
-        fixture(device, args.ssh_control, loopback_port=PORT + 2, extra_html=motion_page("SECOND", "#fff0c7")) as second,
+        fixture(device, args.ssh_control, extra_html=motion_page("FIRST", "#c5f6ef", 637)) as first,
+        fixture(device, args.ssh_control, loopback_port=PORT + 2, extra_html=motion_page("SECOND", "#fff0c7", 1521)) as second,
     ):
         await check_display(device)
         pid = await launch_app(device, "alook", True)
@@ -590,6 +616,13 @@ async def check_history(device, args):
                     raise RuntimeError("Expected a Yozora test page.")
                 await asyncio.sleep(2)
 
+                frame = await snapshot(device)
+                button = test_button(frame)
+                if not button:
+                    raise RuntimeError("History marker missing.")
+                await tap(button, frame)
+                await asyncio.sleep(0.8)
+
             check_transition(await capture_drag(device, tap, [0.18, 0.55, 0.33, 0.55]), "cancel")
             for start, end, direction, target in [(0.18, 0.82, "back", first), (0.82, 0.18, "forward", second)] * 2:
                 if not first[0].empty() or not second[0].empty():
@@ -599,8 +632,14 @@ async def check_history(device, args):
                     print(f"Tab cycle before {direction} OK.", flush=True)
                 frames = await capture_drag(device, tap, [start, 0.55, end, 0.55])
                 check_transition(frames, direction, switched=args.tabs)
-                event = await asyncio.wait_for(target[0].get(), 10)
-                if event != "load-modern":
+                if not target[0].empty() or target[1] != ["/"]:
+                    raise RuntimeError(f"Document loaded again on {direction}.")
+                button = test_button(frames[-1])
+                if not button:
+                    raise RuntimeError(f"History marker missing after {direction}.")
+                await tap(button, frames[-1])
+                event = await asyncio.wait_for(target[0].get(), 5)
+                if event != "tap-modern":
                     raise RuntimeError(f"Unexpected {direction} callback: {event}")
                 callbacks.append([direction, event])
             contrast = check_scroll(await capture_drag(device, tap, [0.52, 0.78, 0.52, 0.23]))

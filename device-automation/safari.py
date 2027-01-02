@@ -54,7 +54,7 @@ async def check(args):
         port = 20000 + secrets.randbelow(20000)
         address = f"127.0.0.1:{port}"
         async with (
-            fixture(device, args.ssh_control, loopback_port=port, navigate=args.history) as (events, requests),
+            fixture(device, args.ssh_control, loopback_port=port, history_link=args.history) as (events, requests),
             app_taps(device, args, "safari", pid) as tap,
             capture_session(device),
         ):
@@ -84,12 +84,18 @@ async def check(args):
                 raise RuntimeError(f"Unexpected Safari tap: {callbacks[1]}")
             if args.history:
                 # The SE portrait toolbar places Back and Forward at 22 and 91 pt.
-                for x, expected in [(0.07, "load-modern"), (0.28, "navigated-modern")] * 2:
+                for x, expected in [(0.07, "tap-modern"), (0.28, "resumed-modern")] * 2:
                     await asyncio.sleep(1.5)
                     frame = await snapshot(device)
                     if not test_button(frame):
                         raise RuntimeError("Safari history test page disappeared.")
                     await tap([x, 0.96], frame)
+                    await asyncio.sleep(1.5)
+                    frame = await snapshot(device)
+                    point = test_button(frame)
+                    if not point or len(requests) != 2 or not events.empty():
+                        raise RuntimeError("Safari lost or reloaded a history document.")
+                    await tap(point, frame)
                     callbacks.append(await asyncio.wait_for(events.get(), 10))
                     if callbacks[-1] != expected:
                         raise RuntimeError(f"Expected {expected}, got {callbacks[-1]}")

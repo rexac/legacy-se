@@ -187,7 +187,7 @@ Private 页创建临时容器。stores.png 展示普通页、两个私密容器�
 
 ## 系统 Safari
 
-使用 `--history` 在同一 Safari 进程中从首页点击进入第二页，连续两轮点工具栏的后退和前进。程序逐次检查首页的 `load-modern` 和第二页的 `navigated-modern`，将顺序写入 `events.json`。
+使用 `--history` 在同一 Safari 进程中从首页点击进入第二页，连续两轮点工具栏的后退和前进。程序检查两页各请求一次，后退后点击首页检查保留的访问标记，前进后点击第二页检查响应，将回调顺序和请求总数写入 `events.json`。
 
 在竖屏 SE 上选择英文键盘，保持 Safari 顶部地址栏可见。程序每轮随机选择 USB 回环端口，在地址栏输入本轮地址，核对文档、脚本与图片请求的默认 UA、BigInt 和网页点击回调。系统范围插件使用默认参数。切回系统引擎后加 `--system`。结果保存在 `events.json`。
 
@@ -215,7 +215,7 @@ python alook.py /tmp/alook-video --restart --youtube "$VIDEO_ID" --tap-helper ./
 
 使用独立点击程序时，在 Alook 首页运行 `python alook.py /tmp/alook-check --tap-helper ./se-tap <sha256> --ssh-control <socket>`。程序通过 USB 输入地址、识别蓝色按钮并点击，记录网页的两次脚本回调。开启接管时，使用 Alook 默认移动模式，程序比对文档、图片请求和 `navigator.userAgent` 的 Safari 18 标识。
 
-使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡，将导航回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
+使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，点击按钮将两页分别滚动到 637 和 1521 CSS 像素。连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡。每次切换后检查文档请求次数、脚本标记和滚动位置，将回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
 
 在 Alook 17.7 竖屏、仅打开一个测试窗口时，可加 `--tabs`。每次滑动前，程序新建窗口、切回原页面并关闭新窗口，再检查原页面的滑动动画和导航回调。
 
