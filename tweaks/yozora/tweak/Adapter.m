@@ -25,6 +25,7 @@ static dispatch_source_t engineWatch;
 static char engineKey;
 static char stateKey;
 static char restoreKey;
+static char sessionKey;
 static char requestKey;
 
 static LSEngineView *Engine(UIView *host) {
@@ -447,6 +448,34 @@ WKNavigation *LSLoadNativeRequest(WKWebView *view, NSURLRequest *request) {
     return ((WKNavigation *(*)(id, SEL, id))loadSystemRequest)(view, @selector(loadRequest:), request);
 }
 
+static BOOL LSIsAlookRestore(NSURL *url) {
+    if (![url.host isEqual:@"127.0.0.1"] || !url.query.length ||
+        ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) return NO;
+    NSString *path = url.path.lowercaseString;
+    return [path containsString:@"restore"] || [path containsString:@"session"];
+}
+
+// Alook reconstructs its list in a local document. A history restoration
+// can publish a committed URL without another loadRequest: or policy action.
+static void FollowSession(WKWebView *view, NSURL *local, NSObject *token, NSUInteger remaining) {
+    __weak WKWebView *weakView = view;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10), dispatch_get_main_queue(), ^{
+        WKWebView *host = weakView;
+        if (!host || objc_getAssociatedObject(host, &sessionKey) != token) return;
+        NSURL *url = host.backForwardList.currentItem.URL;
+        BOOL web = [url.scheme isEqual:@"http"] || [url.scheme isEqual:@"https"];
+        BOOL internal = [url.host isEqual:local.host] && [url.port isEqual:local.port];
+        if (enabled && !Engine(host) && web && !internal && [url isEqual:host.URL]) {
+            objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [host loadRequest:[NSURLRequest requestWithURL:url]];
+        } else if (enabled && !Engine(host) && remaining > 1) {
+            FollowSession(host, local, token, remaining - 1);
+        } else {
+            objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    });
+}
+
 static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
     Method method = class_getInstanceMethod(cls, selector);
     if (!method) return;
@@ -463,15 +492,16 @@ static void HookLoad(Class cls, SEL selector, BOOL wk, BOOL html) {
         loadSystemRequest = original;
         block = ^WKNavigation *(WKWebView *host, NSURLRequest *request) {
             LSCancelAuthorization(host);
-            if (enabled && LSIsAlookRestore(request.URL) &&
-                [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
+            objc_setAssociatedObject(host, &sessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (enabled && [request.HTTPMethod isEqual:@"GET"] && LSIsAlookRestore(request.URL)) {
                 Detach(host);
-                return LSRestoreAlook(host, request, ^BOOL(WKWebView *view, WKNavigation *identity, NSURLRequest *target) {
-                    LSEngineView *page = Open(view, target.URL, target, nil, YES);
-                    if (!page) return NO;
-                    StartWK(view, page, identity);
-                    return YES;
-                });
+                WKNavigation *navigation = LSLoadNativeRequest(host, request);
+                if (navigation) {
+                    NSObject *token = [NSObject new];
+                    objc_setAssociatedObject(host, &sessionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    FollowSession(host, request.URL, token, 150);
+                }
+                return navigation;
             }
             if (enabled && [host.navigationDelegate respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]
                 && Eligible(host, request.URL, request, nil)) {

@@ -28,7 +28,6 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) LSPolicyReply redirectReply;
 @property(nonatomic, strong) NSURL *redirectSource;
 @property(nonatomic) BOOL reload;
-@property(nonatomic, copy) LSRestorePage restore;
 @property(nonatomic, strong) NSURL *documentOrigin;
 @property(nonatomic, strong) WKFrameInfo *nativeTarget;
 #if !LS_SYSTEM_WIDE
@@ -363,19 +362,6 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
         return;
     }
-    if (self.restore) {
-        NSURL *url = action.request.URL;
-        NSString *scheme = url.scheme.lowercaseString;
-        if (([url.host isEqual:self.request.URL.host] && [url.port isEqual:self.request.URL.port]) ||
-            !([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) {
-            [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
-            return;
-        }
-        // The session document is local to Alook. Only the destination belongs
-        // to the engine. Keep the original policy decision and navigation identity.
-        [self askHost:view action:action completion:decide];
-        return;
-    }
     // A live tab may now contain a form submission at the very same URL.
     BOOL otherAction = self.reload && (action.navigationType != WKNavigationTypeReload ||
         action.request.HTTPBody || action.request.HTTPBodyStream || !action.request.HTTPShouldHandleCookies);
@@ -421,15 +407,10 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 if (decide) decide(WKNavigationActionPolicyCancel);
                 return;
             }
-            BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
-            if (self.restore && !allowed) {
-                // Alook can discard an intermediate action while rebuilding history.
-                decide(policy);
-                return;
-            }
             LSPolicyReply redirect = self.redirectReply;
             self.redirectReply = nil;
             LSCancelAuthorization(host);
+            BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
             if (redirect) {
                 NSLog(@"LegacySE: WK redirect decision=%ld", (long)policy);
                 redirect(allowed);
@@ -444,8 +425,7 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 // BindWK snapshots the original target while the first navigation starts.
                 // The isolated policy loader has its own, unrelated blank document.
                 objc_setAssociatedObject(host, &nativeTargetKey, action.targetFrame, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                BOOL started = self.restore ? self.restore(host, self.navigation, action.request)
-                                            : self.start(host, self.navigation);
+                BOOL started = self.start(host, self.navigation);
                 objc_setAssociatedObject(host, &nativeTargetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 if (started) {
                     if (decide) decide(WKNavigationActionPolicyCancel);
@@ -502,19 +482,6 @@ static WKNavigation *RequestAction(WKWebView *view, LSAuthorization *gate, NSURL
     gate.navigation = LSLoadNativeRequest(loader, request);
     if (!gate.navigation) LSCancelAuthorization(view);
     return gate.navigation;
-}
-
-BOOL LSIsAlookRestore(NSURL *url) {
-    if (![url.host isEqual:@"127.0.0.1"] || !url.query.length ||
-        ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) return NO;
-    NSString *path = url.path.lowercaseString;
-    return [path containsString:@"restore"] || [path containsString:@"session"];
-}
-
-WKNavigation *LSRestoreAlook(WKWebView *view, NSURLRequest *request, LSRestorePage restore) {
-    LSAuthorization *gate = InstallAuthorization(view);
-    gate.restore = restore;
-    return RequestAction(view, gate, request);
 }
 
 WKNavigation *LSAuthorizeNativeReload(WKWebView *view, NSURLRequest *request, WKNavigation *(^reload)(void),
