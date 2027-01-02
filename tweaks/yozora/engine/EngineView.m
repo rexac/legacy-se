@@ -404,6 +404,7 @@ static yozora_core *CreateCore(id store) {
 @property(nonatomic) yozora_core *core;
 @property(nonatomic, strong) LSFrameTarget *target;
 @property(nonatomic) uint64_t generation;
+@property(nonatomic, weak) WKBackForwardListItem *item;
 @property(nonatomic, copy) NSArray *handlers;
 @property(nonatomic, copy) NSString *agent;
 @end
@@ -416,11 +417,11 @@ static yozora_core *CreateCore(id store) {
 }
 @end
 
-static char positionKey, storedKey;
+static char positionKey;
 
 @implementation LSEngineView {
     id _store;
-    NSCache<NSUUID *, LSStoredPage *> *_pages;
+    NSMutableArray<LSStoredPage *> *_pages;
     LSStoredPage *_outgoing;
     NSMutableArray *_scripts;
     int _restoreY;
@@ -508,8 +509,7 @@ static char positionKey, storedKey;
         history.delegate = self;
         [_page addGestureRecognizer:history];
     }
-    _pages = [NSCache new];
-    _pages.countLimit = 2;
+    _pages = [NSMutableArray array];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(discardPages:)
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     _target = [LSFrameTarget new];
@@ -525,6 +525,7 @@ static char positionKey, storedKey;
 }
 
 - (void)discardPages:(NSNotification *)note {
+    NSLog(@"Yozora history: memory warning");
     [_pages removeAllObjects];
 }
 
@@ -939,11 +940,16 @@ static char previewKey;
     old.handlers = self.handlerNames;
     old.agent = self.customUserAgent;
     [self activate:destination];
+    // Remove the resumed page before inserting its replacement. On a full
+    // cache this preserves the other neighbour as well as the page just left.
+    [_pages removeObjectIdenticalTo:destination];
     if (suspended) {
-        NSUUID *key = NSUUID.UUID;
-        objc_setAssociatedObject(item, &storedKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [_pages setObject:old forKey:key];
+        old.item = item;
+        if (_pages.count == 2) [_pages removeObjectAtIndex:0];
+        [_pages addObject:old];
         if (!offset) _outgoing = old;
+    } else {
+        NSLog(@"Yozora history: page busy");
     }
     _restoring = offset != 0;
     return YES;
@@ -955,6 +961,7 @@ static char previewKey;
     LSStoredPage *failed = [LSStoredPage new];
     failed.core = _core;
     failed.target = _target;
+    [_pages removeObjectIdenticalTo:_outgoing];
     [self activate:_outgoing];
     _outgoing = nil;
 }
@@ -1084,10 +1091,15 @@ static char previewKey;
     if (!offset) return [self reload];
     [self closeControls];
     WKBackForwardListItem *item = [self.hostHistory itemAtIndex:offset];
-    NSUUID *key = item ? objc_getAssociatedObject(item, &storedKey) : nil;
-    LSStoredPage *saved = key ? [_pages objectForKey:key] : nil;
-    if (saved.core && !_pending && (saved.agent == self.customUserAgent || [saved.agent isEqual:self.customUserAgent])
-        && (saved.handlers == self.handlerNames || [saved.handlers isEqual:self.handlerNames])) {
+    LSStoredPage *saved = nil;
+    for (LSStoredPage *page in _pages) {
+        if (item && page.item == item) saved = page;
+    }
+    BOOL sameAgent = saved.agent == self.customUserAgent || [saved.agent isEqual:self.customUserAgent];
+    BOOL sameHandlers = saved.handlers == self.handlerNames || [saved.handlers isEqual:self.handlerNames];
+    if (item) NSLog(@"Yozora history: offset %d cached %d loading %d agent %d handlers %d",
+                    offset, saved.core != NULL, _pending, sameAgent, sameHandlers);
+    if (saved.core && !_pending && sameAgent && sameHandlers) {
         uint64_t sequence = ++_policySequence;
         __weak LSEngineView *weakSelf = self;
         LSPolicyReply reply = ^(BOOL allow) {
@@ -1096,7 +1108,6 @@ static char previewKey;
                 if (!view || sequence != view->_policySequence) return;
                 view->_pending = NO;
                 if (allow && [view.hostHistory itemAtIndex:offset] == item && [view switchToPage:saved offset:offset]) {
-                    [view->_pages removeObjectForKey:key];
                     view->_pending = YES;
                 } else {
                     [view receiveEvent:LSCancel generation:view->_generation URL:nil origin:nil pageError:YOZORA_PAGE_ERROR_OTHER];
