@@ -406,7 +406,6 @@ static yozora_core *CreateCore(id store) {
 @property(nonatomic) uint64_t generation;
 @property(nonatomic, weak) WKBackForwardListItem *item;
 @property(nonatomic, copy) NSArray *handlers;
-@property(nonatomic, copy) NSString *agent;
 @end
 @implementation LSStoredPage
 - (void)dealloc {
@@ -525,7 +524,6 @@ static char positionKey;
 }
 
 - (void)discardPages:(NSNotification *)note {
-    NSLog(@"Yozora history: memory warning");
     [_pages removeAllObjects];
 }
 
@@ -938,7 +936,6 @@ static char previewKey;
     old.target = _target;
     old.generation = _generation;
     old.handlers = self.handlerNames;
-    old.agent = self.customUserAgent;
     [self activate:destination];
     // Remove the resumed page before inserting its replacement. On a full
     // cache this preserves the other neighbour as well as the page just left.
@@ -948,8 +945,6 @@ static char previewKey;
         if (_pages.count == 2) [_pages removeObjectAtIndex:0];
         [_pages addObject:old];
         if (!offset) _outgoing = old;
-    } else {
-        NSLog(@"Yozora history: page busy");
     }
     _restoring = offset != 0;
     return YES;
@@ -1095,11 +1090,10 @@ static char previewKey;
     for (LSStoredPage *page in _pages) {
         if (item && page.item == item) saved = page;
     }
-    BOOL sameAgent = saved.agent == self.customUserAgent || [saved.agent isEqual:self.customUserAgent];
+    // Alook updates customUserAgent while moving through history. A live
+    // document retains its own agent. prepareLoad applies changes on new loads.
     BOOL sameHandlers = saved.handlers == self.handlerNames || [saved.handlers isEqual:self.handlerNames];
-    if (item) NSLog(@"Yozora history: offset %d cached %d loading %d agent %d handlers %d",
-                    offset, saved.core != NULL, _pending, sameAgent, sameHandlers);
-    if (saved.core && !_pending && sameAgent && sameHandlers) {
+    if (saved.core && !_pending && sameHandlers) {
         uint64_t sequence = ++_policySequence;
         __weak LSEngineView *weakSelf = self;
         LSPolicyReply reply = ^(BOOL allow) {
