@@ -198,6 +198,15 @@ static BOOL SupportedHeaders(NSDictionary<NSString *, NSString *> *headers) {
 
 static BOOL Eligible(UIView *host, NSURL *url, NSURLRequest *request, LSInlineDocument *document) {
     if (!enabled) return NO;
+    if (request && [url.host isEqual:@"127.0.0.1"] &&
+        [NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) {
+        NSString *path = url.path.lowercaseString;
+        BOOL restore = [path containsString:@"restore"] || [path containsString:@"session"];
+        if ([NSProcessInfo.processInfo.environment[@"SE_MEDIA_TRACE"] boolValue])
+            NSLog(@"SEMedia: loopback %d root %d restore %d query %d fragment %d",
+                  url.port.intValue, path.length <= 1, restore, url.query.length > 0, url.fragment.length > 0);
+        if (restore) return NO;
+    }
     if (!NSThread.isMainThread || (!request && !document)) {
         NSLog(@"LegacySE: using system load context");
         return NO;
