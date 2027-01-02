@@ -6,6 +6,7 @@
 #import "YZPageView.h"
 #import "PageMedia.h"
 #import <objc/runtime.h>
+#import <mach/mach.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WKError.h>
 #import <WebKit/WKWebView.h>
@@ -405,6 +406,7 @@ static yozora_core *CreateCore(id store) {
 @property(nonatomic, strong) LSFrameTarget *target;
 @property(nonatomic) uint64_t generation;
 @property(nonatomic, weak) WKBackForwardListItem *item;
+@property(nonatomic, strong) NSObject *tab;
 @property(nonatomic, copy) NSArray *handlers;
 @end
 @implementation LSStoredPage
@@ -416,11 +418,48 @@ static yozora_core *CreateCore(id store) {
 }
 @end
 
+// Main queue only. A tab token outlives its weak view during deallocation.
+static NSMutableArray<LSStoredPage *> *historyPages;
+static CFTimeInterval historyCooldown;
+
+static NSUInteger HistoryCapacity(void) {
+    if (CACurrentMediaTime() < historyCooldown) return 0;
+    vm_statistics64_data_t vm = {0};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    mach_port_t host = mach_host_self();
+    kern_return_t status = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vm, &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (status != KERN_SUCCESS) return 2;
+
+    // Discount inactive memory because reclaiming it can require I/O.
+    uint64_t pages = (uint64_t)vm.free_count + vm.inactive_count / 2;
+    uint64_t availableMiB = pages * vm_page_size / (1024 * 1024);
+    NSUInteger capacity = MIN(6, availableMiB / 48);
+    task_vm_info_data_t task = {0};
+    count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&task, &count) == KERN_SUCCESS &&
+        count >= TASK_VM_INFO_REV1_COUNT) {
+        uint64_t budget = NSProcessInfo.processInfo.physicalMemory / 4;
+        if (task.phys_footprint >= budget) return 0;
+        capacity = MIN(capacity, (budget - task.phys_footprint) / (32ULL << 20));
+    }
+    return capacity;
+}
+
+static void TrimHistory(NSObject *closedTab, NSUInteger capacity) {
+    for (NSInteger i = (NSInteger)historyPages.count - 1; i >= 0; --i) {
+        LSStoredPage *page = historyPages[i];
+        if (!page.item || page.tab == closedTab) [historyPages removeObjectAtIndex:i];
+    }
+    if (historyPages.count > capacity)
+        [historyPages removeObjectsInRange:NSMakeRange(0, historyPages.count - capacity)];
+}
+
 static char positionKey;
 
 @implementation LSEngineView {
     id _store;
-    NSMutableArray<LSStoredPage *> *_pages;
+    NSObject *_tab;
     LSStoredPage *_outgoing;
     NSMutableArray *_scripts;
     int _restoreY;
@@ -508,7 +547,8 @@ static char positionKey;
         history.delegate = self;
         [_page addGestureRecognizer:history];
     }
-    _pages = [NSMutableArray array];
+    _tab = [NSObject new];
+    if (!historyPages) historyPages = [NSMutableArray array];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(discardPages:)
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     _target = [LSFrameTarget new];
@@ -524,11 +564,14 @@ static char positionKey;
 }
 
 - (void)discardPages:(NSNotification *)note {
-    [_pages removeAllObjects];
+    historyCooldown = CACurrentMediaTime() + 30;
+    [historyPages removeAllObjects];
+    [_previews removeAllObjects];
 }
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (_tab) TrimHistory(_tab, NSUIntegerMax);
     [_link invalidate];
     [_media shutDown];
     [_picker cancel];
@@ -866,6 +909,7 @@ static char previewKey;
     if (event == LSCommit) {
         _documentOrigin = origin;
         _outgoing = nil;
+        TrimHistory(nil, HistoryCapacity());
         _restoreY = (_restoring || !self.hostHistory.currentItem) ? 0 : [objc_getAssociatedObject(self.hostHistory.currentItem, &positionKey) intValue];
         _restoreDeadline = CACurrentMediaTime() + 5;
         _restoring = NO;
@@ -916,6 +960,11 @@ static char previewKey;
     WKBackForwardListItem *item = self.hostHistory.currentItem;
     if (!item || self.hidden || _pending || _outgoing || _popup || _picker) return NO;
     [self rememberCurrentPage];
+    NSUInteger capacity = HistoryCapacity();
+    if (!capacity && !destination) {
+        [historyPages removeAllObjects];
+        return NO;
+    }
     BOOL suspended = yozora_core_set_suspended(_core, 1);
     if (!suspended && !destination) return NO;
     if (!destination) {
@@ -939,13 +988,14 @@ static char previewKey;
     [self activate:destination];
     // Remove the resumed page before inserting its replacement. On a full
     // cache this preserves the other neighbour as well as the page just left.
-    [_pages removeObjectIdenticalTo:destination];
+    [historyPages removeObjectIdenticalTo:destination];
     if (suspended) {
         old.item = item;
-        if (_pages.count == 2) [_pages removeObjectAtIndex:0];
-        [_pages addObject:old];
+        old.tab = _tab;
+        [historyPages addObject:old];
         if (!offset) _outgoing = old;
     }
+    TrimHistory(nil, capacity);
     _restoring = offset != 0;
     return YES;
 }
@@ -956,7 +1006,7 @@ static char previewKey;
     LSStoredPage *failed = [LSStoredPage new];
     failed.core = _core;
     failed.target = _target;
-    [_pages removeObjectIdenticalTo:_outgoing];
+    [historyPages removeObjectIdenticalTo:_outgoing];
     [self activate:_outgoing];
     _outgoing = nil;
 }
@@ -1087,8 +1137,8 @@ static char previewKey;
     [self closeControls];
     WKBackForwardListItem *item = [self.hostHistory itemAtIndex:offset];
     LSStoredPage *saved = nil;
-    for (LSStoredPage *page in _pages) {
-        if (item && page.item == item) saved = page;
+    for (LSStoredPage *page in historyPages) {
+        if (item && page.tab == _tab && page.item == item) saved = page;
     }
     // Alook updates customUserAgent while moving through history. A live
     // document retains its own agent. prepareLoad applies changes on new loads.
