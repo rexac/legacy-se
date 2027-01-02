@@ -3,7 +3,7 @@
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from io import BytesIO
 from ipaddress import IPv4Address, IPv4Network
 import json
@@ -503,7 +503,7 @@ async def capture_drag(device, tap, points):
     return frames
 
 
-def check_transition(frames, direction, *, switched=False):
+def check_transition(frames, direction, *, switched=False, destination=1):
     # Count the mint and yellow page backgrounds along a horizontal scanline.
     samples = []
     for data in frames:
@@ -514,12 +514,12 @@ def check_transition(frames, direction, *, switched=False):
     if switched:
         # Detaching a tab evicts its destination snapshot. The outgoing
         # document should still slide partially offscreen before navigation.
-        outgoing = 1 if direction == "back" else 0
+        outgoing = 1 - destination
         if not any(5 <= sample[outgoing] <= 145 for sample in samples[1:-1]):
             raise RuntimeError(f"No motion after switching tabs during {direction}.")
     elif not any(min(sample) >= 5 for sample in samples):
         raise RuntimeError(f"No overlapping pages during {direction}.")
-    if samples[-1][0 if direction == "back" else 1] < 100:
+    if samples[-1][destination] < 100:
         raise RuntimeError(f"Unexpected page after {direction}.")
 
 
@@ -588,17 +588,21 @@ async def cycle_tabs(device, tap):
 
 async def check_history(device, args):
     # Separate ports give each history entry its own callback queue.
-    async with (
-        asyncio.timeout(300 if args.tabs else 180),
-        fixture(device, args.ssh_control, extra_html=motion_page("FIRST", "#c5f6ef", 637)) as first,
-        fixture(device, args.ssh_control, loopback_port=PORT + 2, extra_html=motion_page("SECOND", "#fff0c7", 1521)) as second,
-    ):
+    depth = args.history_depth
+    pages = []
+    async with asyncio.timeout((150 if args.tabs else 90) * depth), AsyncExitStack() as stack:
+        for index in range(depth):
+            port = PORT + 2 * index
+            color = "#fff0c7" if index % 2 else "#c5f6ef"
+            html = motion_page(f"PAGE {index + 1}", color, 637 + 884 * index)
+            pages.append(await stack.enter_async_context(
+                fixture(device, args.ssh_control, loopback_port=port, extra_html=html)))
         await check_display(device)
         pid = await launch_app(device, "alook", True)
         await asyncio.sleep(5)
         callbacks = []
         async with app_taps(device, args, "alook", pid) as tap, capture_session(device):
-            for port, (events, requests) in [(PORT, first), (PORT + 2, second)]:
+            for index, (events, requests) in enumerate(pages):
                 frame = await snapshot(device)
                 if not address_bar(frame) and not test_button(frame):
                     done = await locate_control(frame, "storage")
@@ -609,13 +613,13 @@ async def check_history(device, args):
                 if not (address_bar(frame) or test_button(frame)):
                     raise RuntimeError("Expected the Alook address bar or test page.")
                 await tap([0.32, 0.074], frame)
-                async for point in type_address(device, events, requests, f"127.0.0.1:{port}"):
+                async for point in type_address(device, events, requests, f"127.0.0.1:{PORT + 2 * index}"):
                     await tap(point, await snapshot(device))
                 await tap(GO, await snapshot(device))
                 if await asyncio.wait_for(events.get(), 10) != "load-modern":
                     raise RuntimeError("Expected a Yozora test page.")
+                print(f"Loaded history document {index + 1}.", flush=True)
                 await asyncio.sleep(2)
-
                 frame = await snapshot(device)
                 button = test_button(frame)
                 if not button:
@@ -623,17 +627,21 @@ async def check_history(device, args):
                 await tap(button, frame)
                 await asyncio.sleep(0.8)
 
-            check_transition(await capture_drag(device, tap, [0.18, 0.55, 0.33, 0.55]), "cancel")
-            for start, end, direction, target in [(0.18, 0.82, "back", first), (0.82, 0.18, "forward", second)] * 2:
-                if not first[0].empty() or not second[0].empty():
+            check_transition(await capture_drag(device, tap, [0.18, 0.55, 0.33, 0.55]), "cancel",
+                             destination=(depth - 1) % 2)
+            backward = [(0.18, 0.82, "back", i) for i in reversed(range(depth - 1))]
+            forward = [(0.82, 0.18, "forward", i) for i in range(1, depth)]
+            for start, end, direction, index in (backward + forward) * 2:
+                target = pages[index]
+                if any(not events.empty() for events, _ in pages):
                     raise RuntimeError("Unexpected page callback before swipe.")
                 if args.tabs:
                     await cycle_tabs(device, tap)
                     print(f"Tab cycle before {direction} OK.", flush=True)
                 frames = await capture_drag(device, tap, [start, 0.55, end, 0.55])
-                check_transition(frames, direction, switched=args.tabs)
+                check_transition(frames, direction, switched=args.tabs or depth > 2, destination=index % 2)
                 if not target[0].empty() or target[1] != ["/"]:
-                    raise RuntimeError(f"Document loaded again on {direction}.")
+                    raise RuntimeError(f"Document {index + 1} loaded again on {direction}.")
                 button = test_button(frames[-1])
                 if not button:
                     raise RuntimeError(f"History marker missing after {direction}.")
@@ -641,13 +649,14 @@ async def check_history(device, args):
                 event = await asyncio.wait_for(target[0].get(), 5)
                 if event != "tap-modern":
                     raise RuntimeError(f"Unexpected {direction} callback: {event}")
+                print(f"{direction} to document {index + 1} OK.", flush=True)
                 callbacks.append([direction, event])
             contrast = check_scroll(await capture_drag(device, tap, [0.52, 0.78, 0.52, 0.23]))
             with private_file(args.directory / "contrast.json") as output:
                 output.write(json.dumps(contrast).encode("ascii") + b"\n")
         with private_file(args.directory / "events.json") as output:
             output.write(json.dumps(callbacks, indent=2).encode("ascii") + b"\n")
-        print(f"Alook on iOS {device.product_version}: two back/forward cycles OK.")
+        print(f"Alook on iOS {device.product_version}: two back/forward cycles across {depth} pages OK.")
 
 
 async def check_address(device, args, pid=None):
@@ -835,6 +844,8 @@ if __name__ == "__main__":
     parser.add_argument("--reload", action="store_true", help="Wait for automatic restoration of the test tab")
     navigation = parser.add_mutually_exclusive_group()
     parser.add_argument("--tabs", action="store_true", help="Cycle Alook tabs before each history swipe")
+    parser.add_argument("--history-depth", type=int, choices=range(2, 8), default=2,
+                        help="Number of documents in the Alook history test")
     navigation.add_argument("--history", action="store_true", help="Swipe back and forward twice in Alook")
     navigation.add_argument("--youtube", metavar="VIDEO_ID", help="Check 30 seconds of continuous playback")
     navigation.add_argument("--restore-video", action="store_true", help="Cold start and check the restored video tab")
@@ -880,6 +891,8 @@ if __name__ == "__main__":
         parser.error("Use --compare with --tap-helper and a fresh address-bar check.")
     if options.navigate and not options.menu_refresh:
         parser.error("Use --navigate with --menu-refresh.")
+    if options.history_depth != 2 and (not options.history or options.tabs):
+        parser.error("Use --history-depth with --history in a single tab.")
     if options.tabs and not options.history:
         parser.error("Use --tabs with --history.")
     if options.history and (not options.tap_helper or not options.restart or options.lan or options.scheme

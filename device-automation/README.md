@@ -217,6 +217,8 @@ python alook.py /tmp/alook-video --restart --youtube "$VIDEO_ID" --tap-helper ./
 
 使用 `--history` 时，程序在地址栏依次打开两个不同端口的回环页面，点击按钮将两页分别滚动到 637 和 1521 CSS 像素。连续两轮右滑后退、左滑前进，逐帧检查短滑回弹和页面过渡。每次切换后检查文档请求次数、脚本标记和滚动位置，将回调写入 `events.json`。纵向滑动时采集五行小字的边缘对比度，结果写入 `contrast.json`。
 
+`--history-depth` 指定同一标签页连续打开的文档数，范围 2 至 7。各页从地址栏依次打开，每页滚动位置增加 884 CSS 像素。深度 5 对应 4 个挂起页和当前页。测试连续往返两轮，报告重新请求的页码和方向。
+
 在 Alook 17.7 竖屏、仅打开一个测试窗口时，可加 `--tabs`。每次滑动前，程序新建窗口、切回原页面并关闭新窗口，再检查原页面的滑动动画和导航回调。
 
 加入 `--navigate --menu-refresh` 时，按钮进入第二个文档，再从 Alook 菜单刷新当前页。`events.json` 保存加载与导航回调，`refresh.json` 保存刷新后发往当前文档的请求数量和回调。
@@ -234,6 +236,7 @@ python alook.py /tmp/alook-video --restart --youtube "$VIDEO_ID" --tap-helper ./
 ```sh
 python alook.py /tmp/alook-on
 python alook.py /tmp/alook-swipes --restart --history --tap-helper ./se-tap <sha256> --ssh-control <socket>
+python alook.py /tmp/alook-depth --restart --history --history-depth 5 --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-tabs --restart --history --tabs --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-history --navigate --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
 python alook.py /tmp/alook-redirect --restart --redirect --menu-refresh --tap-helper ./se-tap <sha256> --ssh-control <socket>
