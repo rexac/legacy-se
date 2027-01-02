@@ -366,19 +366,15 @@ BOOL LSAuthorizingReload(WKWebView *view) {
     if (self.restore) {
         NSURL *url = action.request.URL;
         NSString *scheme = url.scheme.lowercaseString;
-        if (LSIsAlookRestore(url) || !([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) {
+        if (([url.host isEqual:self.request.URL.host] && [url.port isEqual:self.request.URL.port]) ||
+            !([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) {
             [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
             return;
         }
         // The session document is local to Alook. Only the destination belongs
         // to the engine. Keep the original policy decision and navigation identity.
-        LSRestorePage restore = self.restore;
-        self.restore = nil;
-        NSURLRequest *target = action.request;
-        self.request = target;
-        self.start = ^BOOL(WKWebView *host, WKNavigation *navigation) {
-            return restore(host, navigation, target);
-        };
+        [self askHost:view action:action completion:decide];
+        return;
     }
     // A live tab may now contain a form submission at the very same URL.
     BOOL otherAction = self.reload && (action.navigationType != WKNavigationTypeReload ||
@@ -425,10 +421,15 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 if (decide) decide(WKNavigationActionPolicyCancel);
                 return;
             }
+            BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
+            if (self.restore && !allowed) {
+                // Alook can discard an intermediate action while rebuilding history.
+                decide(policy);
+                return;
+            }
             LSPolicyReply redirect = self.redirectReply;
             self.redirectReply = nil;
             LSCancelAuthorization(host);
-            BOOL allowed = policy == WKNavigationActionPolicyAllow || policy == AllowWithoutTryingAppLink;
             if (redirect) {
                 NSLog(@"LegacySE: WK redirect decision=%ld", (long)policy);
                 redirect(allowed);
@@ -443,7 +444,8 @@ BOOL LSAuthorizingReload(WKWebView *view) {
                 // BindWK snapshots the original target while the first navigation starts.
                 // The isolated policy loader has its own, unrelated blank document.
                 objc_setAssociatedObject(host, &nativeTargetKey, action.targetFrame, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                BOOL started = self.start(host, self.navigation);
+                BOOL started = self.restore ? self.restore(host, self.navigation, action.request)
+                                            : self.start(host, self.navigation);
                 objc_setAssociatedObject(host, &nativeTargetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 if (started) {
                     if (decide) decide(WKNavigationActionPolicyCancel);
