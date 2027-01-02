@@ -350,6 +350,13 @@ async def check_playback(lines, pid, directory):
     raise RuntimeError("Media log ended before playback advanced for 30 seconds.")
 
 
+async def restored_playback(device, directory):
+    await check_display(device)
+    async with SyslogService(device) as log:
+        pid = await launch_app(device, "alook", True, environment={"SE_MEDIA_TRACE": "1"})
+        await check_playback(log.watch(), pid, directory)
+
+
 async def check_https(device, args, pid, tap, document_requests):
     reference = await snapshot(device)
     if address_keyboard(reference) != "numbers":
@@ -762,7 +769,9 @@ async def run(args):
     async with usb_device() as device:
         if args.lan:
             args.lan = await lan_endpoints(device, args)
-        if args.history:
+        if args.restore_video:
+            await restored_playback(device, args.directory)
+        elif args.history:
             await check_history(device, args)
         elif args.restore_switch:
             await restore_switch(device, args)
@@ -789,6 +798,7 @@ if __name__ == "__main__":
     parser.add_argument("--tabs", action="store_true", help="Cycle Alook tabs before each history swipe")
     navigation.add_argument("--history", action="store_true", help="Swipe back and forward twice in Alook")
     navigation.add_argument("--youtube", metavar="VIDEO_ID", help="Check 30 seconds of continuous playback")
+    navigation.add_argument("--restore-video", action="store_true", help="Cold start and check the restored video tab")
     navigation.add_argument("--navigate", action="store_true", help="Tap through to a second document before refreshing")
     navigation.add_argument("--redirect", action="store_true", help="Follow an HTTP 302 before tapping the test page")
     navigation.add_argument("--https-redirect", action="store_true", help="Verify an explicit redirect to https://example.org/")
@@ -802,6 +812,10 @@ if __name__ == "__main__":
     parser.add_argument("--scheme", choices=("url", "host", "resume"), help="Open or resume the Alook page check")
     parser.add_argument("--tap-helper", nargs=2, metavar=("BINARY", "SHA256"), help="Tap through USB SSH")
     options = parser.parse_args()
+    if options.restore_video and (not options.restart or options.lan or options.system or options.reload
+                                  or options.compare or options.jit_fallback or options.scheme or options.menu_refresh
+                                  or options.user_agent or options.tap_helper):
+        parser.error("Use --restore-video with --restart on a saved video tab.")
     if options.lan:
         interface, port = options.lan
         if (not interface.startswith("en") or not interface[2:].isdecimal()

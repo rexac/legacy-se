@@ -199,6 +199,12 @@ python safari.py /tmp/mobile-safari --restart --cycle --tap-helper ./se-tap <sha
 
 ## Alook
 
+检查冷启动时，在 Alook 设置中开启恢复上次浏览页面，保留一个能自动播放的 YouTube 视频标签页。运行以下命令，程序重启 Alook，等待 Yozora 提交恢复的网页，并记录同一播放器连续 30 秒的进度。测试由 Alook 自行恢复地址。
+
+```sh
+python alook.py /tmp/alook-restored --restart --restore-video
+```
+
 在初代 SE 竖屏上开启 Yozora，使用 Alook 默认移动模式和英文键盘。选择一条能自动播放、时长超过 30 秒的公开视频，将链接中 `v=` 后的 11 位视频 ID 传给以下命令。
 
 ```sh

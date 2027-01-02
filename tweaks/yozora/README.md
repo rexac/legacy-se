@@ -17,6 +17,8 @@
 
 ## Alook 视频
 
+Alook 冷启动时先通过本机会话页恢复标签页。[Adapter.m](tweak/Adapter.m) 在恢复出目标网址后停止系统加载，由 Yozora 通过 Alook 的导航策略打开网页。使用 [设备自动化](../../device-automation/README.md#alook) 中的 `--restore-video` 检查恢复后的播放进度。
+
 普通 HTTP(S) 视频直链交给 Alook 原生播放器。YouTube 移动版和桌面版优先使用网站直接提供的视频流，避免 MediaSource 更新播放列表时反复重建播放器。
 
 在 YouTube 视频开始播放后点画面左侧的「悬窗」。Alook 通过 Yozora 流代理打开视频，网页播放器暂停。原生悬窗从头播放，可拖动进度条选取位置。在 Alook 中切换标签页时保留原视频标签页，悬窗会继续播放。轻点悬窗显示控件，点左上角的关闭按钮退出。
