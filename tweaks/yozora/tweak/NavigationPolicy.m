@@ -28,6 +28,7 @@ static void LogAction(BOOL native, WKNavigationType type, NSURLRequest *request,
 @property(nonatomic, copy) LSPolicyReply redirectReply;
 @property(nonatomic, strong) NSURL *redirectSource;
 @property(nonatomic) BOOL reload;
+@property(nonatomic, copy) LSRestorePage restore;
 @property(nonatomic, strong) NSURL *documentOrigin;
 @property(nonatomic, strong) WKFrameInfo *nativeTarget;
 #if !LS_SYSTEM_WIDE
@@ -362,6 +363,23 @@ BOOL LSAuthorizingReload(WKWebView *view) {
         [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
         return;
     }
+    if (self.restore) {
+        NSURL *url = action.request.URL;
+        NSString *scheme = url.scheme.lowercaseString;
+        if (LSIsAlookRestore(url) || !([scheme isEqual:@"https"] || [scheme isEqual:@"http"])) {
+            [delegate webView:view decidePolicyForNavigationAction:action decisionHandler:decide];
+            return;
+        }
+        // The session document is local to Alook. Only the destination belongs
+        // to the engine. Keep the original policy decision and navigation identity.
+        LSRestorePage restore = self.restore;
+        self.restore = nil;
+        NSURLRequest *target = action.request;
+        self.request = target;
+        self.start = ^BOOL(WKWebView *host, WKNavigation *navigation) {
+            return restore(host, navigation, target);
+        };
+    }
     // A live tab may now contain a form submission at the very same URL.
     BOOL otherAction = self.reload && (action.navigationType != WKNavigationTypeReload ||
         action.request.HTTPBody || action.request.HTTPBodyStream || !action.request.HTTPShouldHandleCookies);
@@ -482,6 +500,19 @@ static WKNavigation *RequestAction(WKWebView *view, LSAuthorization *gate, NSURL
     gate.navigation = LSLoadNativeRequest(loader, request);
     if (!gate.navigation) LSCancelAuthorization(view);
     return gate.navigation;
+}
+
+BOOL LSIsAlookRestore(NSURL *url) {
+    if (![url.host isEqual:@"127.0.0.1"] || !url.query.length ||
+        ![NSBundle.mainBundle.bundleIdentifier isEqual:@"com.ld.TakeBrowser"]) return NO;
+    NSString *path = url.path.lowercaseString;
+    return [path containsString:@"restore"] || [path containsString:@"session"];
+}
+
+WKNavigation *LSRestoreAlook(WKWebView *view, NSURLRequest *request, LSRestorePage restore) {
+    LSAuthorization *gate = InstallAuthorization(view);
+    gate.restore = restore;
+    return RequestAction(view, gate, request);
 }
 
 WKNavigation *LSAuthorizeNativeReload(WKWebView *view, NSURLRequest *request, WKNavigation *(^reload)(void),

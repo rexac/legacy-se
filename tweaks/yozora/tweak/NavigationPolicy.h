@@ -15,3 +15,7 @@ WKNavigation *LSAuthorizeRequest(WKWebView *view, NSURLRequest *request, LSEngin
 void LSObserveSystemNavigation(WKWebView *view, BOOL followRedirect);
 void LSRecordPolicyRead(UIView *view, SEL selector);
 #endif
+
+typedef BOOL (^LSRestorePage)(WKWebView *, WKNavigation *, NSURLRequest *);
+BOOL LSIsAlookRestore(NSURL *url);
+WKNavigation *LSRestoreAlook(WKWebView *view, NSURLRequest *request, LSRestorePage restore);
